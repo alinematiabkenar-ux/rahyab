@@ -408,7 +408,7 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
         } else {
             maneuverToSpeak?.let { (m, stage) ->
                 val shortTurn = CloseTurnVoicePolicy.shouldUseShortTurnCue(enriched.route, m, enriched.currentManeuverIndex)
-                val nextFollowUp = if (shortTurn) null else ManeuverTimingPlanner.findBackToBackFollowUp(enriched.route, enriched.currentManeuverIndex, enriched.currentSpeedMps)
+                val nextFollowUp = CloseTurnVoicePolicy.filterSpokenFollowUpManeuver(enriched.route, m, enriched.currentManeuverIndex, ManeuverTimingPlanner.findBackToBackFollowUp(enriched.route, enriched.currentManeuverIndex, enriched.currentSpeedMps))
                 val rId = enriched.route?.id
                 app.voiceGuidanceManager.speakManeuver(
                     maneuver = m, distanceMeters = enriched.distanceToNextManeuverMeters, unit = s.distanceUnit,

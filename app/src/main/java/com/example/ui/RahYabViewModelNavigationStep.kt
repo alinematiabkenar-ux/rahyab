@@ -197,13 +197,16 @@ internal fun RahYabViewModel.applyNavigationStepResultImpl(
                 val activeDecision = if (useShortCloseTurn) null else {
                     effectiveState.laneDecision?.takeIf { it.maneuverIndex == maneuver.index }
                 }
-                val backToBackNext = if (useShortCloseTurn) null else {
-                    com.example.navigation.ManeuverTimingPlanner.findBackToBackFollowUp(
+                val backToBackNext = com.example.navigation.CloseTurnVoicePolicy.filterSpokenFollowUpManeuver(
+                    route = effectiveState.route,
+                    currentManeuver = maneuver,
+                    currentHintIdx = effectiveState.currentManeuverIndex,
+                    candidateFollowUp = com.example.navigation.ManeuverTimingPlanner.findBackToBackFollowUp(
                         route = effectiveState.route,
                         upcomingManeuverIdx = effectiveState.currentManeuverIndex,
                         speedMps = speedMps
                     )
-                }
+                )
                 val expectedRouteId = effectiveState.route?.id
                 val spoken = voiceManager.speakManeuver(
                     maneuver = maneuver,

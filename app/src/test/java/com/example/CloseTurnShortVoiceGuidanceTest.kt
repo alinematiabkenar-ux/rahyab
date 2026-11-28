@@ -11,6 +11,7 @@ import com.example.navigation.GpsFix
 import com.example.navigation.LaneDirection
 import com.example.navigation.LaneInfo
 import com.example.navigation.LatLon
+import com.example.navigation.ManeuverTimingPlanner
 import com.example.navigation.ManeuverType
 import com.example.navigation.NavigationSessionController
 import com.example.navigation.OfflineRoute
@@ -23,6 +24,7 @@ import com.example.navigation.VoiceGuidanceManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -265,7 +267,16 @@ class CloseTurnShortVoiceGuidanceTest {
                     maneuver = maneuver,
                     hintIdx = navState.currentManeuverIndex
                 )
-                val nextManeuver = if (useShortCloseTurn) null else activeRoute?.maneuvers?.getOrNull(navState.currentManeuverIndex + 1)
+                val nextManeuver = CloseTurnVoicePolicy.filterSpokenFollowUpManeuver(
+                    route = activeRoute,
+                    currentManeuver = maneuver,
+                    currentHintIdx = navState.currentManeuverIndex,
+                    candidateFollowUp = ManeuverTimingPlanner.findBackToBackFollowUp(
+                        route = activeRoute,
+                        upcomingManeuverIdx = navState.currentManeuverIndex,
+                        speedMps = speedMps
+                    )
+                )
                 voiceManager.speakManeuver(
                     maneuver = maneuver,
                     distanceMeters = navState.distanceToNextManeuverMeters,
@@ -329,6 +340,22 @@ class CloseTurnShortVoiceGuidanceTest {
         assertTrue("M3 (100 m <= 100 m) -> short cue", CloseTurnVoicePolicy.shouldUseShortTurnCue(route, 3))
         assertFalse("M4 (101 m > 100 m) -> full cue", CloseTurnVoicePolicy.shouldUseShortTurnCue(route, 4))
 
+        // Follow-up policy must omit M2 from M1's speech because M2 qualifies for its own short cue
+        assertNull(
+            "findBackToBackFollowUp must omit 60 m close-turn follow-up M2",
+            ManeuverTimingPlanner.findBackToBackFollowUp(route, 1, 8.0f)
+        )
+        assertNull(
+            "filterSpokenFollowUpManeuver must omit M2 when M2 qualifies for a short cue",
+            CloseTurnVoicePolicy.filterSpokenFollowUpManeuver(route, route.maneuvers[1], 1, route.maneuvers[2])
+        )
+        // Contrast: when follow-up is 130 m (> 100 m), follow-up preview remains allowed
+        val (wideFollowUpRoute, _) = buildCloseTurnSequenceRoute("wide_followup_check", seg1To2Meters = 130)
+        assertNotNull(
+            "Follow-up > 100 m (130 m) may still be previewed",
+            CloseTurnVoicePolicy.filterSpokenFollowUpManeuver(wideFollowUpRoute, wideFollowUpRoute.maneuvers[1], 1, wideFollowUpRoute.maneuvers[2])
+        )
+
         val replay = replayRouteThroughProductionPipeline(
             route = route,
             maneuverCumMeters = maneuverMeters,
@@ -345,6 +372,19 @@ class CloseTurnShortVoiceGuidanceTest {
                     "startedAt=${tr.startedAtMs}ms finishedAt=${tr.finishedAtMs}ms " +
                     "reachedManeuverAt=${reachedAt}ms text=\"${tr.intendedText}\""
             )
+        }
+
+        // Assert PRECEDING maneuver (M1, Main Street): keeps full Main Street instruction across advance & final stages,
+        // and NONE of its spoken stages mention Cedar Avenue or the following left turn.
+        val m1Traces = traces.filter { it.maneuverIndex == 1 }
+        assertTrue("M1 (Main Street) must emit advance and final instructions, got ${m1Traces.size}", m1Traces.size >= 2)
+        m1Traces.forEach { tr ->
+            assertEquals("M1 [${tr.stage}] must complete cleanly", SpeechLifecycleState.COMPLETED, tr.finalState)
+            assertTrue("M1 [${tr.stage}] must keep Main Street, got: ${tr.intendedText}", tr.intendedText.contains("Main Street"))
+            assertTrue("M1 [${tr.stage}] must keep right turn direction, got: ${tr.intendedText}", tr.intendedText.contains("راست"))
+            assertFalse("M1 [${tr.stage}] must NOT mention Cedar Avenue: ${tr.intendedText}", tr.intendedText.contains("Cedar", ignoreCase = true))
+            assertFalse("M1 [${tr.stage}] must NOT announce following left turn: ${tr.intendedText}", tr.intendedText.contains("چپ"))
+            assertFalse("M1 [${tr.stage}] must NOT include back-to-back follow-up clause: ${tr.intendedText}", tr.intendedText.contains("سپس") || tr.intendedText.contains("بلافاصله"))
         }
 
         val m2Traces = traces.filter { it.maneuverIndex == 2 }
@@ -364,14 +404,16 @@ class CloseTurnShortVoiceGuidanceTest {
         assertFalse("M2 short cue must omit street name", lastThree[0].intendedText.contains("Cedar"))
         assertFalse("M3 short cue must omit street name", lastThree[1].intendedText.contains("Pine"))
 
-        // On-screen visual maneuver details remain preserved for M2 and M3
+        // On-screen visual maneuver details remain preserved for M1, M2, M3, M4
+        assertEquals(listOf("Main Street"), route.maneuvers[1].streetNames)
         assertEquals(listOf("Cedar Avenue"), route.maneuvers[2].streetNames)
         assertTrue(route.maneuvers[2].lanes.isNotEmpty())
         assertEquals(listOf("Pine Street"), route.maneuvers[3].streetNames)
         assertTrue(route.maneuvers[3].lanes.isNotEmpty())
+        assertEquals(listOf("Oak Street"), route.maneuvers[4].streetNames)
 
-        // Every one of the last three cues started AND finished BEFORE the vehicle reached the maneuver
-        lastThree.forEach { tr ->
+        // Every one of M1..M4 cues started AND finished BEFORE the vehicle reached its maneuver
+        traces.forEach { tr ->
             val reachedAt = replay.maneuverReachedAtMs[tr.maneuverIndex]
             assertNotNull("Expected passage time for M${tr.maneuverIndex}", reachedAt)
             val passageMs = reachedAt!!
@@ -400,13 +442,45 @@ class CloseTurnShortVoiceGuidanceTest {
             language = AppLanguage.ENGLISH,
             unit = DistanceUnit.METRIC
         )
-        val lastThree = replay.spokenManeuverTraces.takeLast(3)
+        val traces = replay.spokenManeuverTraces
+        println("ENGLISH_CLOSE_TURN_REPLAY_TRACES:")
+        traces.forEach { tr ->
+            val reachedAt = replay.maneuverReachedAtMs[tr.maneuverIndex]
+            println(
+                "  M${tr.maneuverIndex} [${tr.stage}] state=${tr.finalState} " +
+                    "startedAt=${tr.startedAtMs}ms finishedAt=${tr.finishedAtMs}ms " +
+                    "reachedManeuverAt=${reachedAt}ms text=\"${tr.intendedText}\""
+            )
+        }
+
+        // Assert PRECEDING maneuver (M1, Main Street) in English omits Cedar Avenue and follow-up left turn
+        val m1Traces = traces.filter { it.maneuverIndex == 1 }
+        assertTrue("English M1 (Main Street) must emit advance and final instructions", m1Traces.size >= 2)
+        m1Traces.forEach { tr ->
+            assertEquals(SpeechLifecycleState.COMPLETED, tr.finalState)
+            assertTrue("English M1 [${tr.stage}] must keep Main Street: ${tr.intendedText}", tr.intendedText.contains("Main Street"))
+            assertTrue("English M1 [${tr.stage}] must keep right turn: ${tr.intendedText}", tr.intendedText.contains("right", ignoreCase = true))
+            assertFalse("English M1 [${tr.stage}] must NOT mention Cedar Avenue: ${tr.intendedText}", tr.intendedText.contains("Cedar", ignoreCase = true))
+            assertFalse("English M1 [${tr.stage}] must NOT announce following left turn: ${tr.intendedText}", tr.intendedText.contains("left", ignoreCase = true))
+            assertFalse("English M1 [${tr.stage}] must NOT append back-to-back clause: ${tr.intendedText}", tr.intendedText.contains("then ", ignoreCase = true) || tr.intendedText.contains("immediately", ignoreCase = true))
+        }
+
+        assertEquals("English M2 (60 m) must be spoken exactly once", 1, traces.count { it.maneuverIndex == 2 })
+        assertEquals("English M3 (100 m) must be spoken exactly once", 1, traces.count { it.maneuverIndex == 3 })
+        assertEquals("English M4 (101 m) must be spoken once", 1, traces.count { it.maneuverIndex == 4 })
+
+        val lastThree = traces.takeLast(3)
         assertEquals("Turn left", lastThree[0].intendedText)
         assertEquals("Turn right", lastThree[1].intendedText)
         assertTrue(
             "101 m turn onto Oak Street must be full English instruction, got: ${lastThree[2].intendedText}",
             lastThree[2].intendedText.contains("Oak Street") && lastThree[2].intendedText.contains("Turn left", ignoreCase = true)
         )
+        traces.forEach { tr ->
+            val passageMs = replay.maneuverReachedAtMs[tr.maneuverIndex]!!
+            assertEquals(SpeechLifecycleState.COMPLETED, tr.finalState)
+            assertTrue("English M${tr.maneuverIndex} must finish before maneuver", tr.finishedAtMs in 1L until passageMs)
+        }
 
         // Alternating sequence: 50 m left -> 75 m right -> 90 m left (each evaluated independently)
         val (altRoute, _) = buildCloseTurnSequenceRoute(

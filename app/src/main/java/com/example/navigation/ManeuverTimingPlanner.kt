@@ -139,6 +139,8 @@ object ManeuverTimingPlanner {
         val upcoming = route.maneuvers.getOrNull(upcomingManeuverIdx) ?: return null
         val next = route.maneuvers.getOrNull(upcomingManeuverIdx + 1) ?: return null
         if (!isPreviewableFollowUpType(next.type)) return null
+        if (CloseTurnVoicePolicy.shouldUseShortTurnCue(route, upcomingManeuverIdx)) return null
+        if (CloseTurnVoicePolicy.shouldUseShortTurnCue(route, upcomingManeuverIdx + 1)) return null
 
         val spacingMeters = computeSpacingBetweenManeuversMeters(route, upcoming, next)
         val dynamicThreshold = max(

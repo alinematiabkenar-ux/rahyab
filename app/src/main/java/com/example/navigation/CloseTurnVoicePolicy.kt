@@ -115,6 +115,25 @@ object CloseTurnVoicePolicy {
     }
 
     /**
+     * Filters a candidate back-to-back follow-up maneuver for spoken instructions.
+     * If either the current maneuver OR the follow-up maneuver qualifies for its own
+     * short close-turn cue (`<= 100 m` along the active route), returns `null` so the
+     * preceding instruction omits the follow-up clause across both advance and final stages.
+     */
+    fun filterSpokenFollowUpManeuver(
+        route: OfflineRoute?,
+        currentManeuver: RouteManeuver,
+        currentHintIdx: Int,
+        candidateFollowUp: RouteManeuver?
+    ): RouteManeuver? {
+        if (candidateFollowUp == null) return null
+        if (shouldUseShortTurnCue(route, currentManeuver, currentHintIdx)) return null
+        val followUpHintIdx = if (currentHintIdx >= 0) currentHintIdx + 1 else -1
+        if (shouldUseShortTurnCue(route, candidateFollowUp, followUpHintIdx)) return null
+        return candidateFollowUp
+    }
+
+    /**
      * Returns the exact concise spoken phrase for a closely spaced left or right turn:
      * - Persian: `"به چپ بپیچید"` or `"به راست بپیچید"`
      * - English: `"Turn left"` or `"Turn right"`
