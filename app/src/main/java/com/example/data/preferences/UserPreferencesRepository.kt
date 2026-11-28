@@ -23,7 +23,7 @@ import com.example.navigation.WalkingSpeedPreset
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-private val Context.rahYabDataStore: DataStore<Preferences> by preferencesDataStore(name = "rahyab_prefs")
+internal val Context.rahYabDataStore: DataStore<Preferences> by preferencesDataStore(name = "rahyab_prefs")
 
 class UserPreferencesRepository(private val context: Context) {
     private object Keys {
@@ -261,6 +261,22 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    /**
+     * Migrates any legacy saved `builtin_offline` Persian voice selection to `system_tts`
+     * while preserving the user's selected app language and any explicit `english_voice` choice.
+     */
+    suspend fun runOneTimeBuiltInVoiceMigrationIfNeeded() {
+        context.rahYabDataStore.edit { prefs ->
+            val stored = prefs[Keys.PERSIAN_VOICE_MODE]
+            if (stored != null && (stored.equals(PersianVoiceMode.LEGACY_BUILTIN_OFFLINE_CODE, ignoreCase = true) ||
+                    stored.equals("BUILTIN_OFFLINE", ignoreCase = true))
+            ) {
+                prefs[Keys.PERSIAN_VOICE_MODE] = PersianVoiceMode.SYSTEM_TTS.code
+                prefs[Keys.USE_ENGLISH_VOICE_IN_PERSIAN] = false
+            }
+        }
+    }
+
     suspend fun setTurnFocusModeEnabled(enabled: Boolean) { context.rahYabDataStore.edit { it[KEY_TURN_FOCUS_MODE] = enabled } }
     suspend fun setTurnFocusBeepsEnabled(enabled: Boolean) { context.rahYabDataStore.edit { it[KEY_TURN_FOCUS_BEEPS] = enabled } }
     suspend fun setTurnFocusCityDistanceMeters(meters: Int) {
@@ -327,7 +343,7 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
     suspend fun setUseEnglishVoiceInPersianMode(enabled: Boolean) {
-        setPersianVoiceMode(if (enabled) PersianVoiceMode.ENGLISH_VOICE else PersianVoiceMode.BUILTIN_OFFLINE)
+        setPersianVoiceMode(if (enabled) PersianVoiceMode.ENGLISH_VOICE else PersianVoiceMode.SYSTEM_TTS)
     }
     suspend fun setOnlineFeaturesEnabled(enabled: Boolean) { context.rahYabDataStore.edit { it[Keys.ONLINE_FEATURES_ENABLED] = enabled } }
     suspend fun setOnlineWeatherAlertsEnabled(enabled: Boolean) { context.rahYabDataStore.edit { it[Keys.ONLINE_WEATHER_ALERTS_ENABLED] = enabled } }

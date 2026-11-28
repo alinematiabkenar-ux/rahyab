@@ -176,8 +176,12 @@ internal object VoicePhraseBuilder {
         includeLaneGuidance: Boolean = true,
         announcementStage: String = "",
         nextManeuver: RouteManeuver? = null,
-        laneDecision: LaneGuidanceDecision? = null
+        laneDecision: LaneGuidanceDecision? = null,
+        useShortCloseTurn: Boolean = false
     ): String {
+        if (useShortCloseTurn) {
+            CloseTurnVoicePolicy.formatShortTurnPhrase(maneuver.type, language)?.let { return it }
+        }
         val isFinalStage = isFinalTurnStage(announcementStage)
         val allowLanes = includeLaneGuidance &&
             !isFinalStage &&

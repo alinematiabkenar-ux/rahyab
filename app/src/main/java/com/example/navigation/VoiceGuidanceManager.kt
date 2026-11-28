@@ -10,32 +10,38 @@ import com.example.util.CrashLogManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.Executor
 
 /**
  * Bilingual Android Text-to-Speech voice guidance coordinator for American English (en-US)
- * and Persian (fa-IR). Delegates engine binding/focus to [VoiceTtsEngineSelector],
+ * and Persian (fa-IR). Delegates Preferred engine binding/focus to [VoiceTtsEngineSelector],
  * lifecycle-tracked priority sequencing to [VoiceSpeechQueue], and phrasing to [VoicePhraseBuilder].
  */
 class VoiceGuidanceManager(
     context: Context,
-    private val clockMs: () -> Long = { System.currentTimeMillis() }
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    ttsFactory: SystemTtsFactory = DefaultSystemTtsFactory,
+    preferredEngineProvider: (() -> String?)? = null,
+    initExecutor: Executor? = null
 ) : TextToSpeech.OnInitListener {
 
     private val appContext = context.applicationContext
 
     data class SpeechSegment(val text: String, val isEnglish: Boolean)
 
+    enum class VoiceSampleResult { STARTED, ENGINE_NOT_READY, PERSIAN_VOICE_UNAVAILABLE, SPEAK_FAILED }
+
     data class TtsDiagnosticsInfo(
         val enginePackage: String = "", val engineLabel: String = "",
         val persianEnginePackage: String = "", val persianEngineLabel: String = "",
         val englishEnginePackage: String = "", val englishEngineLabel: String = "",
-        val isInitialized: Boolean = false, val isPersianAvailable: Boolean = false,
-        val isPersianInstalled: Boolean = false, val isEnglishUsAvailable: Boolean = false,
-        val isEnglishUsInstalled: Boolean = false
+        val isInitialized: Boolean = false, val initFailed: Boolean = false,
+        val isPersianAvailable: Boolean = false, val isPersianInstalled: Boolean = false,
+        val isEnglishUsAvailable: Boolean = false, val isEnglishUsInstalled: Boolean = false
     )
 
     private var currentLanguage: AppLanguage = AppLanguage.ENGLISH
-    private var persianVoiceMode: PersianVoiceMode = PersianVoiceMode.BUILTIN_OFFLINE
+    private var persianVoiceMode: PersianVoiceMode = PersianVoiceMode.SYSTEM_TTS
     private var useEnglishVoiceInPersianMode: Boolean = false
     private var voiceEnabled: Boolean = true
     private var lastSpokenKey: String = ""
@@ -52,15 +58,22 @@ class VoiceGuidanceManager(
     @Volatile
     var onStageNotConsumed: ((routeId: String?, maneuverIndex: Int, stage: String) -> Unit)? = null
 
-    private val engineSelector: VoiceTtsEngineSelector = VoiceTtsEngineSelector(
-        appContext = appContext,
-        callbacks = object : TtsUtteranceCallbacks {
-            override fun onStart(utteranceId: String) = speechQueue.handleUtteranceStarted(utteranceId)
-            override fun onDone(utteranceId: String) = speechQueue.handleUtteranceDone(utteranceId)
-            override fun onStop(utteranceId: String, interrupted: Boolean) = speechQueue.handleUtteranceStopped(utteranceId, interrupted)
-            override fun onError(utteranceId: String, errorCode: Int) = speechQueue.handleUtteranceError(utteranceId, errorCode)
-        }
-    )
+    private val resolvedPreferredEngineProvider: () -> String? =
+        preferredEngineProvider ?: { DefaultSystemTtsFactory.readPreferredEnginePackage(appContext) }
+
+    private val engineSelector: VoiceTtsEngineSelector = if (initExecutor != null) {
+        VoiceTtsEngineSelector(appContext, createUtteranceCallbacks(), ttsFactory, resolvedPreferredEngineProvider, initExecutor)
+    } else {
+        VoiceTtsEngineSelector(appContext, createUtteranceCallbacks(), ttsFactory, resolvedPreferredEngineProvider)
+    }
+
+    private fun createUtteranceCallbacks(): TtsUtteranceCallbacks = object : TtsUtteranceCallbacks {
+        override fun onStart(utteranceId: String) = speechQueue.handleUtteranceStarted(utteranceId)
+        override fun onDone(utteranceId: String) = speechQueue.handleUtteranceDone(utteranceId)
+        override fun onStop(utteranceId: String, interrupted: Boolean) = speechQueue.handleUtteranceStopped(utteranceId, interrupted)
+        override fun onError(utteranceId: String, errorCode: Int) = speechQueue.handleUtteranceError(utteranceId, errorCode)
+    }
+
     private val speechQueue: VoiceSpeechQueue = VoiceSpeechQueue(
         appContext = appContext,
         engineSelector = engineSelector,
@@ -95,25 +108,15 @@ class VoiceGuidanceManager(
 
     init {
         engineSelector.persianVoiceMode = persianVoiceMode
-        engineSelector.refreshTtsDiagnostics()
         engineSelector.createBaseEngine(this)
     }
 
     fun setPlaybackSink(sink: SpeechPlaybackSink?) { speechQueue.playbackSink = sink }
     fun setTraceSink(sink: SpeechTraceSink?) { speechQueue.setTraceSink(sink) }
     fun getRecentSpeechTraces(): List<SpeechTraceRecord> = speechQueue.getRecentTraces()
-    fun setTestEngineDriver(driver: TtsEngineDriver?) { engineSelector.testEngineDriver = driver }
-    fun setEmbeddedPersianEngine(engine: EmbeddedPersianTtsEngine) {
-        engineSelector.embeddedPersianEngine = engine
-        engineSelector.refreshTtsDiagnostics()
-    }
-    fun setEmbeddedSynthesisObserver(observer: ((EmbeddedSynthesisReport) -> Unit)?) {
-        engineSelector.embeddedPersianEngine.onSynthesisReport = observer
-    }
-
+    fun setTestEngineDriver(driver: TtsEngineDriver?) { engineSelector.testEngineDriver = driver; engineSelector.refreshTtsDiagnostics() }
     fun hasStageStarted(routeId: String?, maneuverIndex: Int, stage: String): Boolean =
         stageKey(routeId, maneuverIndex, stage)?.let { synchronized(stageLock) { it in startedRouteStageKeys } } ?: false
-
     fun hasStageCompleted(routeId: String?, maneuverIndex: Int, stage: String): Boolean =
         stageKey(routeId, maneuverIndex, stage)?.let { synchronized(stageLock) { it in completedRouteStageKeys } } ?: false
 
@@ -123,20 +126,20 @@ class VoiceGuidanceManager(
                 engineSelector.markBaseInitialized()
                 engineSelector.applyLanguage(resolveEffectiveLanguage(currentLanguage))
             }.onFailure { CrashLogManager.logError(appContext, "TTS", "TextToSpeech onInit setup failed", it) }
+        } else {
+            engineSelector.markBaseInitFailed()
         }
     }
 
+    fun refreshPreferredEngineIfChanged(): Boolean = engineSelector.refreshPreferredEngineIfChanged(this)
+    fun awaitTtsReady(timeoutMs: Long = 2_000L): Boolean = engineSelector.awaitInitialization(timeoutMs)
     fun refreshTtsDiagnostics(): TtsDiagnosticsInfo = engineSelector.refreshTtsDiagnostics()
     fun checkPersianAvailability(): Boolean = refreshTtsDiagnostics().let { it.isPersianAvailable && it.isPersianInstalled }
 
     fun setLanguage(language: AppLanguage) {
         currentLanguage = language
-        if (language == AppLanguage.PERSIAN && persianVoiceMode == PersianVoiceMode.BUILTIN_OFFLINE) {
-            engineSelector.warmUpBuiltInPersianAsync()
-        }
-        if (engineSelector.isReadyForLanguage(resolveEffectiveLanguage(language))) {
-            engineSelector.applyLanguage(resolveEffectiveLanguage(language))
-        }
+        val effective = resolveEffectiveLanguage(language)
+        if (engineSelector.isReadyForLanguage(effective)) engineSelector.applyLanguage(effective)
     }
 
     fun setPersianVoiceMode(mode: PersianVoiceMode) {
@@ -144,16 +147,12 @@ class VoiceGuidanceManager(
         useEnglishVoiceInPersianMode = (mode == PersianVoiceMode.ENGLISH_VOICE)
         engineSelector.persianVoiceMode = mode
         engineSelector.refreshTtsDiagnostics()
-        if (currentLanguage == AppLanguage.PERSIAN && mode == PersianVoiceMode.BUILTIN_OFFLINE) {
-            engineSelector.warmUpBuiltInPersianAsync()
-        }
-        if (engineSelector.isReadyForLanguage(resolveEffectiveLanguage(currentLanguage))) {
-            engineSelector.applyLanguage(resolveEffectiveLanguage(currentLanguage))
-        }
+        val effective = resolveEffectiveLanguage(currentLanguage)
+        if (engineSelector.isReadyForLanguage(effective)) engineSelector.applyLanguage(effective)
     }
 
     fun setUseEnglishVoiceInPersianMode(enabled: Boolean) {
-        setPersianVoiceMode(if (enabled) PersianVoiceMode.ENGLISH_VOICE else PersianVoiceMode.BUILTIN_OFFLINE)
+        setPersianVoiceMode(if (enabled) PersianVoiceMode.ENGLISH_VOICE else PersianVoiceMode.SYSTEM_TTS)
     }
 
     fun setVoiceEnabled(enabled: Boolean) {
@@ -167,9 +166,6 @@ class VoiceGuidanceManager(
         if (requested == AppLanguage.PERSIAN && (persianVoiceMode == PersianVoiceMode.ENGLISH_VOICE || useEnglishVoiceInPersianMode)) {
             return AppLanguage.ENGLISH
         }
-        if (requested == AppLanguage.PERSIAN && persianVoiceMode == PersianVoiceMode.BUILTIN_OFFLINE && engineSelector.isBuiltInPersianAvailable()) {
-            return AppLanguage.PERSIAN
-        }
         return if (requested == AppLanguage.PERSIAN && isPersianVoiceAvailable.value) AppLanguage.PERSIAN else AppLanguage.ENGLISH
     }
 
@@ -179,10 +175,17 @@ class VoiceGuidanceManager(
     fun speakManeuver(
         maneuver: RouteManeuver, distanceMeters: Double, unit: DistanceUnit, language: AppLanguage,
         announcementStage: String, includeLaneGuidance: Boolean = true, nextManeuver: RouteManeuver? = null,
-        laneDecision: LaneGuidanceDecision? = null, routeId: String? = null, isStillValid: () -> Boolean = { true }
+        laneDecision: LaneGuidanceDecision? = null, routeId: String? = null,
+        useShortCloseTurn: Boolean = false, isStillValid: () -> Boolean = { true }
     ): String {
         val effectiveLanguage = resolveEffectiveLanguage(language)
-        val utterance = formatSpokenInstruction(maneuver, distanceMeters, unit, effectiveLanguage, includeLaneGuidance, announcementStage, nextManeuver, laneDecision)
+        val effectiveNext = if (useShortCloseTurn) null else nextManeuver
+        val utterance = formatSpokenInstruction(
+            maneuver = maneuver, distanceMeters = distanceMeters, unit = unit, language = effectiveLanguage,
+            includeLaneGuidance = includeLaneGuidance && !useShortCloseTurn, announcementStage = announcementStage,
+            nextManeuver = effectiveNext, laneDecision = if (useShortCloseTurn) null else laneDecision,
+            useShortCloseTurn = useShortCloseTurn
+        )
         _lastSpokenText.value = utterance
         val ctx = SpeechContextTag(routeId = routeId, maneuverIndex = maneuver.index, stage = announcementStage)
         if (!voiceEnabled) return utterance
@@ -314,34 +317,29 @@ class VoiceGuidanceManager(
         return text
     }
 
-    fun speakTestSample(language: AppLanguage): Boolean {
-        val effectiveLanguage = resolveEffectiveLanguage(language)
-        if (!engineSelector.isReadyForLanguage(effectiveLanguage)) return false
-        val sample = if (effectiveLanguage == AppLanguage.PERSIAN) BUILTIN_PERSIAN_SAMPLE_TEXT
-        else "In 1 mile, use the right two lanes to take exit 194B toward Portland."
+    /** Plays a voice sample through the same [VoiceSpeechQueue] + system TTS path as live navigation. */
+    fun playVoiceSample(appLanguage: AppLanguage): VoiceSampleResult {
+        val wantsPersian = appLanguage == AppLanguage.PERSIAN && persianVoiceMode == PersianVoiceMode.SYSTEM_TTS && !useEnglishVoiceInPersianMode
+        val diag = refreshTtsDiagnostics()
+        if (!engineSelector.isInitialized) return VoiceSampleResult.ENGINE_NOT_READY
+        if (wantsPersian && !(diag.isPersianAvailable && diag.isPersianInstalled)) return VoiceSampleResult.PERSIAN_VOICE_UNAVAILABLE
+        val effectiveLanguage = if (wantsPersian) AppLanguage.PERSIAN else AppLanguage.ENGLISH
+        val sample = if (effectiveLanguage == AppLanguage.PERSIAN) PERSIAN_SAMPLE_TEXT else "In 1 mile, use the right two lanes to take exit 194B toward Portland."
         _lastSpokenText.value = sample
-        return speechQueue.speakRaw(sample, effectiveLanguage, SpeechPriority.PREPARATION_MANEUVER, SpeechContextTag(stage = "test_sample"), forcePreempt = true)
+        val ok = speechQueue.speakRaw(sample, effectiveLanguage, SpeechPriority.PREPARATION_MANEUVER, SpeechContextTag(stage = "test_sample"), forcePreempt = true)
+        return if (ok) VoiceSampleResult.STARTED else VoiceSampleResult.SPEAK_FAILED
     }
 
+    fun speakTestSample(language: AppLanguage): Boolean = playVoiceSample(language) == VoiceSampleResult.STARTED
+
     fun speakExplicitLanguageTest(targetLanguage: AppLanguage): Boolean {
+        val diag = refreshTtsDiagnostics()
         if (!engineSelector.isReadyForLanguage(targetLanguage)) return false
-        if (targetLanguage == AppLanguage.PERSIAN && !refreshTtsDiagnostics().isPersianAvailable) return false
-        val sample = if (targetLanguage == AppLanguage.PERSIAN) BUILTIN_PERSIAN_SAMPLE_TEXT
+        if (targetLanguage == AppLanguage.PERSIAN && !(diag.isPersianAvailable && diag.isPersianInstalled)) return false
+        val sample = if (targetLanguage == AppLanguage.PERSIAN) PERSIAN_SAMPLE_TEXT
         else "RahYab English voice test. In half a mile, use the right lane to turn right onto Main Street."
         _lastSpokenText.value = sample
         return speechQueue.speakRaw(sample, targetLanguage, SpeechPriority.PREPARATION_MANEUVER, SpeechContextTag(stage = "test_lang"), forcePreempt = true)
-    }
-
-    fun speakBuiltInPersianSample(): Boolean {
-        if (!engineSelector.isBuiltInPersianAvailable()) return false
-        val prevMode = engineSelector.persianVoiceMode
-        engineSelector.persianVoiceMode = PersianVoiceMode.BUILTIN_OFFLINE
-        return try {
-            _lastSpokenText.value = BUILTIN_PERSIAN_SAMPLE_TEXT
-            speechQueue.speakRaw(BUILTIN_PERSIAN_SAMPLE_TEXT, AppLanguage.PERSIAN, SpeechPriority.PREPARATION_MANEUVER, SpeechContextTag(stage = "test_builtin_persian"), forcePreempt = true)
-        } finally {
-            engineSelector.persianVoiceMode = prevMode
-        }
     }
 
     fun playOverspeedChime() {
@@ -418,7 +416,7 @@ class VoiceGuidanceManager(
 
     companion object {
         const val GOOGLE_TTS_PACKAGE = "com.google.android.tts"
-        const val BUILTIN_PERSIAN_SAMPLE_TEXT = "در ۵۰۰ متری، به راست بپیچید و وارد Oak Street شوید."
+        const val PERSIAN_SAMPLE_TEXT = "در ۵۰۰ متری، به راست بپیچید و وارد Oak Street شوید."
         fun splitPersianAndEnglishSegments(text: String): List<SpeechSegment> = VoiceSpeechQueue.splitPersianAndEnglishSegments(text)
         fun formatReroutingPrompt(language: AppLanguage): String = VoicePhraseBuilder.formatReroutingPrompt(language)
         fun formatAlertAnnouncement(alert: AheadAlert, language: AppLanguage, unit: DistanceUnit = DistanceUnit.IMPERIAL): String = VoicePhraseBuilder.formatAlertAnnouncement(alert, language, unit)
@@ -428,8 +426,11 @@ class VoiceGuidanceManager(
         fun formatSpokenInstruction(
             maneuver: RouteManeuver, distanceMeters: Double, unit: DistanceUnit, language: AppLanguage,
             includeLaneGuidance: Boolean = true, announcementStage: String = "",
-            nextManeuver: RouteManeuver? = null, laneDecision: LaneGuidanceDecision? = null
-        ): String = VoicePhraseBuilder.formatSpokenInstruction(maneuver, distanceMeters, unit, language, includeLaneGuidance, announcementStage, nextManeuver, laneDecision)
+            nextManeuver: RouteManeuver? = null, laneDecision: LaneGuidanceDecision? = null,
+            useShortCloseTurn: Boolean = false
+        ): String = VoicePhraseBuilder.formatSpokenInstruction(
+            maneuver, distanceMeters, unit, language, includeLaneGuidance, announcementStage, nextManeuver, laneDecision, useShortCloseTurn
+        )
         fun buildLaneVoiceClause(lanes: List<LaneInfo>, language: AppLanguage): String? = VoicePhraseBuilder.buildLaneVoiceClause(lanes, language)
         internal fun formatSpokenDistance(meters: Double, unit: DistanceUnit, language: AppLanguage): String = VoicePhraseBuilder.formatSpokenDistance(meters, unit, language)
     }

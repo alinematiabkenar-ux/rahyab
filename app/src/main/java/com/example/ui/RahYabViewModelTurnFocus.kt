@@ -152,7 +152,9 @@ internal fun RahYabViewModel.evaluateTurnFocusImpl(
                 val cur = _navigationState.value
                 val curSettings = settings.value
                 val maneuver = cur.activeTurnFocusManeuver ?: cur.currentManeuver
-                if (!isStillValid() || maneuver == null) {
+                if (!isStillValid() || maneuver == null ||
+                    com.example.navigation.CloseTurnVoicePolicy.shouldUseShortTurnCue(cur.route, maneuver, cur.currentManeuverIndex)
+                ) {
                     null
                 } else {
                     val activeDecision = cur.laneDecision

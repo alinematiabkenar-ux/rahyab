@@ -96,6 +96,8 @@ fun SettingsScreen(
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val isPersianTtsAvailable by viewModel.isPersianTtsAvailable.collectAsStateWithLifecycle()
+    val ttsDiagnostics by viewModel.ttsDiagnostics.collectAsStateWithLifecycle()
+    val voiceSampleStatusMessage by viewModel.voiceSampleStatusMessage.collectAsStateWithLifecycle()
     val activeReports by viewModel.activeUserReports.collectAsStateWithLifecycle()
     val statePacks by viewModel.statePacks.collectAsStateWithLifecycle()
 
@@ -291,72 +293,6 @@ fun SettingsScreen(
 
                 HorizontalDivider()
                 Text(strings.voiceSelectionLabel, style = MaterialTheme.typography.labelLarge)
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (settings.language == AppLanguage.PERSIAN &&
-                        settings.persianVoiceMode == com.example.navigation.PersianVoiceMode.BUILTIN_OFFLINE
-                    ) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                    },
-                    border = BorderStroke(
-                        width = if (settings.language == AppLanguage.PERSIAN &&
-                            settings.persianVoiceMode == com.example.navigation.PersianVoiceMode.BUILTIN_OFFLINE
-                        ) 1.5.dp else 1.dp,
-                        color = if (settings.language == AppLanguage.PERSIAN &&
-                            settings.persianVoiceMode == com.example.navigation.PersianVoiceMode.BUILTIN_OFFLINE
-                        ) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterChip(
-                            selected = settings.language == AppLanguage.PERSIAN &&
-                                settings.persianVoiceMode == com.example.navigation.PersianVoiceMode.BUILTIN_OFFLINE,
-                            onClick = { viewModel.selectBuiltInPersianVoice() },
-                            leadingIcon = {
-                                if (settings.language == AppLanguage.PERSIAN &&
-                                    settings.persianVoiceMode == com.example.navigation.PersianVoiceMode.BUILTIN_OFFLINE
-                                ) {
-                                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                                } else {
-                                    Icon(Icons.Filled.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp))
-                                }
-                            },
-                            label = {
-                                Text(
-                                    text = strings.voiceOptionBuiltInPersian,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("voice_option_builtin_persian")
-                        )
-                        Text(
-                            text = strings.voiceBuiltInReadyHint,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        OutlinedButton(
-                            onClick = { viewModel.playBuiltInPersianSample() },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("play_builtin_persian_sample_button")
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(strings.playVoiceSampleButton)
-                        }
-                    }
-                }
 
                 if (settings.language == AppLanguage.PERSIAN) {
                     Row(
@@ -382,6 +318,16 @@ fun SettingsScreen(
                     }
                 }
 
+                val preferredEngineDisplay = ttsDiagnostics.engineLabel.ifBlank { ttsDiagnostics.enginePackage }
+                if (preferredEngineDisplay.isNotBlank()) {
+                    Text(
+                        text = "${strings.voicePreferredEngineLabel}: $preferredEngineDisplay",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("voice_preferred_engine_text")
+                    )
+                }
+
                 if (settings.language == AppLanguage.PERSIAN &&
                     settings.persianVoiceMode == com.example.navigation.PersianVoiceMode.SYSTEM_TTS &&
                     !isPersianTtsAvailable
@@ -390,7 +336,9 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(14.dp),
                         color = AlertAmber.copy(alpha = 0.16f),
                         border = BorderStroke(1.dp, AlertAmber),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("persian_tts_missing_card")
                     ) {
                         Column(
                             modifier = Modifier.padding(12.dp),
@@ -419,7 +367,9 @@ fun SettingsScreen(
                                         )
                                     }
                                 },
-                                modifier = Modifier.height(48.dp)
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("open_tts_settings_button")
                             ) {
                                 Icon(Icons.Filled.SettingsVoice, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
@@ -429,20 +379,25 @@ fun SettingsScreen(
                     }
                 }
 
-                if (settings.language != AppLanguage.PERSIAN ||
-                    settings.persianVoiceMode != com.example.navigation.PersianVoiceMode.BUILTIN_OFFLINE
+                if (!voiceSampleStatusMessage.isNullOrBlank()) {
+                    Text(
+                        text = voiceSampleStatusMessage!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("voice_sample_error_text")
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = { viewModel.testVoiceGuidance() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("test_voice_button")
                 ) {
-                    OutlinedButton(
-                        onClick = { viewModel.testVoiceGuidance() },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("test_voice_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(strings.testVoiceButton)
-                    }
+                    Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.testVoiceButton)
                 }
             }
         }

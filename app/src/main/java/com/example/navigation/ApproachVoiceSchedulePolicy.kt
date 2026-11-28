@@ -91,6 +91,7 @@ internal object ApproachVoiceSchedulePolicy {
         if (isCityScheduledManeuver(upcomingManeuver, isHighway)) {
             return selectCityScheduledStage(
                 route = route,
+                upcomingManeuverIdx = upcomingManeuverIdx,
                 upcomingManeuver = upcomingManeuver,
                 approachManeuver = approachManeuver,
                 vehicleProgressMeters = vehicleProgressMeters,
@@ -152,6 +153,7 @@ internal object ApproachVoiceSchedulePolicy {
 
     private fun selectCityScheduledStage(
         route: OfflineRoute,
+        upcomingManeuverIdx: Int,
         upcomingManeuver: RouteManeuver,
         approachManeuver: RouteManeuver?,
         vehicleProgressMeters: Double,
@@ -164,6 +166,16 @@ internal object ApproachVoiceSchedulePolicy {
         trafficSignals: List<RoadHazardPoint>
     ): ScheduleSelection {
         val cityFinalDist = ManeuverTimingPlanner.computeFinalTurnDistanceMeters(speedMps, isHighway = false)
+
+        // Closely spaced left/right turn (connecting segment <= 100 m from preceding turn):
+        // deliver exactly one short cue at STAGE_CITY_NOW (suppressing earlier prep/signal stages).
+        if (CloseTurnVoicePolicy.shouldUseShortTurnCue(route, upcomingManeuverIdx)) {
+            return if (currentDistMeters <= cityFinalDist) {
+                ScheduleSelection(stage = NavigationSessionController.STAGE_CITY_NOW)
+            } else {
+                ScheduleSelection(stage = null)
+            }
+        }
 
         val searchWindow = maxOf(
             SIGNAL_SEARCH_MIN_WINDOW_METERS,
@@ -274,7 +286,8 @@ internal object ApproachVoiceSchedulePolicy {
             )
             val crossedNear = crossedThreshold(previousDistMeters, currentDistMeters, cityNearRange.endInclusive)
             val inNear = currentDistMeters in cityNearRange
-            val shortBlockCatchup = currentDistMeters > cityFinalDist + 20.0 &&
+            val minPrepGap = maxOf(45.0, speedMps.coerceAtLeast(0f).toDouble() * 4.5)
+            val shortBlockCatchup = currentDistMeters > cityFinalDist + minPrepGap &&
                 currentDistMeters < cityNearRange.start &&
                 currentDistMeters <= maxOf(cityNearRange.start, dynamicPrepDist) &&
                 NavigationSessionController.STAGE_CITY_1000FT !in spokenForManeuver

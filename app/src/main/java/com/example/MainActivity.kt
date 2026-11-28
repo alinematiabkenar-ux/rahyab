@@ -356,6 +356,7 @@ fun RahYabAppRoot(viewModel: RahYabViewModel) {
                     if (upgradedToFine || newlyGrantedAny) {
                         viewModel.refreshLocationTracking()
                     }
+                    viewModel.refreshTtsEngineSelectionOnResume()
                 }
                 Lifecycle.Event.ON_STOP -> viewModel.setAppInForeground(false)
                 else -> Unit

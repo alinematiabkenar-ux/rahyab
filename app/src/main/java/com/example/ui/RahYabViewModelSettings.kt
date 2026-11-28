@@ -9,13 +9,18 @@ import com.example.navigation.RoutePreference
 import kotlinx.coroutines.launch
 
 internal fun RahYabViewModel.setLanguageImpl(language: AppLanguage) {
+    _voiceSampleStatusMessage.value = null
     viewModelScope.launch {
         prefs.setLanguage(language)
         if (language == AppLanguage.PERSIAN &&
             settings.value.persianVoiceMode == com.example.navigation.PersianVoiceMode.SYSTEM_TTS
         ) {
-            val available = voiceManager.checkPersianAvailability()
-            if (!available && !settings.value.persianTtsNoticeShown) {
+            val diag = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                voiceManager.refreshPreferredEngineIfChanged()
+                voiceManager.awaitTtsReady(2_000L)
+                voiceManager.refreshTtsDiagnostics()
+            }
+            if (diag.isInitialized && !(diag.isPersianAvailable && diag.isPersianInstalled) && !settings.value.persianTtsNoticeShown) {
                 _showPersianTtsDialog.value = true
             }
         }
@@ -243,32 +248,75 @@ internal fun RahYabViewModel.setDevOnlineOregonModeImpl(enabled: Boolean) {
     }
 }
 
-internal fun RahYabViewModel.selectBuiltInPersianVoiceImpl() {
-    voiceManager.setPersianVoiceMode(com.example.navigation.PersianVoiceMode.BUILTIN_OFFLINE)
-    voiceManager.setLanguage(AppLanguage.PERSIAN)
-    viewModelScope.launch {
-        prefs.setPersianVoiceMode(com.example.navigation.PersianVoiceMode.BUILTIN_OFFLINE)
-        if (settings.value.language != AppLanguage.PERSIAN) {
-            prefs.setLanguage(AppLanguage.PERSIAN)
+internal fun RahYabViewModel.refreshTtsEngineSelectionOnResumeImpl() {
+    _voiceSampleStatusMessage.value = null
+    viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        val rebound = voiceManager.refreshPreferredEngineIfChanged()
+        if (rebound) {
+            voiceManager.awaitTtsReady(2_000L)
         }
-    }
-}
-
-internal fun RahYabViewModel.playBuiltInPersianSampleImpl() {
-    val ok = voiceManager.speakBuiltInPersianSample()
-    if (!ok) {
-        _snackbarMessage.value = stringsFor(settings.value.language).diagPersianVoiceUnavailableToast
+        voiceManager.refreshTtsDiagnostics()
     }
 }
 
 internal fun RahYabViewModel.testVoiceGuidanceImpl() {
-    voiceManager.checkPersianAvailability()
-    voiceManager.speakTestSample(settings.value.language)
+    voiceSampleJob?.cancel()
+    _voiceSampleStatusMessage.value = null
+    val currentSettings = settings.value
+    val strings = stringsFor(currentSettings.language)
+    voiceSampleJob = viewModelScope.launch {
+        val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            voiceManager.refreshPreferredEngineIfChanged()
+            voiceManager.awaitTtsReady(2_000L)
+            voiceManager.playVoiceSample(currentSettings.language)
+        }
+        when (result) {
+            com.example.navigation.VoiceGuidanceManager.VoiceSampleResult.STARTED -> {
+                _voiceSampleStatusMessage.value = null
+            }
+            com.example.navigation.VoiceGuidanceManager.VoiceSampleResult.PERSIAN_VOICE_UNAVAILABLE -> {
+                _voiceSampleStatusMessage.value = strings.voiceSamplePersianUnavailableError
+                _snackbarMessage.value = strings.voiceSamplePersianUnavailableError
+            }
+            com.example.navigation.VoiceGuidanceManager.VoiceSampleResult.ENGINE_NOT_READY,
+            com.example.navigation.VoiceGuidanceManager.VoiceSampleResult.SPEAK_FAILED -> {
+                _voiceSampleStatusMessage.value = strings.voiceSampleInitFailedError
+                _snackbarMessage.value = strings.voiceSampleInitFailedError
+            }
+        }
+    }
 }
 
 internal fun RahYabViewModel.testPersianVoiceImpl() {
-    val ok = voiceManager.speakExplicitLanguageTest(AppLanguage.PERSIAN)
-    if (!ok) {
-        _snackbarMessage.value = stringsFor(settings.value.language).diagPersianVoiceUnavailableToast
+    voiceSampleJob?.cancel()
+    val strings = stringsFor(settings.value.language)
+    voiceSampleJob = viewModelScope.launch {
+        val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            voiceManager.refreshPreferredEngineIfChanged()
+            voiceManager.awaitTtsReady(2_000L)
+            voiceManager.speakExplicitLanguageTest(AppLanguage.PERSIAN)
+        }
+        if (!ok) {
+            val diag = voiceManager.ttsDiagnostics.value
+            val msg = if (!diag.isInitialized) strings.voiceSampleInitFailedError else strings.voiceSamplePersianUnavailableError
+            _voiceSampleStatusMessage.value = msg
+            _snackbarMessage.value = msg
+        }
+    }
+}
+
+internal fun RahYabViewModel.testEnglishVoiceImpl() {
+    voiceSampleJob?.cancel()
+    val strings = stringsFor(settings.value.language)
+    voiceSampleJob = viewModelScope.launch {
+        val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            voiceManager.refreshPreferredEngineIfChanged()
+            voiceManager.awaitTtsReady(2_000L)
+            voiceManager.speakExplicitLanguageTest(AppLanguage.ENGLISH)
+        }
+        if (!ok) {
+            _voiceSampleStatusMessage.value = strings.voiceSampleInitFailedError
+            _snackbarMessage.value = strings.voiceSampleInitFailedError
+        }
     }
 }

@@ -148,8 +148,8 @@ internal class VoiceSpeechQueue(
         synchronized(sequenceLock) {
             val active = activeInstruction
             if (active != null) {
-                val isDupActive = active.text == text || (incomingStageKey != null && incomingStageKey == stageKeyOf(active.context))
-                val isDupQueued = pendingInstructions.any { it.text == text || (incomingStageKey != null && incomingStageKey == stageKeyOf(it.context)) }
+                val isDupActive = !forcePreempt && (active.text == text || (incomingStageKey != null && incomingStageKey == stageKeyOf(active.context)))
+                val isDupQueued = !forcePreempt && pendingInstructions.any { it.text == text || (incomingStageKey != null && incomingStageKey == stageKeyOf(it.context)) }
                 if (isDupActive) {
                     duplicateReason = "duplicate_active"
                 } else if (isDupQueued) {
@@ -296,8 +296,7 @@ internal class VoiceSpeechQueue(
             cur.currentUtteranceId = utteranceId; cur
         }
         if (engineSelector.speakSegment(seg.text, seg.isEnglish, utteranceId, useFallbackEngine)) {
-            val usingBuiltIn = engineSelector.isUsingBuiltInPersianFor(seg.isEnglish, useFallbackEngine)
-            if (!usingBuiltIn && engineSelector.testEngineDriver == null && "robolectric".equals(Build.FINGERPRINT, ignoreCase = true)) {
+            if (engineSelector.testEngineDriver == null && "robolectric".equals(Build.FINGERPRINT, ignoreCase = true)) {
                 val now = clockMsProvider(); inst.startedAtMs = now; reportPlaybackStartedOnce(inst, now)
             }
             return
@@ -321,7 +320,7 @@ internal class VoiceSpeechQueue(
 
     private fun advanceQueueOrReleaseFocus() {
         val now = clockMsProvider()
-        if (!isVoiceEnabledProvider() || (!engineSelector.isInitialized && !engineSelector.shouldUseBuiltInPersian())) {
+        if (!isVoiceEnabledProvider() || !engineSelector.isInitialized) {
             engineSelector.abandonDuckingFocus(); return
         }
         var nextInst: QueuedInstruction? = null; var nextPost: QueuedPostAction? = null
@@ -419,11 +418,7 @@ internal class VoiceSpeechQueue(
 
     private fun buildSegments(text: String, effectiveLanguage: AppLanguage): List<VoiceGuidanceManager.SpeechSegment> =
         if (effectiveLanguage == AppLanguage.PERSIAN) {
-            if (engineSelector.useUnifiedBilingualPersianSegment()) {
-                listOf(VoiceGuidanceManager.SpeechSegment(text = text, isEnglish = false))
-            } else {
-                VoiceSpeechTraceLog.splitPersianAndEnglishSegments(text)
-            }
+            VoiceSpeechTraceLog.splitPersianAndEnglishSegments(text)
         } else listOf(VoiceGuidanceManager.SpeechSegment(text = text, isEnglish = true))
 
     private fun segmentCountOf(text: String, effectiveLanguage: AppLanguage): Int = buildSegments(text, effectiveLanguage).size.coerceAtLeast(1)

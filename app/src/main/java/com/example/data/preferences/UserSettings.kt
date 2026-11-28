@@ -71,7 +71,7 @@ data class UserSettings(
     val devOnlineOregonMode: Boolean = false,
     val simulateDriveEnabled: Boolean = false,
     val persianTtsNoticeShown: Boolean = false,
-    val persianVoiceMode: PersianVoiceMode = PersianVoiceMode.BUILTIN_OFFLINE,
+    val persianVoiceMode: PersianVoiceMode = PersianVoiceMode.SYSTEM_TTS,
     val useEnglishVoiceInPersianMode: Boolean = false,
     // Offline-first, online-when-available controls
     val onlineFeaturesEnabled: Boolean = true,

@@ -32,6 +32,7 @@ internal fun RahYabViewModel.initializeViewModel() {
         _snackbarMessage.value = com.example.i18n.stringsFor(settings.value.language).mapUpdatePostponedNotice
     }
     viewModelScope.launch {
+        prefs.runOneTimeBuiltInVoiceMigrationIfNeeded()
         prefs.runOneTimeLaneColorMigrationIfNeeded()
         prefs.runOneTimeTurnFocusDistanceMigrationIfNeeded()
         packManager.applyPendingSwapsIfIdle()
@@ -76,8 +77,11 @@ internal fun RahYabViewModel.initializeViewModel() {
             if (s.language == AppLanguage.PERSIAN && !s.persianTtsNoticeShown &&
                 s.persianVoiceMode == com.example.navigation.PersianVoiceMode.SYSTEM_TTS
             ) {
-                val available = voiceManager.checkPersianAvailability()
-                if (!available) {
+                val diag = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    voiceManager.awaitTtsReady(2_000L)
+                    voiceManager.refreshTtsDiagnostics()
+                }
+                if (diag.isInitialized && !(diag.isPersianAvailable && diag.isPersianInstalled)) {
                     _showPersianTtsDialog.value = true
                 }
             }

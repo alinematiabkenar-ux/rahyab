@@ -180,6 +180,8 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
 
     internal val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+    internal val _voiceSampleStatusMessage = MutableStateFlow<String?>(null)
+    val voiceSampleStatusMessage: StateFlow<String?> = _voiceSampleStatusMessage.asStateFlow()
     internal val _lowStoragePromptStateCode = MutableStateFlow<String?>(null)
     val lowStoragePromptStateCode: StateFlow<String?> = _lowStoragePromptStateCode.asStateFlow()
     internal val _showPersianTtsDialog = MutableStateFlow(false)
@@ -235,6 +237,7 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     internal var trafficLightFetchJob: Job? = null
     internal var speedBumpFetchJob: Job? = null
     internal var stopSignFetchJob: Job? = null
+    internal var voiceSampleJob: Job? = null
     internal var lastCameraFetchLoc: LatLon? = null
     internal var lastTrafficLightFetchLoc: LatLon? = null
     internal var lastSpeedBumpFetchLoc: LatLon? = null
@@ -481,14 +484,19 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     fun completeOnboarding() { viewModelScope.launch { prefs.setOnboardingCompleted(true) } }
     fun setDevOnlineOregonMode(enabled: Boolean) = setDevOnlineOregonModeImpl(enabled)
     fun setSimulateDriveEnabled(enabled: Boolean) = setSimulateDriveEnabledImpl(enabled)
-    fun setPersianVoiceMode(mode: com.example.navigation.PersianVoiceMode) { viewModelScope.launch { prefs.setPersianVoiceMode(mode) } }
-    fun selectBuiltInPersianVoice() = selectBuiltInPersianVoiceImpl()
-    fun playBuiltInPersianSample() = playBuiltInPersianSampleImpl()
-    fun setUseEnglishVoiceInPersianMode(enabled: Boolean) { viewModelScope.launch { prefs.setUseEnglishVoiceInPersianMode(enabled) } }
+    fun setPersianVoiceMode(mode: com.example.navigation.PersianVoiceMode) {
+        _voiceSampleStatusMessage.value = null
+        viewModelScope.launch { prefs.setPersianVoiceMode(mode) }
+    }
+    fun setUseEnglishVoiceInPersianMode(enabled: Boolean) {
+        _voiceSampleStatusMessage.value = null
+        viewModelScope.launch { prefs.setUseEnglishVoiceInPersianMode(enabled) }
+    }
     fun testVoiceGuidance() = testVoiceGuidanceImpl()
+    fun refreshTtsEngineSelectionOnResume() = refreshTtsEngineSelectionOnResumeImpl()
     fun refreshTtsDiagnostics() = voiceManager.refreshTtsDiagnostics()
     fun testPersianVoice() = testPersianVoiceImpl()
-    fun testEnglishVoice() { voiceManager.speakExplicitLanguageTest(AppLanguage.ENGLISH) }
+    fun testEnglishVoice() = testEnglishVoiceImpl()
     fun getPackFileSizes(stateCode: String) = packManager.getPackFileSizes(stateCode)
     fun readLastErrorLogLines(maxLines: Int = 20): List<String> = CrashLogManager.readLastErrorLines(app, maxLines)
     fun reportWrongLane() = reportWrongLaneImpl()

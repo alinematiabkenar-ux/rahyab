@@ -189,12 +189,21 @@ internal fun RahYabViewModel.applyNavigationStepResultImpl(
         }
         if (!mergedWithLaneCue) {
             maneuverToSpeak?.let { (maneuver, stage) ->
-                val activeDecision = effectiveState.laneDecision?.takeIf { it.maneuverIndex == maneuver.index }
-                val backToBackNext = com.example.navigation.ManeuverTimingPlanner.findBackToBackFollowUp(
+                val useShortCloseTurn = com.example.navigation.CloseTurnVoicePolicy.shouldUseShortTurnCue(
                     route = effectiveState.route,
-                    upcomingManeuverIdx = effectiveState.currentManeuverIndex,
-                    speedMps = speedMps
+                    maneuver = maneuver,
+                    hintIdx = effectiveState.currentManeuverIndex
                 )
+                val activeDecision = if (useShortCloseTurn) null else {
+                    effectiveState.laneDecision?.takeIf { it.maneuverIndex == maneuver.index }
+                }
+                val backToBackNext = if (useShortCloseTurn) null else {
+                    com.example.navigation.ManeuverTimingPlanner.findBackToBackFollowUp(
+                        route = effectiveState.route,
+                        upcomingManeuverIdx = effectiveState.currentManeuverIndex,
+                        speedMps = speedMps
+                    )
+                }
                 val expectedRouteId = effectiveState.route?.id
                 val spoken = voiceManager.speakManeuver(
                     maneuver = maneuver,
@@ -202,10 +211,11 @@ internal fun RahYabViewModel.applyNavigationStepResultImpl(
                     unit = s.distanceUnit,
                     language = s.language,
                     announcementStage = stage,
-                    includeLaneGuidance = isDriveMode && (activeDecision?.hasActionableLaneGuidance == true),
+                    includeLaneGuidance = !useShortCloseTurn && isDriveMode && (activeDecision?.hasActionableLaneGuidance == true),
                     nextManeuver = backToBackNext,
                     laneDecision = activeDecision,
                     routeId = expectedRouteId,
+                    useShortCloseTurn = useShortCloseTurn,
                     isStillValid = {
                         val cur = _navigationState.value
                         cur.isNavigating && !cur.isRerouting && !cur.hasArrived &&
