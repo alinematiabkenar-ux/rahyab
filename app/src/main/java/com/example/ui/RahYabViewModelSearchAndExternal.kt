@@ -21,7 +21,7 @@ internal fun RahYabViewModel.onSearchQueryChangedImpl(query: String) {
     _searchQuery.value = query
     searchJob?.cancel()
     photonFallbackJob?.cancel()
-    googleMapsSearchJob?.cancel()
+    googleMapsSearchJob?.cancel(); clearMapsGroundingSearchImpl()
     _googleMapsSearchResults.value = emptyList()
     _isSearchingGoogleMaps.value = false
     _googleMapsSearchStatus.value = null
@@ -40,7 +40,7 @@ internal fun RahYabViewModel.executeSearchNowImpl(query: String) {
     _searchQuery.value = query
     searchJob?.cancel()
     photonFallbackJob?.cancel()
-    googleMapsSearchJob?.cancel()
+    googleMapsSearchJob?.cancel(); clearMapsGroundingSearchImpl()
     _googleMapsSearchResults.value = emptyList()
     _isSearchingGoogleMaps.value = false
     _googleMapsSearchStatus.value = null
@@ -148,7 +148,7 @@ internal fun RahYabViewModel.dropPinOnMapImpl(lat: Double, lon: Double) {
         relevanceScore = 100.0,
         source = "pin"
     )
-    _selectedPlace.value = pin
+    clearPlaceLiveInsightsImpl(); _selectedPlace.value = pin
     _candidateRoutes.value = emptyList()
     _routeError.value = null
     _missingStatesForRoute.value = emptyList()
@@ -158,7 +158,7 @@ internal fun RahYabViewModel.dropPinOnMapImpl(lat: Double, lon: Double) {
 }
 
 internal fun RahYabViewModel.selectPlaceImpl(place: PlaceSearchResult) {
-    clearDestinationParkingStateImpl()
+    clearDestinationParkingStateImpl(); clearPlaceLiveInsightsImpl()
     _selectedPlace.value = place
     _candidateRoutes.value = emptyList()
     _routeError.value = null
@@ -201,7 +201,7 @@ internal fun RahYabViewModel.selectPlaceImpl(place: PlaceSearchResult) {
 }
 
 internal fun RahYabViewModel.clearSelectedPlaceImpl() {
-    clearDestinationParkingStateImpl()
+    clearDestinationParkingStateImpl(); clearPlaceLiveInsightsImpl()
     multiModePreviewJob?.cancel()
     _modePreviewSummaries.value = emptyMap()
     _selectedPlace.value = null

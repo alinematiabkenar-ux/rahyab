@@ -69,6 +69,8 @@ fun DriveScreen(
     val gmapsResults by viewModel.googleMapsSearchResults.collectAsStateWithLifecycle()
     val isSearchingGmaps by viewModel.isSearchingGoogleMaps.collectAsStateWithLifecycle()
     val gmapsStatus by viewModel.googleMapsSearchStatus.collectAsStateWithLifecycle()
+    val mapsGroundingState by viewModel.mapsGroundingSearchState.collectAsStateWithLifecycle()
+    val placeLiveInsightsState by viewModel.placeLiveInsightsState.collectAsStateWithLifecycle()
     val selectedPlace by viewModel.selectedPlace.collectAsStateWithLifecycle()
     val savedPlaces by viewModel.savedPlaces.collectAsStateWithLifecycle()
     val candidateRoutes by viewModel.candidateRoutes.collectAsStateWithLifecycle()
@@ -248,9 +250,10 @@ fun DriveScreen(
                 results = gmapsResults, isSearching = isSearchingGmaps, statusMessage = gmapsStatus,
                 isOnline = networkState.isOnline,
                 isEnabledInSettings = settings.onlineFeaturesEnabled && settings.googleMapsOnlineSearchEnabled,
-                isApiKeyConfigured = viewModel.isGoogleMapsKeyConfigured()
+                isApiKeyConfigured = viewModel.isGoogleMapsKeyConfigured(),
+                isLiveGroundingAvailable = true, groundingState = mapsGroundingState
             ),
-            onSearchGoogleMapsOnline = { viewModel.searchGoogleMapsOnline(searchQuery) },
+            onSearchGoogleMapsOnline = { viewModel.searchGoogleMapsLive(searchQuery) },
             modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 10.dp)
                 .onGloballyPositioned { topOverlayBottomPx = (it.positionInRoot().y + it.size.height).toInt() }
@@ -411,6 +414,10 @@ fun DriveScreen(
                 selectedTravelMode = selectedTravelMode, modePreviewSummaries = modePreviewSummaries,
                 onSelectTravelMode = { viewModel.selectTravelMode(it) },
                 onFindParkingNearby = { viewModel.searchParkingNearPreviewDestination() },
+                placeLiveInsightsState = placeLiveInsightsState,
+                showLiveInsightsAction = settings.onlineFeaturesEnabled && settings.googleMapsOnlineSearchEnabled,
+                onFetchPlaceLiveInsights = { viewModel.fetchSelectedPlaceLiveInsights() },
+                onDismissPlaceLiveInsights = { viewModel.clearPlaceLiveInsights() },
                 modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp)
             )
         } else if (showParkedCarCard && parkedCar != null && parkedCarDistanceMeters != null) {

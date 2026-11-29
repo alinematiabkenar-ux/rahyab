@@ -13,7 +13,10 @@ import com.example.data.local.SavedPlaceType
 import com.example.data.local.UserReportEntity
 import com.example.data.model.UsStateInfo
 import com.example.data.model.UsStatesCatalog
+import com.example.data.online.FirebaseMapsGroundingService
 import com.example.data.online.GoogleMapsPlacesClient
+import com.example.data.online.MapsGroundingClient
+import com.example.data.online.MapsGroundingUiState
 import com.example.data.online.NetworkState
 import com.example.data.online.OnlineSourceState
 import com.example.data.online.OnlineSourcesSummary
@@ -64,6 +67,7 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     internal val photonSearchClient = PhotonSearchClient(app)
     internal val googleMapsPlacesClient: GoogleMapsPlacesClient? =
         if (GoogleMapsPlacesClient.isOptionalKeyConfigured()) GoogleMapsPlacesClient(app) else null
+    internal var mapsGroundingClient: MapsGroundingClient = FirebaseMapsGroundingService(app)
     internal val savedPlaceDao = app.database.savedPlaceDao()
     internal val userReportDao = app.database.userReportDao()
     internal val installedPackDao = app.database.installedPackDao()
@@ -144,6 +148,10 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     val isSearchingGoogleMaps: StateFlow<Boolean> = _isSearchingGoogleMaps.asStateFlow()
     internal val _googleMapsSearchStatus = MutableStateFlow<String?>(null)
     val googleMapsSearchStatus: StateFlow<String?> = _googleMapsSearchStatus.asStateFlow()
+    internal val _mapsGroundingSearchState = MutableStateFlow<MapsGroundingUiState>(MapsGroundingUiState.Idle)
+    val mapsGroundingSearchState: StateFlow<MapsGroundingUiState> = _mapsGroundingSearchState.asStateFlow()
+    internal val _placeLiveInsightsState = MutableStateFlow<MapsGroundingUiState>(MapsGroundingUiState.Idle)
+    val placeLiveInsightsState: StateFlow<MapsGroundingUiState> = _placeLiveInsightsState.asStateFlow()
     internal val _selectedPlace: MutableStateFlow<PlaceSearchResult?> = navStore._selectedPlace
     val selectedPlace: StateFlow<PlaceSearchResult?> = navStore.selectedPlace
 
@@ -228,6 +236,8 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     internal var searchJob: Job? = null
     internal var photonFallbackJob: Job? = null
     internal var googleMapsSearchJob: Job? = null
+    internal var mapsGroundingSearchJob: Job? = null
+    internal var placeLiveInsightsJob: Job? = null
     internal var gpsWatchdogJob: Job? = null
     internal var simulationJob: Job? = null
     internal var arrivalEndJob: Job? = null
@@ -346,6 +356,9 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     fun onSearchQueryChanged(query: String) = onSearchQueryChangedImpl(query)
     fun executeSearchNow(query: String) = executeSearchNowImpl(query)
     fun searchGoogleMapsOnline(query: String = _searchQuery.value) = searchGoogleMapsOnlineImpl(query)
+    fun searchGoogleMapsLive(query: String = _searchQuery.value) = searchGoogleMapsLiveImpl(query)
+    fun fetchSelectedPlaceLiveInsights() = fetchSelectedPlaceLiveInsightsImpl()
+    fun clearPlaceLiveInsights() = clearPlaceLiveInsightsImpl()
     fun isGoogleMapsKeyConfigured(): Boolean = googleMapsPlacesClient?.isConfigured == true
     fun dropPinOnMap(lat: Double, lon: Double) = dropPinOnMapImpl(lat, lon)
     fun selectPlace(place: PlaceSearchResult) = selectPlaceImpl(place)

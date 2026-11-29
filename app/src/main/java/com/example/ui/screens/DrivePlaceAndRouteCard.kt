@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalParking
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.SavedPlaceType
 import com.example.data.model.UsStateInfo
+import com.example.data.online.MapsGroundingUiState
 import com.example.data.search.PlaceSearchResult
 import com.example.i18n.AppLanguage
 import com.example.i18n.BilingualFormatter
@@ -102,6 +104,10 @@ internal fun PlaceAndRoutePreviewCard(
     modePreviewSummaries: Map<com.example.navigation.TravelMode, ModePreviewSummary> = emptyMap(),
     onSelectTravelMode: (com.example.navigation.TravelMode) -> Unit = {},
     onFindParkingNearby: () -> Unit = {},
+    placeLiveInsightsState: MapsGroundingUiState = MapsGroundingUiState.Idle,
+    showLiveInsightsAction: Boolean = true,
+    onFetchPlaceLiveInsights: () -> Unit = {},
+    onDismissPlaceLiveInsights: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -149,8 +155,19 @@ internal fun PlaceAndRoutePreviewCard(
                 onSelectMode = onSelectTravelMode
             )
 
-            // Save shortcuts (Home / Work / Favorite)
+            // Save shortcuts (Live Maps Info / Favorite / Home / Work)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (showLiveInsightsAction) {
+                    item {
+                        FilterChip(
+                            selected = placeLiveInsightsState !is MapsGroundingUiState.Idle,
+                            onClick = onFetchPlaceLiveInsights,
+                            label = { Text(strings.placeLiveInfoButton, fontSize = 12.sp) },
+                            leadingIcon = { Icon(Icons.Filled.TravelExplore, contentDescription = strings.placeLiveInfoButton, modifier = Modifier.size(16.dp)) },
+                            modifier = Modifier.testTag("place_live_info_chip")
+                        )
+                    }
+                }
                 item {
                     FilterChip(
                         selected = false,
@@ -176,6 +193,13 @@ internal fun PlaceAndRoutePreviewCard(
                     )
                 }
             }
+
+            // Live Google Maps Grounding insights (explicitly requested by user)
+            PlaceLiveInsightsCard(
+                state = placeLiveInsightsState,
+                onRetry = onFetchPlaceLiveInsights,
+                onDismiss = onDismissPlaceLiveInsights
+            )
 
             // Route avoid options + Parking nearby (Drive mode only)
             if (selectedTravelMode == com.example.navigation.TravelMode.DRIVE) {

@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.online.MapsGroundingUiState
 import com.example.data.search.PlaceSearchResult
 import com.example.i18n.LocalAppStrings
 import com.example.ui.theme.CyanBeacon
@@ -39,7 +40,9 @@ internal data class GoogleMapsSearchUiState(
     val statusMessage: String? = null,
     val isOnline: Boolean = false,
     val isEnabledInSettings: Boolean = true,
-    val isApiKeyConfigured: Boolean = false
+    val isApiKeyConfigured: Boolean = false,
+    val isLiveGroundingAvailable: Boolean = true,
+    val groundingState: MapsGroundingUiState = MapsGroundingUiState.Idle
 )
 
 @Composable
@@ -50,8 +53,10 @@ internal fun GoogleMapsOnlineSearchActionRow(
     modifier: Modifier = Modifier
 ) {
     if (query.trim().length < 2) return
-    if (!state.isApiKeyConfigured && state.statusMessage.isNullOrBlank()) return
+    val hasBackend = state.isLiveGroundingAvailable || state.isApiKeyConfigured
+    if (!hasBackend && state.statusMessage.isNullOrBlank()) return
     val strings = LocalAppStrings.current
+    val isBusy = state.isSearching || state.groundingState is MapsGroundingUiState.Loading
 
     Column(
         modifier = modifier
@@ -59,30 +64,30 @@ internal fun GoogleMapsOnlineSearchActionRow(
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        if (state.isEnabledInSettings && state.isApiKeyConfigured && state.isOnline) {
+        if (state.isEnabledInSettings && hasBackend && state.isOnline) {
             OutlinedButton(
                 onClick = onSearchGoogleMapsOnline,
-                enabled = !state.isSearching,
+                enabled = !isBusy,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
                     .testTag("search_google_maps_online_button")
             ) {
-                if (state.isSearching) {
+                if (isBusy) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text(strings.searchGoogleMapsSearching, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(strings.askingGoogleMapsLive, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else {
                     Icon(
                         imageVector = Icons.Filled.TravelExplore,
-                        contentDescription = strings.searchGoogleMapsOnlineAction,
+                        contentDescription = strings.askGoogleMapsLiveAction,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text(strings.searchGoogleMapsOnlineAction, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(strings.askGoogleMapsLiveAction, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-        } else if (state.isEnabledInSettings && state.isApiKeyConfigured && !state.isOnline) {
+        } else if (state.isEnabledInSettings && hasBackend && !state.isOnline) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),

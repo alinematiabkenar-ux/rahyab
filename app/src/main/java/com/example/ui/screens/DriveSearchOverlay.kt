@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.SavedPlaceType
+import com.example.data.online.MapsGroundingUiState
 import com.example.data.online.PhotonSearchClient
 import com.example.data.search.OfflineAddressSearchEngine
 import com.example.data.search.PlaceSearchResult
@@ -138,7 +139,7 @@ internal fun SearchResultsOverlayCard(
                     }
                 }
             }
-        } else if (results.isEmpty() && googleMapsState.results.isEmpty()) {
+        } else if (results.isEmpty() && googleMapsState.results.isEmpty() && googleMapsState.groundingState is MapsGroundingUiState.Idle) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -229,6 +230,15 @@ internal fun SearchResultsOverlayCard(
                             onSelectPlace = onSelectPlace
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                    }
+                }
+                if (googleMapsState.groundingState !is MapsGroundingUiState.Idle) {
+                    item(key = "google_maps_grounding_answer") {
+                        GoogleMapsGroundingAnswerCard(
+                            state = googleMapsState.groundingState,
+                            onRetry = onSearchGoogleMapsOnline,
+                            onSelectMatchedPlace = onSelectPlace
+                        )
                     }
                 }
                 item(key = "google_maps_explicit_action") {

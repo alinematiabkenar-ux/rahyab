@@ -568,6 +568,19 @@ interface AppStrings {
     val googleMapsOnlineSearchToggle: String
     val googleMapsOnlineSearchHint: String
     val openInGoogleMapsAction: String
+    // Live Google Maps Grounding (Firebase AI Logic + Google Maps tool)
+    val askGoogleMapsLiveAction: String
+    val askingGoogleMapsLive: String
+    val googleMapsLiveBadge: String
+    val googleMapsLiveAttribution: String
+    val googleMapsLiveSourcesTitle: String
+    val placeLiveInfoButton: String
+    val placeLiveInfoLoading: String
+    val placeLiveInfoTitle: String
+    val placeLiveInfoRetry: String
+    val googleMapsLiveTimeoutError: String
+    val googleMapsLiveEmptyError: String
+    val googleMapsLiveRouteAction: String
 }
 
 val LocalAppStrings = compositionLocalOf<AppStrings> { EnglishStrings }
