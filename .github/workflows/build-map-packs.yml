@@ -152,13 +152,16 @@ jobs:
       - name: Build state pack inside Valhalla + Osmium + DuckDB container
         if: steps.check_skip.outputs.skip != 'yes'
         run: |
-          mkdir -p "$RUNNER_TEMP/output" "$RUNNER_TEMP/cache"
+          mkdir -p "$RUNNER_TEMP/output" "$RUNNER_TEMP/cache" "$RUNNER_TEMP/tmp"
           docker build -t rahyab-builder ./data-pipeline
           BASE_URL="https://github.com/${{ github.repository }}/releases/latest/download"
           docker run --rm \
             -e CI=true \
+            -e TMPDIR=/tmp \
+            -e SQLITE_TMPDIR=/tmp \
             -v "$RUNNER_TEMP/output:/output" \
             -v "$RUNNER_TEMP/cache:/cache" \
+            -v "$RUNNER_TEMP/tmp:/tmp" \
             rahyab-builder \
             --state "${{ matrix.pack }}" \
             --output-dir /output \
@@ -231,11 +234,20 @@ jobs:
           fi
           shopt -s nullglob
           FILES=(/tmp/manifests/manifest_*.json)
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "No per-pack manifests were generated; skipping manifest merge and release upload so the existing release manifest remains intact."
+            exit 0
+          fi
+          echo "Merging ${#FILES[@]} per-pack manifest(s) with existing release manifest..."
           python3 data-pipeline/build_state_pack.py \
             --merge-manifests "${FILES[@]}" \
             $EXISTING_ARG \
             --output-dir /tmp/final \
             --base-url "$BASE_URL" \
             --build-version "${{ needs.plan.outputs.build_version }}"
+          if [ ! -f /tmp/final/manifest.json ]; then
+            echo "Merged manifest /tmp/final/manifest.json was not written; skipping release upload."
+            exit 0
+          fi
           gh release upload "packs-latest" /tmp/final/manifest.json --clobber
           echo "Manifest published at: $BASE_URL/manifest.json"

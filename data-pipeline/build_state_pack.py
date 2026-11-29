@@ -26,11 +26,13 @@ from __future__ import annotations
 import argparse
 from collections import deque
 import datetime
+import gc
 import hashlib
 import json
 import math
 import os
 import re
+import resource
 import shutil
 import sqlite3
 import subprocess
@@ -47,9 +49,12 @@ if _SCRIPT_DIR not in sys.path:
 from address_utils import (
     ADDRESS_DEDUP_MAX_DISTANCE_M,
     deduplicate_addresses,
+    deduplicate_staged_addresses_to_sqlite,
+    init_address_staging_schema,
     normalize_house_number,
     normalize_street,
     populate_addresses_fts,
+    stage_address_rows,
 )
 from extras_builder import (
     build_elevation_tiles,
@@ -1011,6 +1016,335 @@ def deduplicate_overture_and_osm_places(
     return kept_overture, kept_osm, dedup_removed
 
 
+STAGING_BATCH_SIZE = 25_000
+OSM_FLUSH_BATCH_SIZE = 10_000
+DEFAULT_DUCKDB_MEMORY_LIMIT = "3GB"
+DEFAULT_DUCKDB_THREADS = 2
+SQLITE_CACHE_SIZE_KB = 64_000  # 64 MiB hard cap per connection
+
+
+def _read_proc_status_mib() -> tuple[float | None, float | None]:
+    """Return (VmRSS_MiB, VmHWM_MiB) on Linux, falling back to ru_maxrss for peak."""
+    rss_mib: float | None = None
+    hwm_mib: float | None = None
+    try:
+        with open("/proc/self/status", "r", encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("VmRSS:"):
+                    rss_mib = int(line.split()[1]) / 1024.0
+                elif line.startswith("VmHWM:"):
+                    hwm_mib = int(line.split()[1]) / 1024.0
+    except OSError:
+        pass
+    if hwm_mib is None:
+        try:
+            ru_maxrss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            # On Linux ru_maxrss is KiB; on macOS it is bytes.
+            hwm_mib = ru_maxrss / (1024.0 * 1024.0) if sys.platform == "darwin" else ru_maxrss / 1024.0
+        except Exception:
+            pass
+    return rss_mib, hwm_mib
+
+
+def _read_system_mem_mib() -> tuple[float | None, float | None]:
+    """Return (MemAvailable_MiB, MemTotal_MiB) from /proc/meminfo if available."""
+    avail_kb: int | None = None
+    total_kb: int | None = None
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("MemAvailable:"):
+                    avail_kb = int(line.split()[1])
+                elif line.startswith("MemTotal:"):
+                    total_kb = int(line.split()[1])
+                if avail_kb is not None and total_kb is not None:
+                    break
+    except OSError:
+        pass
+    return (
+        avail_kb / 1024.0 if avail_kb is not None else None,
+        total_kb / 1024.0 if total_kb is not None else None,
+    )
+
+
+def _read_cgroup_mem_mib() -> tuple[float | None, float | None]:
+    """Return (cgroup_current_MiB, cgroup_limit_MiB) for cgroup v2 or v1 containers."""
+    candidates = (
+        ("/sys/fs/cgroup/memory.current", "/sys/fs/cgroup/memory.max"),
+        ("/sys/fs/cgroup/memory/memory.usage_in_bytes", "/sys/fs/cgroup/memory/memory.limit_in_bytes"),
+    )
+    for cur_path, max_path in candidates:
+        try:
+            raw_cur = Path(cur_path).read_text(encoding="utf-8").strip()
+            cur_bytes = int(raw_cur)
+        except (OSError, ValueError):
+            continue
+        limit_mib: float | None = None
+        try:
+            raw_max = Path(max_path).read_text(encoding="utf-8").strip()
+            if raw_max.isdigit():
+                lim_bytes = int(raw_max)
+                # Ignore "unlimited" sentinel values near INT64_MAX
+                if 0 < lim_bytes < (1 << 50):
+                    limit_mib = lim_bytes / (1024.0 * 1024.0)
+        except (OSError, ValueError):
+            pass
+        return cur_bytes / (1024.0 * 1024.0), limit_mib
+    return None, None
+
+
+def log_resource_usage(stage: str, paths: list[Path] | None = None) -> str:
+    """Log process RSS/peak RSS, system/cgroup memory, and free disk space for `stage`."""
+    parts: list[str] = []
+    rss_mib, hwm_mib = _read_proc_status_mib()
+    if rss_mib is not None and hwm_mib is not None:
+        parts.append(f"rss={rss_mib:.1f} MiB (peak={hwm_mib:.1f} MiB)")
+    elif hwm_mib is not None:
+        parts.append(f"peak_rss={hwm_mib:.1f} MiB")
+
+    avail_mib, total_mib = _read_system_mem_mib()
+    if avail_mib is not None and total_mib is not None:
+        parts.append(f"sys_avail={avail_mib:.0f}/{total_mib:.0f} MiB")
+
+    cg_cur, cg_lim = _read_cgroup_mem_mib()
+    if cg_cur is not None:
+        if cg_lim is not None:
+            parts.append(f"cgroup={cg_cur:.1f}/{cg_lim:.0f} MiB")
+        else:
+            parts.append(f"cgroup={cg_cur:.1f} MiB")
+
+    seen_devs: set[int] = set()
+    for path in paths or []:
+        target = path
+        while not target.exists() and target.parent != target:
+            target = target.parent
+        try:
+            dev_id = target.stat().st_dev
+            if dev_id in seen_devs:
+                continue
+            seen_devs.add(dev_id)
+            usage = shutil.disk_usage(target)
+            free_gib = usage.free / (1024.0 ** 3)
+            total_gib = usage.total / (1024.0 ** 3)
+            parts.append(f"disk({target})={free_gib:.2f}/{total_gib:.1f} GiB free")
+        except OSError:
+            continue
+
+    msg = f"[resources] {stage}: " + " | ".join(parts)
+    print(msg, flush=True)
+    return msg
+
+
+def _configure_sqlite_bulk_pragmas(conn: sqlite3.Connection) -> None:
+    """Configure SQLite for fast bulk builds with bounded RAM and disk-backed temp files."""
+    conn.executescript(
+        f"""
+        PRAGMA journal_mode = OFF;
+        PRAGMA synchronous = OFF;
+        PRAGMA temp_store = FILE;
+        PRAGMA cache_size = -{SQLITE_CACHE_SIZE_KB};
+        """
+    )
+
+
+def _configure_duckdb_connection(duck_conn, temp_dir: Path) -> None:
+    """Bound DuckDB RAM and spill buffers to disk when streaming multi-million-row GeoParquet."""
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    mem_limit = os.environ.get("RAHYAB_DUCKDB_MEMORY_LIMIT", DEFAULT_DUCKDB_MEMORY_LIMIT)
+    try:
+        threads = max(1, int(os.environ.get("RAHYAB_DUCKDB_THREADS", str(DEFAULT_DUCKDB_THREADS))))
+    except ValueError:
+        threads = DEFAULT_DUCKDB_THREADS
+    escaped_tmp = str(temp_dir).replace("'", "''")
+    for stmt in (
+        f"SET memory_limit='{mem_limit}';",
+        f"SET temp_directory='{escaped_tmp}';",
+        "SET preserve_insertion_order=false;",
+        f"SET threads={threads};",
+    ):
+        try:
+            duck_conn.execute(stmt)
+        except Exception as exc:
+            print(f"[duckdb] Optional pragma skipped ({stmt}): {exc}", flush=True)
+
+
+def init_places_staging_schema(stage_conn: sqlite3.Connection) -> None:
+    """Create the on-disk staging table used for low-memory streaming place deduplication."""
+    stage_conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS stage_places (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT,
+            src_order INTEGER NOT NULL,
+            norm_name TEXT NOT NULL,
+            name TEXT NOT NULL,
+            brand TEXT NOT NULL,
+            category TEXT NOT NULL,
+            category_keywords TEXT NOT NULL,
+            address TEXT NOT NULL,
+            city TEXT NOT NULL,
+            state TEXT NOT NULL,
+            postcode TEXT NOT NULL,
+            lat REAL NOT NULL,
+            lon REAL NOT NULL,
+            source TEXT NOT NULL,
+            popularity REAL NOT NULL
+        )
+        """
+    )
+
+
+def stage_place_rows(
+    stage_cur: sqlite3.Cursor,
+    rows,
+    src_order: int,
+    batch_size: int = STAGING_BATCH_SIZE,
+) -> int:
+    """
+    Stage 12-tuple place rows:
+      (name, brand, category, category_keywords, address, city, state, postcode, lat, lon, source, popularity)
+    into `stage_places` in bounded batches.
+    """
+    insert_sql = (
+        "INSERT INTO stage_places "
+        "(src_order, norm_name, name, brand, category, category_keywords, address, city, state, postcode, lat, lon, source, popularity) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    buf: list[tuple] = []
+    staged = 0
+    for row in rows:
+        name, brand, category, category_keywords, address, city, state, postcode, lat, lon, source, popularity = row
+        norm_name = _normalize_place_name(name)
+        buf.append((
+            src_order,
+            norm_name,
+            name,
+            brand,
+            category,
+            category_keywords,
+            address,
+            city,
+            state,
+            postcode,
+            lat,
+            lon,
+            source,
+            popularity,
+        ))
+        if len(buf) >= batch_size:
+            stage_cur.executemany(insert_sql, buf)
+            staged += len(buf)
+            buf.clear()
+    if buf:
+        stage_cur.executemany(insert_sql, buf)
+        staged += len(buf)
+        buf.clear()
+    return staged
+
+
+def deduplicate_staged_places_to_sqlite(
+    stage_conn: sqlite3.Connection,
+    out_conn: sqlite3.Connection,
+    max_distance_m: float = DEDUP_MAX_DISTANCE_M,
+    batch_size: int = STAGING_BATCH_SIZE,
+) -> tuple[int, int, int]:
+    """
+    Stream staged places from `stage_places` ordered by `(norm_name, src_order, seq)`
+    and deduplicate one `norm_name` group at a time using `deduplicate_overture_and_osm_places`.
+
+    Because cross-source deduplication only compares rows with identical normalized names
+    and `seq` preserves original order within each source, results match in-memory
+    `deduplicate_overture_and_osm_places` while using O(single_name_group) RAM.
+    Returns `(kept_overture_count, kept_osm_count, dedup_removed)`.
+    """
+    read_cur = stage_conn.cursor()
+    write_cur = out_conn.cursor()
+
+    insert_sql = (
+        "INSERT INTO places "
+        "(name, brand, category, category_keywords, address, city, state, postcode, lat, lon, source, popularity) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+
+    read_cur.execute(
+        """
+        SELECT norm_name, src_order,
+               name, brand, category, category_keywords, address, city, state, postcode, lat, lon, source, popularity
+        FROM stage_places
+        ORDER BY norm_name, src_order, seq
+        """
+    )
+
+    out_batch: list[tuple] = []
+    kept_overture_total = 0
+    kept_osm_total = 0
+    removed_total = 0
+
+    current_norm: str | None = None
+    group_ov: list[tuple] = []
+    group_osm: list[tuple] = []
+
+    def _flush_out_batch(force: bool = False) -> None:
+        if out_batch and (force or len(out_batch) >= batch_size):
+            write_cur.executemany(insert_sql, out_batch)
+            out_batch.clear()
+
+    def _flush_group() -> None:
+        nonlocal kept_overture_total, kept_osm_total, removed_total
+        if not group_ov and not group_osm:
+            return
+        if not current_norm:
+            # Matches in-memory deduplicate_overture_and_osm_places: rows with empty
+            # normalized name are never deduplicated against each other.
+            kept_overture_total += len(group_ov)
+            kept_osm_total += len(group_osm)
+            out_batch.extend(group_ov)
+            out_batch.extend(group_osm)
+        else:
+            kept_ov, kept_osm, removed = deduplicate_overture_and_osm_places(
+                group_ov,
+                group_osm,
+                max_distance_m=max_distance_m,
+            )
+            kept_overture_total += len(kept_ov)
+            kept_osm_total += len(kept_osm)
+            removed_total += removed
+            out_batch.extend(kept_ov)
+            out_batch.extend(kept_osm)
+        group_ov.clear()
+        group_osm.clear()
+        _flush_out_batch(force=False)
+
+    while True:
+        rows = read_cur.fetchmany(batch_size)
+        if not rows:
+            break
+        for row in rows:
+            norm_name = row[0]
+            src_order = row[1]
+            place_tuple = row[2:]
+            if norm_name != current_norm:
+                _flush_group()
+                current_norm = norm_name
+            if not norm_name:
+                # Stream empty-name rows immediately so they never accumulate
+                if src_order == 0:
+                    kept_overture_total += 1
+                else:
+                    kept_osm_total += 1
+                out_batch.append(place_tuple)
+                _flush_out_batch(force=False)
+            elif src_order == 0:
+                group_ov.append(place_tuple)
+            else:
+                group_osm.append(place_tuple)
+
+    _flush_group()
+    _flush_out_batch(force=True)
+    read_cur.close()
+    write_cur.close()
+    return kept_overture_total, kept_osm_total, removed_total
+
+
 def build_places_fts5_db(
     pack_code: str,
     state_abbr: str,
@@ -1020,9 +1354,6 @@ def build_places_fts5_db(
     out_db: Path,
 ) -> tuple[str, int]:
     import osmium
-
-    import math
-    import re
 
     CARDINAL_DIRECTIONS = {
         "N": 0.0, "NNE": 22.5, "NE": 45.0, "ENE": 67.5,
@@ -1075,14 +1406,81 @@ def build_places_fts5_db(
         return 2.0 * r * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
 
     class OsmPlaceAndHazardHandler(osmium.SimpleHandler):
-        def __init__(self, abbr: str, place_batch: list, address_batch: list, hazard_batch: list):
+        """Streams OSM POIs, addresses, and hazards into on-disk SQLite tables in bounded batches."""
+
+        def __init__(
+            self,
+            abbr: str,
+            stage_cursor: sqlite3.Cursor,
+            hazard_cursor: sqlite3.Cursor,
+            flush_threshold: int = OSM_FLUSH_BATCH_SIZE,
+        ):
             super().__init__()
             self.state_abbr = abbr
-            self.places = place_batch
-            self.addresses = address_batch
-            self.hazards = hazard_batch
+            self._stage_cur = stage_cursor
+            self._hazard_cur = hazard_cursor
+            self._flush_threshold = flush_threshold
+            self._place_buf: list[tuple] = []
+            self._address_buf: list[tuple] = []
+            self._hazard_buf: list[tuple] = []
+            self.places_count = 0
+            self.addresses_count = 0
+            self.hazards_count = 0
             self.speed_camera_nodes: dict[int, dict] = {}
             self.enforcement_relations: list[dict] = []
+
+        def _flush_places(self) -> None:
+            if not self._place_buf:
+                return
+            self.places_count += stage_place_rows(
+                self._stage_cur,
+                self._place_buf,
+                src_order=1,
+                batch_size=self._flush_threshold,
+            )
+            self._place_buf.clear()
+
+        def _flush_addresses(self) -> None:
+            if not self._address_buf:
+                return
+            self.addresses_count += stage_address_rows(
+                self._stage_cur,
+                self._address_buf,
+                src_order=1,
+                batch_size=self._flush_threshold,
+            )
+            self._address_buf.clear()
+
+        def _flush_hazards(self) -> None:
+            if not self._hazard_buf:
+                return
+            self._hazard_cur.executemany(
+                "INSERT INTO road_hazards (type, lat, lon, label, speed_limit_mph, direction, osm_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                self._hazard_buf,
+            )
+            self.hazards_count += len(self._hazard_buf)
+            self._hazard_buf.clear()
+
+        def flush(self) -> None:
+            self._flush_places()
+            self._flush_addresses()
+            self._flush_hazards()
+
+        def _append_place(self, row: tuple) -> None:
+            self._place_buf.append(row)
+            if len(self._place_buf) >= self._flush_threshold:
+                self._flush_places()
+
+        def _append_address(self, row: tuple) -> None:
+            self._address_buf.append(row)
+            if len(self._address_buf) >= self._flush_threshold:
+                self._flush_addresses()
+
+        def _append_hazard(self, row: tuple) -> None:
+            self._hazard_buf.append(row)
+            if len(self._hazard_buf) >= self._flush_threshold:
+                self._flush_hazards()
 
         def _process(self, tags, lat: float, lon: float, osm_id: str | None = None, node_id: int | None = None):
             if not (bbox[1] <= lat <= bbox[3] and bbox[0] <= lon <= bbox[2]):
@@ -1100,19 +1498,19 @@ def build_places_fts5_db(
                     "osm_id": f"node/{node_id}",
                 }
             elif tags.get("railway") in ("level_crossing", "crossing"):
-                self.hazards.append(("railroad", lat, lon, tags.get("name", "Railroad Crossing"), None, None, osm_id))
+                self._append_hazard(("railroad", lat, lon, tags.get("name", "Railroad Crossing"), None, None, osm_id))
             elif tags.get("highway") == "stop":
-                self.hazards.append(("stop_sign", lat, lon, tags.get("name", "Stop Sign"), None, None, osm_id))
+                self._append_hazard(("stop_sign", lat, lon, tags.get("name", "Stop Sign"), None, None, osm_id))
             elif tags.get("highway") == "traffic_signals":
-                self.hazards.append(("traffic_signal", lat, lon, tags.get("name", "Traffic Signal"), None, None, osm_id))
+                self._append_hazard(("traffic_signal", lat, lon, tags.get("name", "Traffic Signal"), None, None, osm_id))
             elif tags.get("barrier") == "toll_booth":
-                self.hazards.append(("toll_booth", lat, lon, tags.get("name", "Toll Booth"), None, None, osm_id))
+                self._append_hazard(("toll_booth", lat, lon, tags.get("name", "Toll Booth"), None, None, osm_id))
             elif tags.get("amenity") == "school" or tags.get("zone:traffic") == "US:school":
-                self.hazards.append(("school_zone", lat, lon, tags.get("name", "School Zone"), 20, None, osm_id))
+                self._append_hazard(("school_zone", lat, lon, tags.get("name", "School Zone"), 20, None, osm_id))
 
             tc = (tags.get("traffic_calming") or "").strip().lower()
             if tc in ("bump", "hump", "table", "cushion", "dip", "yes"):
-                self.hazards.append(("speed_bump", lat, lon, tc, None, None, osm_id))
+                self._append_hazard(("speed_bump", lat, lon, tc, None, None, osm_id))
 
             # OSM POIs, cities, and street addresses
             name = tags.get("name", "").strip()
@@ -1134,7 +1532,7 @@ def build_places_fts5_db(
 
             # Move unnamed OSM house addresses (no name and no POI category) into the dedicated addresses table
             if housenumber and street and not name and not category:
-                self.addresses.append((
+                self._append_address((
                     housenumber, street, unit, city, self.state_abbr, postcode, lat, lon, "osm",
                 ))
                 return
@@ -1153,7 +1551,7 @@ def build_places_fts5_db(
                     tags.get("amenity"),
                     tags.get("cuisine"),
                 )
-                self.places.append((
+                self._append_place((
                     name, brand, category, category_keywords, address, city, self.state_abbr,
                     postcode, lat, lon, "osm", popularity,
                 ))
@@ -1170,7 +1568,7 @@ def build_places_fts5_db(
                     if nd.location.valid():
                         w_lat, w_lon = nd.lat, nd.lon
                         if bbox[1] <= w_lat <= bbox[3] and bbox[0] <= w_lon <= bbox[2]:
-                            self.hazards.append(("speed_bump", w_lat, w_lon, tc, None, None, f"way/{w.id}"))
+                            self._append_hazard(("speed_bump", w_lat, w_lon, tc, None, None, f"way/{w.id}"))
                         break
 
             # Capture unnamed OSM building/way addresses that may not emit an area
@@ -1184,7 +1582,7 @@ def build_places_fts5_db(
                     lat = sum(c[0] for c in coords) / len(coords)
                     lon = sum(c[1] for c in coords) / len(coords)
                     if bbox[1] <= lat <= bbox[3] and bbox[0] <= lon <= bbox[2]:
-                        self.addresses.append((
+                        self._append_address((
                             housenumber,
                             street,
                             w.tags.get("addr:unit", "").strip(),
@@ -1272,455 +1670,582 @@ def build_places_fts5_db(
     if out_db.exists():
         out_db.unlink()
 
-    conn = sqlite3.connect(str(out_db))
-    cur = conn.cursor()
-    cur.executescript("""
-        PRAGMA journal_mode = OFF;
-        PRAGMA synchronous = OFF;
+    work_tmp = out_db.parent / f".{pack_code}_places_work"
+    shutil.rmtree(work_tmp, ignore_errors=True)
+    work_tmp.mkdir(parents=True, exist_ok=True)
+    stage_db_path = work_tmp / f"{pack_code}_staging.db"
+    resource_paths = [out_db.parent, work_tmp, Path("/tmp")]
 
-        CREATE TABLE places (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            brand TEXT DEFAULT '',
-            category TEXT DEFAULT '',
-            category_keywords TEXT DEFAULT '',
-            address TEXT DEFAULT '',
-            city TEXT DEFAULT '',
-            state TEXT DEFAULT '',
-            postcode TEXT DEFAULT '',
-            lat REAL NOT NULL,
-            lon REAL NOT NULL,
-            source TEXT DEFAULT 'overture',
-            popularity REAL DEFAULT 1.0
-        );
-        CREATE INDEX idx_places_lat_lon ON places(lat, lon);
-        CREATE INDEX idx_places_state ON places(state);
+    prev_sqlite_tmpdir = os.environ.get("SQLITE_TMPDIR")
+    os.environ["SQLITE_TMPDIR"] = str(work_tmp)
 
-        CREATE TABLE addresses (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            number TEXT NOT NULL,
-            street TEXT NOT NULL,
-            unit TEXT DEFAULT '',
-            city TEXT DEFAULT '',
-            state TEXT DEFAULT '',
-            postcode TEXT DEFAULT '',
-            lat REAL NOT NULL,
-            lon REAL NOT NULL,
-            source TEXT DEFAULT 'overture'
-        );
-        CREATE INDEX idx_addresses_lat_lon ON addresses(lat, lon);
-        CREATE INDEX idx_addresses_street_num ON addresses(street, number);
-
-        CREATE TABLE road_hazards (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            type TEXT NOT NULL,
-            lat REAL NOT NULL,
-            lon REAL NOT NULL,
-            label TEXT DEFAULT '',
-            speed_limit_mph INTEGER,
-            direction REAL,
-            osm_id TEXT
-        );
-        CREATE INDEX idx_hazards_lat_lon ON road_hazards(lat, lon);
-        CREATE INDEX idx_hazards_type ON road_hazards(type);
-    """)
-
-    # 1. Query Overture Maps Places GeoParquet from AWS S3 via DuckDB with schema inspection
-    base_state_abbr = state_abbr.split("-")[0]
-    overture_s3 = f"s3://overturemaps-us-west-2/release/{overture_release}/theme=places/type=place/*"
-    places_source = "overture+osm"
-    normalized_overture_rows: list[tuple] = []
-    duck = None
+    conn: sqlite3.Connection | None = None
+    stage_conn: sqlite3.Connection | None = None
     try:
-        import duckdb
+        log_resource_usage(f"{pack_code}:places:start", resource_paths)
 
-        print(f"[overture] Inspecting & querying Overture Places ({overture_release}) for {pack_code.upper()} via DuckDB...", flush=True)
-        duck = duckdb.connect()
-        duck.execute("INSTALL httpfs; LOAD httpfs; INSTALL spatial; LOAD spatial;")
-        duck.execute("SET s3_region='us-west-2'; SET s3_access_key_id=''; SET s3_secret_access_key='';")
+        conn = sqlite3.connect(str(out_db))
+        _configure_sqlite_bulk_pragmas(conn)
+        cur = conn.cursor()
+        cur.executescript("""
+            CREATE TABLE places (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                brand TEXT DEFAULT '',
+                category TEXT DEFAULT '',
+                category_keywords TEXT DEFAULT '',
+                address TEXT DEFAULT '',
+                city TEXT DEFAULT '',
+                state TEXT DEFAULT '',
+                postcode TEXT DEFAULT '',
+                lat REAL NOT NULL,
+                lon REAL NOT NULL,
+                source TEXT DEFAULT 'overture',
+                popularity REAL DEFAULT 1.0
+            );
 
-        describe_rows = duck.execute(
-            f"DESCRIBE SELECT * FROM read_parquet('{overture_s3}', filename=false, hive_partitioning=1)"
-        ).fetchall()
-        schema_cols = {str(r[0]): str(r[1]) for r in describe_rows}
-        print(f"[overture] Discovered {len(schema_cols)} parquet columns: {', '.join(sorted(schema_cols.keys()))}", flush=True)
+            CREATE TABLE addresses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                number TEXT NOT NULL,
+                street TEXT NOT NULL,
+                unit TEXT DEFAULT '',
+                city TEXT DEFAULT '',
+                state TEXT DEFAULT '',
+                postcode TEXT DEFAULT '',
+                lat REAL NOT NULL,
+                lon REAL NOT NULL,
+                source TEXT DEFAULT 'overture'
+            );
 
-        counts_sql = build_overture_filter_counts_sql(
-            columns=schema_cols,
-            overture_s3=overture_s3,
-            bbox=bbox,
-        )
-        cnt_bbox, cnt_country, cnt_name, cnt_status = duck.execute(counts_sql).fetchone()
-        print(
-            f"[overture] Row counts for {pack_code.upper()}: "
-            f"in_bbox={cnt_bbox:,} -> after_country={cnt_country:,} -> "
-            f"after_name={cnt_name:,} -> after_operating_status={cnt_status:,}",
-            flush=True,
-        )
+            CREATE TABLE road_hazards (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                type TEXT NOT NULL,
+                lat REAL NOT NULL,
+                lon REAL NOT NULL,
+                label TEXT DEFAULT '',
+                speed_limit_mph INTEGER,
+                direction REAL,
+                osm_id TEXT
+            );
+        """)
 
-        overture_query = build_overture_places_sql(
-            columns=schema_cols,
-            overture_s3=overture_s3,
-            bbox=bbox,
-            base_state_abbr=base_state_abbr,
-        )
-        raw_overture_rows = duck.execute(overture_query).fetchall()
-        for row in raw_overture_rows:
-            name, brand, category, raw_cat_kw, address, city, state_val, postcode, lat, lon, popularity = row
-            cat_keywords = _build_category_keywords(category, raw_cat_kw)
-            normalized_overture_rows.append((
-                name, brand or "", category or "", cat_keywords, address or "",
-                city or "", state_val or base_state_abbr, postcode or "",
-                lat, lon, "overture", popularity,
-            ))
+        stage_conn = sqlite3.connect(str(stage_db_path))
+        _configure_sqlite_bulk_pragmas(stage_conn)
+        init_places_staging_schema(stage_conn)
+        init_address_staging_schema(stage_conn)
+        stage_cur = stage_conn.cursor()
 
-        print(f"[overture] Loaded {len(normalized_overture_rows):,} Overture businesses for {pack_code.upper()}", flush=True)
-    except Exception as exc:
-        places_source = "osm-only"
-        normalized_overture_rows = []
-        print(
-            f"RAHYAB WARNING: Overture Places query failed for {pack_code.upper()} ({exc}); "
-            "building places database from OpenStreetMap only.",
-            flush=True,
-        )
-    finally:
-        if duck is not None:
-            try:
-                duck.close()
-            except Exception:
-                pass
+        # 1. Stream Overture Maps Places GeoParquet from AWS S3 via DuckDB into stage_places
+        base_state_abbr = state_abbr.split("-")[0]
+        overture_s3 = f"s3://overturemaps-us-west-2/release/{overture_release}/theme=places/type=place/*"
+        places_source = "overture+osm"
+        overture_places_loaded = 0
+        duck = None
+        duck_places_tmp = work_tmp / "duckdb_places_tmp"
+        log_resource_usage(f"{pack_code}:overture_places:before", resource_paths)
+        try:
+            import duckdb
 
-    # 1b. Query Overture Maps Addresses GeoParquet from AWS S3 via DuckDB (with 30-mile buffered bbox)
-    overture_addresses_s3 = f"s3://overturemaps-us-west-2/release/{overture_release}/theme=addresses/type=address/*"
-    overture_address_rows: list[tuple] = []
-    addr_duck = None
-    try:
-        import duckdb
+            print(f"[overture] Inspecting & querying Overture Places ({overture_release}) for {pack_code.upper()} via DuckDB...", flush=True)
+            duck = duckdb.connect()
+            _configure_duckdb_connection(duck, duck_places_tmp)
+            duck.execute("INSTALL httpfs; LOAD httpfs; INSTALL spatial; LOAD spatial;")
+            duck.execute("SET s3_region='us-west-2'; SET s3_access_key_id=''; SET s3_secret_access_key='';")
 
-        buffered_addr_bbox = expand_bbox(bbox, BORDER_BUFFER_DEG_LON, BORDER_BUFFER_DEG_LAT)
-        print(f"[overture] Inspecting & querying Overture Addresses ({overture_release}) for {pack_code.upper()} via DuckDB...", flush=True)
-        addr_duck = duckdb.connect()
-        addr_duck.execute("INSTALL httpfs; LOAD httpfs; INSTALL spatial; LOAD spatial;")
-        addr_duck.execute("SET s3_region='us-west-2'; SET s3_access_key_id=''; SET s3_secret_access_key='';")
+            describe_rows = duck.execute(
+                f"DESCRIBE SELECT * FROM read_parquet('{overture_s3}', filename=false, hive_partitioning=1)"
+            ).fetchall()
+            schema_cols = {str(r[0]): str(r[1]) for r in describe_rows}
+            print(f"[overture] Discovered {len(schema_cols)} parquet columns: {', '.join(sorted(schema_cols.keys()))}", flush=True)
 
-        addr_describe = addr_duck.execute(
-            f"DESCRIBE SELECT * FROM read_parquet('{overture_addresses_s3}', filename=false, hive_partitioning=1)"
-        ).fetchall()
-        addr_cols = {str(r[0]): str(r[1]) for r in addr_describe}
-        print(f"[overture] Discovered {len(addr_cols)} address parquet columns: {', '.join(sorted(addr_cols.keys()))}", flush=True)
-
-        addr_sql = build_overture_addresses_sql(
-            columns=addr_cols,
-            overture_s3=overture_addresses_s3,
-            bbox=buffered_addr_bbox,
-        )
-        raw_addr_rows = addr_duck.execute(addr_sql).fetchall()
-        for row in raw_addr_rows:
-            num, st, unit, postcode, postal_city, levels, lat, lon = row
-            if lat is None or lon is None:
-                continue
-            city_val, state_val = _extract_city_and_state_from_levels(postal_city, levels, base_state_abbr)
-            overture_address_rows.append((
-                str(num).strip(),
-                str(st).strip(),
-                str(unit or "").strip(),
-                city_val,
-                state_val,
-                str(postcode or "").strip(),
-                float(lat),
-                float(lon),
-                "overture",
-            ))
-        print(f"[overture] Loaded {len(overture_address_rows):,} Overture addresses for {pack_code.upper()}", flush=True)
-    except Exception as exc:
-        overture_address_rows = []
-        print(
-            f"RAHYAB WARNING: Overture Addresses query failed for {pack_code.upper()} ({exc}); "
-            "continuing build without Overture addresses.",
-            flush=True,
-        )
-    finally:
-        if addr_duck is not None:
-            try:
-                addr_duck.close()
-            except Exception:
-                pass
-
-    # 2. Extract OSM addresses, POIs, and road hazards
-    print(f"[osm] Extracting addresses, POIs, and hazards from {pbf_path.name}...", flush=True)
-    osm_places: list = []
-    osm_addresses: list = []
-    osm_hazards: list = []
-    handler = OsmPlaceAndHazardHandler(base_state_abbr, osm_places, osm_addresses, osm_hazards)
-    handler.apply_file(str(pbf_path), locations=True)
-
-    # 2a. Resolve enforcement relations (speed cameras & red light cameras) and deduplicate cameras
-    camera_records: list[dict] = []
-    consumed_device_nodes: set[int] = set()
-    if handler.enforcement_relations:
-        wanted_nodes: set[int] = set()
-        wanted_ways: set[int] = set()
-        for rel in handler.enforcement_relations:
-            wanted_nodes.add(rel["device_node_id"])
-            if rel["from_node_id"] is not None:
-                wanted_nodes.add(rel["from_node_id"])
-            if rel["from_way_id"] is not None:
-                wanted_ways.add(rel["from_way_id"])
-        resolver = EnforcementGeometryResolver(wanted_nodes, wanted_ways)
-        resolver.apply_file(str(pbf_path), locations=True)
-        for rel in handler.enforcement_relations:
-            dev_id = rel["device_node_id"]
-            dev_coord = resolver.node_coords.get(dev_id)
-            if not dev_coord:
-                continue
-            lat, lon = dev_coord
-            if not (bbox[1] <= lat <= bbox[3] and bbox[0] <= lon <= bbox[2]):
-                continue
-            node_meta = resolver.node_tags.get(dev_id, {})
-            direction = rel["direction"]
-            if direction is None:
-                direction = _parse_direction_degrees(node_meta.get("direction"))
-            if direction is None:
-                from_coord = None
-                if rel["from_node_id"] is not None:
-                    from_coord = resolver.node_coords.get(rel["from_node_id"])
-                elif rel["from_way_id"] is not None:
-                    from_coord = resolver.way_coords.get(rel["from_way_id"])
-                if from_coord and (abs(from_coord[0] - lat) > 1e-6 or abs(from_coord[1] - lon) > 1e-6):
-                    direction = _bearing_degrees(from_coord[0], from_coord[1], lat, lon)
-            maxspeed_mph = rel["maxspeed_mph"]
-            if maxspeed_mph is None:
-                maxspeed_mph = _parse_maxspeed_mph(node_meta.get("maxspeed"))
-            consumed_device_nodes.add(dev_id)
-            camera_records.append({
-                "type": rel["type"],
-                "lat": lat,
-                "lon": lon,
-                "label": rel["label"] or node_meta.get("name") or "",
-                "speed_limit_mph": maxspeed_mph,
-                "direction": direction,
-                "osm_id": f"relation/{rel['rel_id']}",
-            })
-
-    for node_id, cam in handler.speed_camera_nodes.items():
-        if node_id not in consumed_device_nodes:
-            camera_records.append(cam)
-
-    # Deduplicate cameras by osm_id and by proximity (<= 25 m for same camera type)
-    deduped_cameras: list[dict] = []
-    seen_camera_osm_ids: set[str] = set()
-    for cam in camera_records:
-        oid = cam.get("osm_id") or ""
-        if oid and oid in seen_camera_osm_ids:
-            continue
-        is_near_dup = any(
-            existing["type"] == cam["type"]
-            and _haversine_m(existing["lat"], existing["lon"], cam["lat"], cam["lon"]) <= 25.0
-            for existing in deduped_cameras
-        )
-        if is_near_dup:
-            continue
-        if oid:
-            seen_camera_osm_ids.add(oid)
-        deduped_cameras.append(cam)
-        osm_hazards.append((
-            cam["type"],
-            cam["lat"],
-            cam["lon"],
-            cam["label"],
-            cam["speed_limit_mph"],
-            cam["direction"],
-            cam["osm_id"],
-        ))
-
-    speed_cam_count = sum(1 for c in deduped_cameras if c["type"] == "speed_camera")
-    red_light_cam_count = sum(1 for c in deduped_cameras if c["type"] == "red_light_camera")
-    print(
-        f"[osm] Extracted {len(osm_places):,} OSM places/addresses, {len(osm_hazards):,} road hazards "
-        f"(speed_camera={speed_cam_count:,}, red_light_camera={red_light_cam_count:,}) for {pack_code.upper()}",
-        flush=True,
-    )
-
-    # 2b. Cross-source deduplication: same normalized name within 50 m -> keep richer address
-    dedup_overture, dedup_osm, dedup_removed = deduplicate_overture_and_osm_places(
-        normalized_overture_rows,
-        osm_places,
-        max_distance_m=DEDUP_MAX_DISTANCE_M,
-    )
-    print(
-        f"[dedup] Removed {dedup_removed:,} Overture/OSM duplicates within {int(DEDUP_MAX_DISTANCE_M)}m "
-        f"(keeping {len(dedup_overture):,} Overture + {len(dedup_osm):,} OSM).",
-        flush=True,
-    )
-
-    # 2c. Deduplicate Overture + OSM addresses (same normalized number + street within 30 m, prefer Overture)
-    deduped_addresses, addr_dedup_removed = deduplicate_addresses(
-        overture_address_rows,
-        osm_addresses,
-        max_distance_m=ADDRESS_DEDUP_MAX_DISTANCE_M,
-    )
-    print(
-        f"[dedup] Addresses: removed {addr_dedup_removed:,} duplicates within {int(ADDRESS_DEDUP_MAX_DISTANCE_M)}m "
-        f"(keeping {len(deduped_addresses):,} addresses).",
-        flush=True,
-    )
-
-    cur.executemany(
-        "INSERT INTO places (name, brand, category, category_keywords, address, city, state, postcode, lat, lon, source, popularity) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        dedup_overture,
-    )
-    cur.executemany(
-        "INSERT INTO places (name, brand, category, category_keywords, address, city, state, postcode, lat, lon, source, popularity) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        dedup_osm,
-    )
-    cur.executemany(
-        "INSERT INTO addresses (number, street, unit, city, state, postcode, lat, lon, source) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        deduped_addresses,
-    )
-    cur.executemany(
-        "INSERT INTO road_hazards (type, lat, lon, label, speed_limit_mph, direction, osm_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        osm_hazards,
-    )
-    conn.commit()
-
-    # 3. Build SQLite FTS5 indexes (places_fts + addresses_fts with normalized street/number tokens)
-    print("[sqlite] Building FTS5 full-text search indexes (places_fts + addresses_fts)...", flush=True)
-    cur.executescript("""
-        CREATE VIEW places_fts_src AS
-        SELECT
-            id,
-            name,
-            brand,
-            CASE
-                WHEN category_keywords IS NOT NULL AND category_keywords != '' THEN category_keywords
-                ELSE category
-            END AS category,
-            address,
-            city,
-            postcode
-        FROM places;
-
-        CREATE VIRTUAL TABLE places_fts USING fts5(
-            name, brand, category, address, city, postcode,
-            content='places_fts_src', content_rowid='id',
-            tokenize='unicode61 remove_diacritics 2',
-            prefix='2 3 4'
-        );
-        INSERT INTO places_fts(places_fts) VALUES('rebuild');
-        INSERT INTO places_fts(places_fts) VALUES('optimize');
-
-        CREATE VIRTUAL TABLE addresses_fts USING fts5(
-            number, street, city, postcode,
-            content='addresses', content_rowid='id',
-            tokenize='unicode61 remove_diacritics 2',
-            prefix='1 2 3 4'
-        );
-    """)
-
-    # Populate addresses_fts with separate read/write cursors + fetchmany(25_000) & count assertion
-    populate_addresses_fts(conn, batch_size=25_000)
-    cur.executescript("""
-        INSERT INTO addresses_fts(addresses_fts) VALUES('optimize');
-        ANALYZE;
-        VACUUM;
-    """)
-    conn.commit()
-
-    # 4. Post-build verification check: total counts, full-state warnings, Eugene Best Buy & 24th Ave checks
-    total_places = cur.execute("SELECT COUNT(*) FROM places").fetchone()[0]
-    overture_count = cur.execute("SELECT COUNT(*) FROM places WHERE source = 'overture'").fetchone()[0]
-    osm_count = cur.execute("SELECT COUNT(*) FROM places WHERE source = 'osm'").fetchone()[0]
-    total_addresses = cur.execute("SELECT COUNT(*) FROM addresses").fetchone()[0]
-    overture_addr_count = cur.execute("SELECT COUNT(*) FROM addresses WHERE source = 'overture'").fetchone()[0]
-    osm_addr_count = cur.execute("SELECT COUNT(*) FROM addresses WHERE source = 'osm'").fetchone()[0]
-    speed_bump_count = cur.execute("SELECT COUNT(*) FROM road_hazards WHERE type = 'speed_bump'").fetchone()[0]
-    print(
-        f"[check] {pack_code.upper()} places DB ready ({places_source}): "
-        f"{total_places:,} total places ({overture_count:,} Overture, {osm_count:,} OSM); "
-        f"{total_addresses:,} total addresses ({overture_addr_count:,} Overture, {osm_addr_count:,} OSM); "
-        f"road_hazards speed_bump={speed_bump_count:,}.",
-        flush=True,
-    )
-
-    is_full_state = "parent" not in ALL_PACK_CATALOG.get(pack_code.lower(), {})
-    if is_full_state and places_source != "osm-only" and overture_count < FULL_STATE_MIN_OVERTURE_PLACES:
-        print(
-            f"RAHYAB WARNING: Full state {pack_code.upper()} has only {overture_count:,} Overture places "
-            f"(expected at least {FULL_STATE_MIN_OVERTURE_PLACES:,}).",
-            flush=True,
-        )
-    if is_full_state and total_addresses < FULL_STATE_MIN_ADDRESSES:
-        print(
-            f"RAHYAB WARNING: Full state {pack_code.upper()} has only {total_addresses:,} addresses "
-            f"(expected at least {FULL_STATE_MIN_ADDRESSES:,}).",
-            flush=True,
-        )
-
-    best_buy_candidates = cur.execute(
-        """
-        SELECT p.name, p.brand, p.category, p.address, p.city, p.state, p.postcode, p.lat, p.lon, p.source
-        FROM places_fts
-        JOIN places p ON p.id = places_fts.rowid
-        WHERE places_fts MATCH '"best" "buy"'
-        ORDER BY bm25(places_fts, 10.0, 12.0, 4.0, 5.0, 3.0, 2.0) ASC
-        LIMIT 200
-        """
-    ).fetchall()
-    eugene_best_buy = []
-    for row in best_buy_candidates:
-        dist_m = _haversine_meters(EUGENE_OR_LAT, EUGENE_OR_LON, row[7], row[8])
-        if dist_m <= EUGENE_CHECK_RADIUS_M:
-            eugene_best_buy.append((dist_m, row))
-    eugene_best_buy.sort(key=lambda item: item[0])
-
-    if eugene_best_buy:
-        for idx, (dist_m, (b_name, b_brand, b_cat, b_addr, b_city, b_state, b_zip, _, _, b_src)) in enumerate(eugene_best_buy, start=1):
-            formatted_addr = ", ".join(p for p in (b_addr, b_city, b_state, b_zip) if p)
+            counts_sql = build_overture_filter_counts_sql(
+                columns=schema_cols,
+                overture_s3=overture_s3,
+                bbox=bbox,
+            )
+            cnt_bbox, cnt_country, cnt_name, cnt_status = duck.execute(counts_sql).fetchone()
             print(
-                f"[check] Eugene Best Buy FTS5 match #{idx} ({dist_m / 1000.0:.2f} km from Eugene): "
-                f"{b_name} (brand='{b_brand}', source='{b_src}') — {formatted_addr or '(no street address)'}",
+                f"[overture] Row counts for {pack_code.upper()}: "
+                f"in_bbox={cnt_bbox:,} -> after_country={cnt_country:,} -> "
+                f"after_name={cnt_name:,} -> after_operating_status={cnt_status:,}",
                 flush=True,
             )
-    else:
+
+            overture_query = build_overture_places_sql(
+                columns=schema_cols,
+                overture_s3=overture_s3,
+                bbox=bbox,
+                base_state_abbr=base_state_abbr,
+            )
+            ov_cursor = duck.execute(overture_query)
+            while True:
+                raw_batch = ov_cursor.fetchmany(STAGING_BATCH_SIZE)
+                if not raw_batch:
+                    break
+                normalized_batch = []
+                for row in raw_batch:
+                    name, brand, category, raw_cat_kw, address, city, state_val, postcode, lat, lon, popularity = row
+                    if lat is None or lon is None:
+                        continue
+                    cat_keywords = _build_category_keywords(category, raw_cat_kw)
+                    normalized_batch.append((
+                        name, brand or "", category or "", cat_keywords, address or "",
+                        city or "", state_val or base_state_abbr, postcode or "",
+                        lat, lon, "overture", popularity,
+                    ))
+                overture_places_loaded += stage_place_rows(
+                    stage_cur,
+                    normalized_batch,
+                    src_order=0,
+                    batch_size=STAGING_BATCH_SIZE,
+                )
+            stage_conn.commit()
+            print(f"[overture] Loaded {overture_places_loaded:,} Overture businesses for {pack_code.upper()}", flush=True)
+        except Exception as exc:
+            places_source = "osm-only"
+            overture_places_loaded = 0
+            stage_cur.execute("DELETE FROM stage_places WHERE src_order = 0")
+            stage_conn.commit()
+            print(
+                f"RAHYAB WARNING: Overture Places query failed for {pack_code.upper()} ({exc}); "
+                "building places database from OpenStreetMap only.",
+                flush=True,
+            )
+        finally:
+            if duck is not None:
+                try:
+                    duck.close()
+                except Exception:
+                    pass
+                duck = None
+            shutil.rmtree(duck_places_tmp, ignore_errors=True)
+            gc.collect()
+        log_resource_usage(f"{pack_code}:overture_places:after", resource_paths)
+
+        # 1b. Stream Overture Maps Addresses GeoParquet from AWS S3 via DuckDB into stage_addresses
+        overture_addresses_s3 = f"s3://overturemaps-us-west-2/release/{overture_release}/theme=addresses/type=address/*"
+        overture_addresses_loaded = 0
+        addr_duck = None
+        duck_addr_tmp = work_tmp / "duckdb_addresses_tmp"
+        log_resource_usage(f"{pack_code}:overture_addresses:before", resource_paths)
+        try:
+            import duckdb
+
+            buffered_addr_bbox = expand_bbox(bbox, BORDER_BUFFER_DEG_LON, BORDER_BUFFER_DEG_LAT)
+            print(f"[overture] Inspecting & querying Overture Addresses ({overture_release}) for {pack_code.upper()} via DuckDB...", flush=True)
+            addr_duck = duckdb.connect()
+            _configure_duckdb_connection(addr_duck, duck_addr_tmp)
+            addr_duck.execute("INSTALL httpfs; LOAD httpfs; INSTALL spatial; LOAD spatial;")
+            addr_duck.execute("SET s3_region='us-west-2'; SET s3_access_key_id=''; SET s3_secret_access_key='';")
+
+            addr_describe = addr_duck.execute(
+                f"DESCRIBE SELECT * FROM read_parquet('{overture_addresses_s3}', filename=false, hive_partitioning=1)"
+            ).fetchall()
+            addr_cols = {str(r[0]): str(r[1]) for r in addr_describe}
+            print(f"[overture] Discovered {len(addr_cols)} address parquet columns: {', '.join(sorted(addr_cols.keys()))}", flush=True)
+
+            addr_sql = build_overture_addresses_sql(
+                columns=addr_cols,
+                overture_s3=overture_addresses_s3,
+                bbox=buffered_addr_bbox,
+            )
+            addr_cursor = addr_duck.execute(addr_sql)
+            while True:
+                raw_batch = addr_cursor.fetchmany(STAGING_BATCH_SIZE)
+                if not raw_batch:
+                    break
+                addr_batch = []
+                for row in raw_batch:
+                    num, st, unit, postcode, postal_city, levels, lat, lon = row
+                    if lat is None or lon is None:
+                        continue
+                    city_val, state_val = _extract_city_and_state_from_levels(postal_city, levels, base_state_abbr)
+                    addr_batch.append((
+                        str(num).strip(),
+                        str(st).strip(),
+                        str(unit or "").strip(),
+                        city_val,
+                        state_val,
+                        str(postcode or "").strip(),
+                        float(lat),
+                        float(lon),
+                        "overture",
+                    ))
+                overture_addresses_loaded += stage_address_rows(
+                    stage_cur,
+                    addr_batch,
+                    src_order=0,
+                    batch_size=STAGING_BATCH_SIZE,
+                )
+            stage_conn.commit()
+            print(f"[overture] Loaded {overture_addresses_loaded:,} Overture addresses for {pack_code.upper()}", flush=True)
+        except Exception as exc:
+            overture_addresses_loaded = 0
+            stage_cur.execute("DELETE FROM stage_addresses WHERE src_order = 0")
+            stage_conn.commit()
+            print(
+                f"RAHYAB WARNING: Overture Addresses query failed for {pack_code.upper()} ({exc}); "
+                "continuing build without Overture addresses.",
+                flush=True,
+            )
+        finally:
+            if addr_duck is not None:
+                try:
+                    addr_duck.close()
+                except Exception:
+                    pass
+                addr_duck = None
+            shutil.rmtree(duck_addr_tmp, ignore_errors=True)
+            gc.collect()
+        log_resource_usage(f"{pack_code}:overture_addresses:after", resource_paths)
+
+        # 2. Extract OSM addresses, POIs, and road hazards with disk-backed node-location index
+        log_resource_usage(f"{pack_code}:osm_extract:before", resource_paths)
+        print(f"[osm] Extracting addresses, POIs, and hazards from {pbf_path.name}...", flush=True)
+        osm_loc_idx = work_tmp / f"{pack_code}_osm_nodes.idx"
+        osm_loc_idx.unlink(missing_ok=True)
+        handler = OsmPlaceAndHazardHandler(base_state_abbr, stage_cur, cur)
+        try:
+            handler.apply_file(
+                str(pbf_path),
+                locations=True,
+                idx=f"sparse_file_array,{osm_loc_idx}",
+            )
+            handler.flush()
+        finally:
+            osm_loc_idx.unlink(missing_ok=True)
+
+        # 2a. Resolve enforcement relations (speed cameras & red light cameras) and deduplicate cameras
+        camera_records: list[dict] = []
+        consumed_device_nodes: set[int] = set()
+        if handler.enforcement_relations:
+            wanted_nodes: set[int] = set()
+            wanted_ways: set[int] = set()
+            for rel in handler.enforcement_relations:
+                wanted_nodes.add(rel["device_node_id"])
+                if rel["from_node_id"] is not None:
+                    wanted_nodes.add(rel["from_node_id"])
+                if rel["from_way_id"] is not None:
+                    wanted_ways.add(rel["from_way_id"])
+            resolver = EnforcementGeometryResolver(wanted_nodes, wanted_ways)
+            if wanted_ways:
+                resolver_loc_idx = work_tmp / f"{pack_code}_enforcement_nodes.idx"
+                resolver_loc_idx.unlink(missing_ok=True)
+                try:
+                    resolver.apply_file(
+                        str(pbf_path),
+                        locations=True,
+                        idx=f"sparse_file_array,{resolver_loc_idx}",
+                    )
+                finally:
+                    resolver_loc_idx.unlink(missing_ok=True)
+            else:
+                resolver.apply_file(str(pbf_path), locations=False)
+
+            for rel in handler.enforcement_relations:
+                dev_id = rel["device_node_id"]
+                dev_coord = resolver.node_coords.get(dev_id)
+                if not dev_coord:
+                    continue
+                lat, lon = dev_coord
+                if not (bbox[1] <= lat <= bbox[3] and bbox[0] <= lon <= bbox[2]):
+                    continue
+                node_meta = resolver.node_tags.get(dev_id, {})
+                direction = rel["direction"]
+                if direction is None:
+                    direction = _parse_direction_degrees(node_meta.get("direction"))
+                if direction is None:
+                    from_coord = None
+                    if rel["from_node_id"] is not None:
+                        from_coord = resolver.node_coords.get(rel["from_node_id"])
+                    elif rel["from_way_id"] is not None:
+                        from_coord = resolver.way_coords.get(rel["from_way_id"])
+                    if from_coord and (abs(from_coord[0] - lat) > 1e-6 or abs(from_coord[1] - lon) > 1e-6):
+                        direction = _bearing_degrees(from_coord[0], from_coord[1], lat, lon)
+                maxspeed_mph = rel["maxspeed_mph"]
+                if maxspeed_mph is None:
+                    maxspeed_mph = _parse_maxspeed_mph(node_meta.get("maxspeed"))
+                consumed_device_nodes.add(dev_id)
+                camera_records.append({
+                    "type": rel["type"],
+                    "lat": lat,
+                    "lon": lon,
+                    "label": rel["label"] or node_meta.get("name") or "",
+                    "speed_limit_mph": maxspeed_mph,
+                    "direction": direction,
+                    "osm_id": f"relation/{rel['rel_id']}",
+                })
+
+        for node_id, cam in handler.speed_camera_nodes.items():
+            if node_id not in consumed_device_nodes:
+                camera_records.append(cam)
+
+        # Deduplicate cameras by osm_id and by proximity (<= 25 m for same camera type)
+        deduped_cameras: list[dict] = []
+        seen_camera_osm_ids: set[str] = set()
+        camera_hazard_rows: list[tuple] = []
+        for cam in camera_records:
+            oid = cam.get("osm_id") or ""
+            if oid and oid in seen_camera_osm_ids:
+                continue
+            is_near_dup = any(
+                existing["type"] == cam["type"]
+                and _haversine_m(existing["lat"], existing["lon"], cam["lat"], cam["lon"]) <= 25.0
+                for existing in deduped_cameras
+            )
+            if is_near_dup:
+                continue
+            if oid:
+                seen_camera_osm_ids.add(oid)
+            deduped_cameras.append(cam)
+            camera_hazard_rows.append((
+                cam["type"],
+                cam["lat"],
+                cam["lon"],
+                cam["label"],
+                cam["speed_limit_mph"],
+                cam["direction"],
+                cam["osm_id"],
+            ))
+
+        if camera_hazard_rows:
+            cur.executemany(
+                "INSERT INTO road_hazards (type, lat, lon, label, speed_limit_mph, direction, osm_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                camera_hazard_rows,
+            )
+
+        speed_cam_count = sum(1 for c in deduped_cameras if c["type"] == "speed_camera")
+        red_light_cam_count = sum(1 for c in deduped_cameras if c["type"] == "red_light_camera")
+        total_osm_hazards = handler.hazards_count + len(camera_hazard_rows)
         print(
-            f"[check] Eugene Best Buy FTS5 search (within 15 km of {EUGENE_OR_LAT}, {EUGENE_OR_LON}) "
-            f"returned 0 matches in {pack_code.upper()}.",
+            f"[osm] Extracted {handler.places_count:,} OSM places, {handler.addresses_count:,} OSM addresses, "
+            f"{total_osm_hazards:,} road hazards "
+            f"(speed_camera={speed_cam_count:,}, red_light_camera={red_light_cam_count:,}) for {pack_code.upper()}",
+            flush=True,
+        )
+        stage_conn.commit()
+        conn.commit()
+        del handler, camera_records, deduped_cameras, seen_camera_osm_ids, camera_hazard_rows
+        gc.collect()
+        log_resource_usage(f"{pack_code}:osm_extract:after", resource_paths)
+
+        # 2b. Disk-backed streaming place deduplication: same normalized name within 50 m -> keep richer address
+        log_resource_usage(f"{pack_code}:dedup_places:before", resource_paths)
+        kept_overture_count, kept_osm_count, dedup_removed = deduplicate_staged_places_to_sqlite(
+            stage_conn,
+            conn,
+            max_distance_m=DEDUP_MAX_DISTANCE_M,
+            batch_size=STAGING_BATCH_SIZE,
+        )
+        conn.commit()
+        print(
+            f"[dedup] Removed {dedup_removed:,} Overture/OSM duplicates within {int(DEDUP_MAX_DISTANCE_M)}m "
+            f"(keeping {kept_overture_count:,} Overture + {kept_osm_count:,} OSM).",
+            flush=True,
+        )
+        log_resource_usage(f"{pack_code}:dedup_places:after", resource_paths)
+
+        # 2c. Disk-backed streaming address deduplication: same normalized (number, street) within 30 m -> prefer Overture
+        log_resource_usage(f"{pack_code}:dedup_addresses:before", resource_paths)
+        kept_addr_count, addr_dedup_removed = deduplicate_staged_addresses_to_sqlite(
+            stage_conn,
+            conn,
+            max_distance_m=ADDRESS_DEDUP_MAX_DISTANCE_M,
+            batch_size=STAGING_BATCH_SIZE,
+        )
+        conn.commit()
+        print(
+            f"[dedup] Addresses: removed {addr_dedup_removed:,} duplicates within {int(ADDRESS_DEDUP_MAX_DISTANCE_M)}m "
+            f"(keeping {kept_addr_count:,} addresses).",
+            flush=True,
+        )
+        log_resource_usage(f"{pack_code}:dedup_addresses:after", resource_paths)
+
+        # Release staging DB and reclaim disk space BEFORE creating secondary indexes, FTS5, and VACUUM
+        stage_cur.close()
+        stage_conn.close()
+        stage_conn = None
+        stage_db_path.unlink(missing_ok=True)
+        gc.collect()
+        log_resource_usage(f"{pack_code}:staging_cleanup:after", resource_paths)
+
+        # 2d. Create secondary B-tree indexes after bulk inserts for tighter layout and lower RAM/disk churn
+        print("[sqlite] Creating secondary indexes on places, addresses, and road_hazards...", flush=True)
+        cur.executescript("""
+            CREATE INDEX idx_places_lat_lon ON places(lat, lon);
+            CREATE INDEX idx_places_state ON places(state);
+            CREATE INDEX idx_addresses_lat_lon ON addresses(lat, lon);
+            CREATE INDEX idx_addresses_street_num ON addresses(street, number);
+            CREATE INDEX idx_hazards_lat_lon ON road_hazards(lat, lon);
+            CREATE INDEX idx_hazards_type ON road_hazards(type);
+        """)
+        conn.commit()
+        log_resource_usage(f"{pack_code}:indexes:after", resource_paths)
+
+        # 3. Build SQLite FTS5 indexes (places_fts + addresses_fts with normalized street/number tokens)
+        log_resource_usage(f"{pack_code}:fts_places:before", resource_paths)
+        print("[sqlite] Building FTS5 full-text search indexes (places_fts + addresses_fts)...", flush=True)
+        cur.executescript("""
+            CREATE VIEW places_fts_src AS
+            SELECT
+                id,
+                name,
+                brand,
+                CASE
+                    WHEN category_keywords IS NOT NULL AND category_keywords != '' THEN category_keywords
+                    ELSE category
+                END AS category,
+                address,
+                city,
+                postcode
+            FROM places;
+
+            CREATE VIRTUAL TABLE places_fts USING fts5(
+                name, brand, category, address, city, postcode,
+                content='places_fts_src', content_rowid='id',
+                tokenize='unicode61 remove_diacritics 2',
+                prefix='2 3 4'
+            );
+            INSERT INTO places_fts(places_fts) VALUES('rebuild');
+            INSERT INTO places_fts(places_fts) VALUES('optimize');
+        """)
+        conn.commit()
+        log_resource_usage(f"{pack_code}:fts_places:after", resource_paths)
+
+        log_resource_usage(f"{pack_code}:fts_addresses:before", resource_paths)
+        cur.executescript("""
+            CREATE VIRTUAL TABLE addresses_fts USING fts5(
+                number, street, city, postcode,
+                content='addresses', content_rowid='id',
+                tokenize='unicode61 remove_diacritics 2',
+                prefix='1 2 3 4'
+            );
+        """)
+
+        # Populate addresses_fts with separate read/write cursors + fetchmany(25_000) & count assertion
+        populate_addresses_fts(conn, batch_size=STAGING_BATCH_SIZE)
+        cur.execute("INSERT INTO addresses_fts(addresses_fts) VALUES('optimize')")
+        conn.commit()
+        log_resource_usage(f"{pack_code}:fts_addresses:after", resource_paths)
+
+        log_resource_usage(f"{pack_code}:vacuum:before", resource_paths)
+        cur.executescript("""
+            ANALYZE;
+            VACUUM;
+        """)
+        conn.commit()
+        log_resource_usage(f"{pack_code}:vacuum:after", resource_paths)
+
+        # 4. Post-build verification check: total counts, full-state warnings, Eugene Best Buy & 24th Ave checks
+        total_places = cur.execute("SELECT COUNT(*) FROM places").fetchone()[0]
+        overture_count = cur.execute("SELECT COUNT(*) FROM places WHERE source = 'overture'").fetchone()[0]
+        osm_count = cur.execute("SELECT COUNT(*) FROM places WHERE source = 'osm'").fetchone()[0]
+        total_addresses = cur.execute("SELECT COUNT(*) FROM addresses").fetchone()[0]
+        overture_addr_count = cur.execute("SELECT COUNT(*) FROM addresses WHERE source = 'overture'").fetchone()[0]
+        osm_addr_count = cur.execute("SELECT COUNT(*) FROM addresses WHERE source = 'osm'").fetchone()[0]
+        speed_bump_count = cur.execute("SELECT COUNT(*) FROM road_hazards WHERE type = 'speed_bump'").fetchone()[0]
+        print(
+            f"[check] {pack_code.upper()} places DB ready ({places_source}): "
+            f"{total_places:,} total places ({overture_count:,} Overture, {osm_count:,} OSM); "
+            f"{total_addresses:,} total addresses ({overture_addr_count:,} Overture, {osm_addr_count:,} OSM); "
+            f"road_hazards speed_bump={speed_bump_count:,}.",
             flush=True,
         )
 
-    # Eugene "24th Ave" address verification
-    eugene_24th_rows = cur.execute(
-        """
-        SELECT a.number, a.street, a.city, a.state, a.postcode, a.lat, a.lon, a.source
-        FROM addresses_fts
-        JOIN addresses a ON a.id = addresses_fts.rowid
-        WHERE addresses_fts MATCH 'street:("24th" "ave")'
-        LIMIT 200
-        """
-    ).fetchall()
-    eugene_24th_matches = [
-        r for r in eugene_24th_rows
-        if _haversine_meters(EUGENE_OR_LAT, EUGENE_OR_LON, r[5], r[6]) <= EUGENE_CHECK_RADIUS_M
-    ]
-    if eugene_24th_matches:
-        sample = eugene_24th_matches[0]
-        print(
-            f"[check] Eugene '24th Ave' address verification: {len(eugene_24th_matches):,} match(es) "
-            f"(e.g. {sample[0]} {sample[1]}, {sample[2]} {sample[3]} {sample[4]} [{sample[7]}]).",
-            flush=True,
-        )
-    else:
-        print(
-            f"[check] Eugene '24th Ave' address verification returned 0 matches in {pack_code.upper()}.",
-            flush=True,
-        )
+        is_full_state = "parent" not in ALL_PACK_CATALOG.get(pack_code.lower(), {})
+        if is_full_state and places_source != "osm-only" and overture_count < FULL_STATE_MIN_OVERTURE_PLACES:
+            print(
+                f"RAHYAB WARNING: Full state {pack_code.upper()} has only {overture_count:,} Overture places "
+                f"(expected at least {FULL_STATE_MIN_OVERTURE_PLACES:,}).",
+                flush=True,
+            )
+        if is_full_state and total_addresses < FULL_STATE_MIN_ADDRESSES:
+            print(
+                f"RAHYAB WARNING: Full state {pack_code.upper()} has only {total_addresses:,} addresses "
+                f"(expected at least {FULL_STATE_MIN_ADDRESSES:,}).",
+                flush=True,
+            )
 
-    conn.close()
-    print(f"[sqlite] Built {out_db} ({out_db.stat().st_size / (1024 * 1024):.1f} MB)", flush=True)
-    return places_source, total_addresses
+        best_buy_candidates = cur.execute(
+            """
+            SELECT p.name, p.brand, p.category, p.address, p.city, p.state, p.postcode, p.lat, p.lon, p.source
+            FROM places_fts
+            JOIN places p ON p.id = places_fts.rowid
+            WHERE places_fts MATCH '"best" "buy"'
+            ORDER BY bm25(places_fts, 10.0, 12.0, 4.0, 5.0, 3.0, 2.0) ASC
+            LIMIT 200
+            """
+        ).fetchall()
+        eugene_best_buy = []
+        for row in best_buy_candidates:
+            dist_m = _haversine_meters(EUGENE_OR_LAT, EUGENE_OR_LON, row[7], row[8])
+            if dist_m <= EUGENE_CHECK_RADIUS_M:
+                eugene_best_buy.append((dist_m, row))
+        eugene_best_buy.sort(key=lambda item: item[0])
+
+        if eugene_best_buy:
+            for idx, (dist_m, (b_name, b_brand, b_cat, b_addr, b_city, b_state, b_zip, _, _, b_src)) in enumerate(eugene_best_buy, start=1):
+                formatted_addr = ", ".join(p for p in (b_addr, b_city, b_state, b_zip) if p)
+                print(
+                    f"[check] Eugene Best Buy FTS5 match #{idx} ({dist_m / 1000.0:.2f} km from Eugene): "
+                    f"{b_name} (brand='{b_brand}', source='{b_src}') — {formatted_addr or '(no street address)'}",
+                    flush=True,
+                )
+        else:
+            print(
+                f"[check] Eugene Best Buy FTS5 search (within 15 km of {EUGENE_OR_LAT}, {EUGENE_OR_LON}) "
+                f"returned 0 matches in {pack_code.upper()}.",
+                flush=True,
+            )
+
+        # Eugene "24th Ave" address verification
+        eugene_24th_rows = cur.execute(
+            """
+            SELECT a.number, a.street, a.city, a.state, a.postcode, a.lat, a.lon, a.source
+            FROM addresses_fts
+            JOIN addresses a ON a.id = addresses_fts.rowid
+            WHERE addresses_fts MATCH 'street:("24th" "ave")'
+            LIMIT 200
+            """
+        ).fetchall()
+        eugene_24th_matches = [
+            r for r in eugene_24th_rows
+            if _haversine_meters(EUGENE_OR_LAT, EUGENE_OR_LON, r[5], r[6]) <= EUGENE_CHECK_RADIUS_M
+        ]
+        if eugene_24th_matches:
+            sample = eugene_24th_matches[0]
+            print(
+                f"[check] Eugene '24th Ave' address verification: {len(eugene_24th_matches):,} match(es) "
+                f"(e.g. {sample[0]} {sample[1]}, {sample[2]} {sample[3]} {sample[4]} [{sample[7]}]).",
+                flush=True,
+            )
+        else:
+            print(
+                f"[check] Eugene '24th Ave' address verification returned 0 matches in {pack_code.upper()}.",
+                flush=True,
+            )
+
+        conn.close()
+        conn = None
+        print(f"[sqlite] Built {out_db} ({out_db.stat().st_size / (1024 * 1024):.1f} MB)", flush=True)
+        return places_source, total_addresses
+    finally:
+        if stage_conn is not None:
+            try:
+                stage_conn.close()
+            except Exception:
+                pass
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        if prev_sqlite_tmpdir is None:
+            os.environ.pop("SQLITE_TMPDIR", None)
+        else:
+            os.environ["SQLITE_TMPDIR"] = prev_sqlite_tmpdir
+        shutil.rmtree(work_tmp, ignore_errors=True)
 
 
 def split_file_if_needed(path: Path, base_url: str, max_chunk_bytes: int = GITHUB_ASSET_SPLIT_BYTES) -> dict:
@@ -1945,6 +2470,7 @@ def build_pack(
             "pmtiles",
             lambda: extract_pmtiles(code, meta["bbox"], protomaps_url, output_dir / f"{code}.pmtiles"),
         )
+        log_resource_usage(f"{code}:pmtiles:after", [output_dir, cache_dir])
 
     if not skip_valhalla:
         buffered_pbf = _run_pack_stage(
@@ -1963,6 +2489,7 @@ def build_pack(
         )
         if buffered_pbf != primary_pbf:
             buffered_pbf.unlink(missing_ok=True)
+        log_resource_usage(f"{code}:valhalla:after", [output_dir, cache_dir])
 
     places_source = "overture+osm"
     address_count = 0

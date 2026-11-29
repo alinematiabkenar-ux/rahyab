@@ -165,6 +165,164 @@ def deduplicate_addresses(
     return kept, removed
 
 
+def init_address_staging_schema(stage_conn) -> None:
+    """Create the on-disk staging table used for low-memory streaming address deduplication."""
+    stage_conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS stage_addresses (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT,
+            src_order INTEGER NOT NULL,
+            norm_num TEXT NOT NULL,
+            norm_st TEXT NOT NULL,
+            number TEXT NOT NULL,
+            street TEXT NOT NULL,
+            unit TEXT NOT NULL,
+            city TEXT NOT NULL,
+            state TEXT NOT NULL,
+            postcode TEXT NOT NULL,
+            lat REAL NOT NULL,
+            lon REAL NOT NULL,
+            source TEXT NOT NULL
+        )
+        """
+    )
+
+
+def stage_address_rows(
+    stage_cur,
+    rows,
+    src_order: int,
+    batch_size: int = 25_000,
+) -> int:
+    """
+    Normalize and stage address tuples of shape:
+      (number, street, unit, city, state, postcode, lat, lon, source)
+    into `stage_addresses` in bounded batches. Rows missing a normalized house
+    number or normalized street name are skipped (matching `deduplicate_addresses`).
+    """
+    insert_sql = (
+        "INSERT INTO stage_addresses "
+        "(src_order, norm_num, norm_st, number, street, unit, city, state, postcode, lat, lon, source) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    buf: list[tuple] = []
+    staged = 0
+    for row in rows:
+        num, st, unit, city, state, postcode, lat, lon, source = row
+        norm_num = normalize_house_number(num)
+        norm_st = normalize_street(st)
+        if not norm_num or not norm_st:
+            continue
+        buf.append((
+            src_order,
+            norm_num,
+            norm_st,
+            num,
+            st,
+            unit,
+            city,
+            state,
+            postcode,
+            lat,
+            lon,
+            source,
+        ))
+        if len(buf) >= batch_size:
+            stage_cur.executemany(insert_sql, buf)
+            staged += len(buf)
+            buf.clear()
+    if buf:
+        stage_cur.executemany(insert_sql, buf)
+        staged += len(buf)
+        buf.clear()
+    return staged
+
+
+def deduplicate_staged_addresses_to_sqlite(
+    stage_conn,
+    out_conn,
+    max_distance_m: float = ADDRESS_DEDUP_MAX_DISTANCE_M,
+    batch_size: int = 25_000,
+) -> tuple[int, int]:
+    """
+    Stream addresses from `stage_addresses` ordered by `(norm_num, norm_st, src_order, seq)`
+    and deduplicate one `(norm_num, norm_st)` group at a time using a tiny per-group
+    spatial grid. Kept rows are batch-inserted directly into `out_conn`'s `addresses`
+    table.
+
+    Because `src_order=0` (Overture) sorts strictly before `src_order=1` (OSM) and
+    `seq` preserves original insertion order within each source, deduplication results
+    are mathematically identical to `deduplicate_addresses` while using O(group_size) RAM.
+    """
+    cell_deg = 0.0005  # ~55 m lat / ~40 m lon; 3x3 neighborhood covers 30 m
+    read_cur = stage_conn.cursor()
+    write_cur = out_conn.cursor()
+
+    insert_sql = (
+        "INSERT INTO addresses (number, street, unit, city, state, postcode, lat, lon, source) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+
+    read_cur.execute(
+        """
+        SELECT norm_num, norm_st, number, street, unit, city, state, postcode, lat, lon, source
+        FROM stage_addresses
+        ORDER BY norm_num, norm_st, src_order, seq
+        """
+    )
+
+    current_key: tuple[str, str] | None = None
+    group_grid: dict[tuple[int, int], list[tuple[float, float]]] = {}
+    out_batch: list[tuple] = []
+    kept_count = 0
+    removed_count = 0
+
+    while True:
+        rows = read_cur.fetchmany(batch_size)
+        if not rows:
+            break
+        for row in rows:
+            norm_num, norm_st, num, st, unit, city, state, postcode, lat, lon, source = row
+            key = (norm_num, norm_st)
+            if key != current_key:
+                current_key = key
+                group_grid.clear()
+
+            clat = int(math.floor(lat / cell_deg))
+            clon = int(math.floor(lon / cell_deg))
+
+            is_dup = False
+            for dlat in (-1, 0, 1):
+                if is_dup:
+                    break
+                for dlon in (-1, 0, 1):
+                    for ex_lat, ex_lon in group_grid.get((clat + dlat, clon + dlon), ()):
+                        if _haversine_meters(lat, lon, ex_lat, ex_lon) <= max_distance_m:
+                            is_dup = True
+                            break
+                    if is_dup:
+                        break
+
+            if is_dup:
+                removed_count += 1
+            else:
+                group_grid.setdefault((clat, clon), []).append((lat, lon))
+                out_batch.append((num, st, unit, city, state, postcode, lat, lon, source))
+                kept_count += 1
+                if len(out_batch) >= batch_size:
+                    write_cur.executemany(insert_sql, out_batch)
+                    out_batch.clear()
+
+    if out_batch:
+        write_cur.executemany(insert_sql, out_batch)
+        out_batch.clear()
+
+    group_grid.clear()
+    read_cur.close()
+    write_cur.close()
+    return kept_count, removed_count
+
+
 def populate_addresses_fts(conn, batch_size: int = 25_000) -> int:
     """
     Populate `addresses_fts` from `addresses` using separate read and write cursors
