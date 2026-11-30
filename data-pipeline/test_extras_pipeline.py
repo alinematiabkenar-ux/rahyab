@@ -567,7 +567,7 @@ class ExtrasPipelineUnitTest(unittest.TestCase):
             conn = sqlite3.connect(str(out_db))
             sv = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0]
             conn.close()
-            self.assertEqual(sv, "2")
+            self.assertEqual(sv, "3")
         self.assertIn("[warn] extras step hpms_speed skipped: RuntimeError: boom", buf.getvalue())
 
     def test_d1_tiger_year_fallback_and_populate_ranges_mocked(self):

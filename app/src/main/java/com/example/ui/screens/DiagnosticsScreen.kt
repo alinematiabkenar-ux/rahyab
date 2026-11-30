@@ -158,6 +158,7 @@ fun DiagnosticsScreen(
         parkedCar,
         navState.speedLimitSource,
         navState.currentManeuver?.laneSource,
+        navState.currentManeuver?.exitInfoSource,
         wrongLaneReports,
         carScreenDiag
     ) {
@@ -179,6 +180,7 @@ fun DiagnosticsScreen(
             parkedCarAccuracyMeters = parkedCar?.accuracyMeters,
             speedLimitSource = navState.speedLimitSource,
             currentManeuverLaneSource = navState.currentManeuver?.laneSource?.name ?: "NONE",
+            currentManeuverExitInfoSource = navState.currentManeuver?.exitInfoSource?.name ?: "NONE",
             wrongLaneReports = wrongLaneReports,
             carScreenDiag = carScreenDiag
         )
@@ -434,6 +436,10 @@ fun DiagnosticsScreen(
                     DiagKeyValueRow(
                         label = strings.diagLaneSourceLabel,
                         value = navState.currentManeuver?.laneSource?.name ?: "NONE"
+                    )
+                    DiagKeyValueRow(
+                        label = strings.diagExitInfoSourceLabel,
+                        value = navState.currentManeuver?.exitInfoSource?.name ?: "NONE"
                     )
                 }
             }
@@ -711,6 +717,7 @@ fun formatDiagnosticsReport(
     parkedCarAccuracyMeters: Float? = null,
     speedLimitSource: String = "none",
     currentManeuverLaneSource: String = "NONE",
+    currentManeuverExitInfoSource: String = "NONE",
     wrongLaneReports: List<com.example.data.local.WrongLaneReportEntity> = emptyList(),
     carScreenDiag: com.example.car.CarScreenDiagnosticsSnapshot = com.example.car.CarScreenDiagnosticsSnapshot()
 ): String = buildString {
@@ -767,6 +774,7 @@ fun formatDiagnosticsReport(
     }
     appendLine("${strings.diagSpeedLimitSourceLabel}: $speedLimitSource")
     appendLine("${strings.diagLaneSourceLabel}: $currentManeuverLaneSource")
+    appendLine("${strings.diagExitInfoSourceLabel}: $currentManeuverExitInfoSource")
     appendLine()
     appendLine("[${strings.diagSectionTts}]")
     appendLine("${strings.diagPersianTtsEngine}: ${ttsInfo.persianEngineLabel.ifBlank { ttsInfo.persianEnginePackage.ifBlank { ttsInfo.engineLabel.ifBlank { ttsInfo.enginePackage.ifBlank { "—" } } } }}")

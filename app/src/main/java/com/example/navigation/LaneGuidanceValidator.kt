@@ -83,41 +83,44 @@ object LaneGuidanceValidator {
         edgeLaneCountBeforeManeuver: Int? = null,
         isHighway: Boolean = false,
         hpmsThroughLanes: Int? = null,
-        isReportedWrongByUser: Boolean = false
+        isReportedWrongByUser: Boolean = false,
+        hasAddedExitLaneWithin700m: Boolean = false,
+        osmApproachWay: com.example.data.packs.OsmLaneWayRecord? = null,
+        approachBearingDeg: Double? = null
     ): LaneValidationResult {
         val reasons = mutableListOf<String>()
-        val targetIndices = resolveTargetIndices(lanes)
+        if (lanes.any { it.isRestrictedForCars }) {
+            reasons.add("restricted_lane_removed")
+        }
+        var targetIndices = resolveTargetIndices(lanes)
+        var usedUnmarkedOuterFallback = false
+        var usedAddedExitLane = false
+        if (targetIndices.isEmpty() && hasAddedExitLaneWithin700m) {
+            LaneGuidancePrecisionHelper.addedExitLaneIndex(maneuverType, lanes)?.let { idx ->
+                targetIndices = listOf(idx)
+                usedAddedExitLane = true
+            }
+        }
+        if (targetIndices.isEmpty()) {
+            LaneGuidancePrecisionHelper.tryUnmarkedOuterLaneFallback(maneuverType, lanes)?.let { idx ->
+                targetIndices = listOf(idx)
+                usedUnmarkedOuterFallback = true
+                reasons.add("unmarked_outer_lane")
+            }
+        }
         val suggestedSide = resolveSuggestedSide(maneuverType, targetIndices, lanes.size)
 
         if (lanes.size < 2) {
             reasons.add("too_few_lanes")
-            return LaneValidationResult(
-                confidence = LaneConfidence.LOW,
-                reasons = reasons,
-                targetIndices = emptyList(),
-                suggestedSide = suggestedSide,
-                hasAdvice = false
-            )
+            return LaneValidationResult(LaneConfidence.LOW, reasons, emptyList(), suggestedSide, hasAdvice = false)
         }
         if (targetIndices.isEmpty()) {
             reasons.add("no_target_lanes")
-            return LaneValidationResult(
-                confidence = LaneConfidence.LOW,
-                reasons = reasons,
-                targetIndices = emptyList(),
-                suggestedSide = suggestedSide,
-                hasAdvice = false
-            )
+            return LaneValidationResult(LaneConfidence.LOW, reasons, emptyList(), suggestedSide, hasAdvice = false)
         }
         if (targetIndices.size >= lanes.size) {
             reasons.add("all_lanes_valid")
-            return LaneValidationResult(
-                confidence = LaneConfidence.LOW,
-                reasons = reasons,
-                targetIndices = targetIndices,
-                suggestedSide = suggestedSide,
-                hasAdvice = false
-            )
+            return LaneValidationResult(LaneConfidence.LOW, reasons, targetIndices, suggestedSide, hasAdvice = false)
         }
 
         // 1. Source rule
@@ -150,18 +153,26 @@ object LaneGuidanceValidator {
         }
 
         // 3. Arrow compatibility rule
-        // Accept unmarked slots (OSM `none`/empty) when Valhalla explicitly marks them active/valid,
-        // while still rejecting explicit contradictory arrows (e.g. LEFT arrow on a RIGHT turn).
-        val compatibleDirections = compatibleDirectionsFor(maneuverType)
-        val allTargetsHaveCompatibleArrow = targetIndices.all { idx ->
-            val lane = lanes[idx]
-            val dirs = (lane.activeDirections + lane.directions)
-            (lane.isUnmarkedSlot && (lane.isActive || lane.isValid) && lane.activeDirections.none { it !in compatibleDirections && it != LaneDirection.THROUGH }) ||
-                dirs.any { it in compatibleDirections }
+        if (usedUnmarkedOuterFallback) {
+            confidence = minOfConfidence(confidence, LaneConfidence.MEDIUM)
+        } else if (!usedAddedExitLane) {
+            val compatibleDirections = compatibleDirectionsFor(maneuverType)
+            val allTargetsHaveCompatibleArrow = targetIndices.all { idx ->
+                val lane = lanes[idx]
+                val dirs = (lane.activeDirections + lane.directions)
+                (lane.isUnmarkedSlot && (lane.isActive || lane.isValid) && lane.activeDirections.none { it !in compatibleDirections && it != LaneDirection.THROUGH }) ||
+                    dirs.any { it in compatibleDirections }
+            }
+            if (!allTargetsHaveCompatibleArrow) {
+                reasons.add("incompatible_target_arrow")
+                confidence = LaneConfidence.LOW
+            }
         }
-        if (!allTargetsHaveCompatibleArrow) {
-            reasons.add("incompatible_target_arrow")
-            confidence = LaneConfidence.LOW
+        if (!hasAddedExitLaneWithin700m &&
+            LaneGuidancePrecisionHelper.isExitTargetThroughOnly(maneuverType, lanes, targetIndices)
+        ) {
+            reasons.add("exit_target_is_through")
+            confidence = lowerOneLevel(confidence)
         }
 
         // 4. Side & contiguity rule
@@ -204,23 +215,27 @@ object LaneGuidanceValidator {
             }
         }
 
-        return LaneValidationResult(
-            confidence = confidence,
-            reasons = reasons,
+        // 7. OSM extras cross-check (directional lane count & turn:lanes arrows)
+        val osmCheck = LaneGuidancePrecisionHelper.crossCheckWithOsmWay(
+            lanes = lanes,
             targetIndices = targetIndices,
-            suggestedSide = suggestedSide,
-            hasAdvice = true
+            osmWay = osmApproachWay,
+            approachBearingDeg = approachBearingDeg
         )
+        reasons.addAll(osmCheck.reasons)
+        repeat(osmCheck.downgradeCount) { confidence = lowerOneLevel(confidence) }
+
+        return LaneValidationResult(confidence, reasons, targetIndices, suggestedSide, hasAdvice = true)
     }
 
     fun resolveTargetIndices(lanes: List<LaneInfo>): List<Int> {
         if (lanes.isEmpty()) return emptyList()
         val active = lanes.mapIndexedNotNull { idx, lane ->
-            if (lane.isActive || lane.highlightTier == LaneHighlightTier.ACTIVE) idx else null
+            if (!lane.isRestrictedForCars && (lane.isActive || lane.highlightTier == LaneHighlightTier.ACTIVE)) idx else null
         }
         if (active.isNotEmpty()) return active
         return lanes.mapIndexedNotNull { idx, lane ->
-            if (lane.isValid || lane.isRecommended || lane.highlightTier == LaneHighlightTier.VALID) idx else null
+            if (!lane.isRestrictedForCars && (lane.isValid || lane.isRecommended || lane.highlightTier == LaneHighlightTier.VALID)) idx else null
         }
     }
 
@@ -304,6 +319,9 @@ object LaneGuidanceValidator {
         LaneConfidence.LOW -> LaneConfidence.LOW
     }
 
+    private fun minOfConfidence(a: LaneConfidence, b: LaneConfidence): LaneConfidence =
+        if (a.ordinal >= b.ordinal) a else b
+
     private fun isRightTurnOrExit(type: ManeuverType): Boolean = type in setOf(
         ManeuverType.RIGHT,
         ManeuverType.SHARP_RIGHT,
@@ -331,7 +349,8 @@ object LaneGuidanceValidator {
         // (e.g. dual right turn where 3rd lane of 4 is ACTIVE/preferred and 4th lane is VALID or slip-right).
         val rightArrows = setOf(LaneDirection.RIGHT, LaneDirection.SHARP_RIGHT, LaneDirection.SLIGHT_RIGHT, LaneDirection.MERGE_RIGHT)
         return lanesToRight.all { lane ->
-            lane.isValid ||
+            lane.isRestrictedForCars ||
+                lane.isValid ||
                 lane.isRecommended ||
                 lane.isUnmarkedSlot ||
                 lane.directions.any { it in rightArrows } ||
@@ -345,7 +364,8 @@ object LaneGuidanceValidator {
         if (lanesToLeft.isEmpty()) return true
         val leftArrows = setOf(LaneDirection.LEFT, LaneDirection.SHARP_LEFT, LaneDirection.SLIGHT_LEFT, LaneDirection.U_TURN_LEFT, LaneDirection.MERGE_LEFT)
         return lanesToLeft.all { lane ->
-            lane.isValid ||
+            lane.isRestrictedForCars ||
+                lane.isValid ||
                 lane.isRecommended ||
                 lane.isUnmarkedSlot ||
                 lane.directions.any { it in leftArrows } ||

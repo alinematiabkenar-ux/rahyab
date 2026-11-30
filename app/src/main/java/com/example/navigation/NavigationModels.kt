@@ -68,6 +68,13 @@ enum class LaneConfidence {
     LOW
 }
 
+enum class ExitInfoSource {
+    VALHALLA,
+    OSM,
+    BOTH,
+    NONE
+}
+
 data class LaneInfo(
     val directions: List<LaneDirection>,
     val activeDirections: List<LaneDirection>,
@@ -79,7 +86,8 @@ data class LaneInfo(
         isValid || isRecommended -> LaneHighlightTier.VALID
         else -> LaneHighlightTier.INACTIVE
     },
-    val isUnmarkedSlot: Boolean = false
+    val isUnmarkedSlot: Boolean = false,
+    val isRestrictedForCars: Boolean = false
 ) {
     val highlightTier: LaneHighlightTier
         get() = level
@@ -123,7 +131,9 @@ data class RouteManeuver(
     val carriedLaneDistanceMeters: Double = 0.0,
     val carriedLaneHadInterveningIntersection: Boolean = false,
     val rawLaneJson: String = "",
-    val hasRoadLaneGeometry: Boolean = true
+    val hasRoadLaneGeometry: Boolean = true,
+    val exitInfoSource: ExitInfoSource = if (signpost?.hasContent == true) ExitInfoSource.VALHALLA else ExitInfoSource.NONE,
+    val osmExitNodeId: Long? = null
 )
 
 enum class RoadAlertKind {

@@ -541,6 +541,7 @@ interface AppStrings {
     val simSpeedIncreaseDesc: String
     // L1, L4, L5, L6: Lane accuracy, confidence hints & wrong-lane reports
     val diagLaneSourceLabel: String
+    val diagExitInfoSourceLabel: String
     val laneHintUseRightLanes: String
     val laneHintUseLeftLanes: String
     val laneHintUseMiddleLanes: String

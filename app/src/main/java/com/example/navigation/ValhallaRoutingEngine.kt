@@ -47,7 +47,8 @@ data class LastRouteDiagnostics(
  */
 class ValhallaRoutingEngine(
     private val context: Context,
-    private val packManager: StatePackManager
+    private val packManager: StatePackManager,
+    private val osmLaneRepository: com.example.data.packs.OsmLaneRepository? = null
 ) {
     private val mutex = Mutex()
     private var valhallaInstance: Valhalla? = null
@@ -215,13 +216,22 @@ class ValhallaRoutingEngine(
         travelMode: TravelMode = TravelMode.DRIVE
     ): OfflineRoute {
         if (route.shape.size < 2) return route
-        return runCatching {
+        val traced = runCatching {
             val encoded = ValhallaResponseParser.encodePolyline6(route.shape)
             val traceReq = ValhallaResponseParser.buildTraceAttributesRequestJson(encoded, travelMode)
             val traceRaw = engine.traceAttributesRaw(traceReq)
             ValhallaResponseParser.enrichRouteWithTraceAttributes(route, traceRaw)
         }.onFailure { err ->
             CrashLogManager.logError(context, "ValhallaTrace", "Offline trace_attributes skipped", err)
+        }.getOrDefault(route)
+        return enrichRouteWithOsmExtras(traced)
+    }
+
+    private fun enrichRouteWithOsmExtras(route: OfflineRoute): OfflineRoute {
+        val repo = osmLaneRepository ?: return route
+        return runCatching {
+            val osmData = repo.loadForRoute(route)
+            OsmLaneTagParser.enrichRouteWithOsmData(route, osmData)
         }.getOrDefault(route)
     }
 
@@ -230,7 +240,7 @@ class ValhallaRoutingEngine(
         travelMode: TravelMode = TravelMode.DRIVE
     ): OfflineRoute {
         if (route.shape.size < 2) return route
-        return runCatching {
+        val traced = runCatching {
             val encoded = ValhallaResponseParser.encodePolyline6(route.shape)
             val traceReq = ValhallaResponseParser.buildTraceAttributesRequestJson(encoded, travelMode)
             val mediaType = "application/json; charset=utf-8".toMediaType()
@@ -247,6 +257,7 @@ class ValhallaRoutingEngine(
         }.onFailure { err ->
             CrashLogManager.logError(context, "ValhallaTraceOnline", "Online trace_attributes skipped", err)
         }.getOrDefault(route)
+        return enrichRouteWithOsmExtras(traced)
     }
 
     private fun recordRouteDiagnostics(

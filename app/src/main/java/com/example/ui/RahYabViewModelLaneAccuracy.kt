@@ -56,11 +56,24 @@ internal fun RahYabViewModel.evaluateLaneConfidenceImpl(
         reports = reports
     )
 
+    val osmData = app.osmLaneRepository.getCachedForRoute(route.id)
+    val approachWayId = LaneGuidanceValidator.findApproachEdgeWayId(route, maneuver)
+    val osmApproachWay = approachWayId?.let { osmData?.waysById?.get(it) }
+    val approachBearing = com.example.navigation.OsmLaneTagParser.computeApproachBearingDegrees(route, maneuver)
+    val hasAddedExitLane = com.example.navigation.LaneGuidancePrecisionHelper.detectAddedExitLaneWithin700m(
+        route = route,
+        maneuver = maneuver,
+        osmWaysById = osmData?.waysById.orEmpty()
+    )
+
     val decision = com.example.navigation.LaneGuidanceDecision.evaluate(
         maneuver = maneuver,
         edgeLaneCountBeforeManeuver = edgeLaneCount,
         hpmsThroughLanes = cachedHpmsThroughLanes,
-        isReportedWrongByUser = isReportedWrong
+        isReportedWrongByUser = isReportedWrong,
+        hasAddedExitLaneWithin700m = hasAddedExitLane,
+        osmApproachWay = osmApproachWay,
+        approachBearingDeg = approachBearing
     )
 
     return state.copy(

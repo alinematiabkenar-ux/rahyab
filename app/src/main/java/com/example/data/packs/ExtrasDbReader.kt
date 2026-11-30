@@ -425,6 +425,6 @@ class ExtrasDbReader(
     }
 
     companion object {
-        val SUPPORTED_SCHEMA_VERSIONS: Set<String> = setOf("1", "2")
+        val SUPPORTED_SCHEMA_VERSIONS: Set<String> = setOf("1", "2", "3")
     }
 }

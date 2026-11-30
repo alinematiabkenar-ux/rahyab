@@ -2341,12 +2341,33 @@ def write_pack_manifest_entry(
     }
     extras_db = output_dir / f"{pack_code}_extras.db"
     if extras_db.is_file() and extras_db.stat().st_size > 0:
+        coverage_obj = _read_extras_coverage(extras_db)
         ex_e = split_file_if_needed(extras_db, base_url)
         entry["extras"] = ex_e
         entry["optionalSizeBytes"] = ex_e["sizeBytes"]
+        if coverage_obj:
+            entry["coverage"] = coverage_obj
     single_manifest = output_dir / f"manifest_{pack_code}.json"
     single_manifest.write_text(json.dumps(entry, indent=2), encoding="utf-8")
     return entry
+
+
+def _read_extras_coverage(extras_db: Path) -> dict | None:
+    try:
+        conn = sqlite3.connect(f"file:{extras_db}?mode=ro", uri=True)
+        try:
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key = 'osm_coverage_json'"
+            ).fetchone()
+            if row and row[0]:
+                parsed = json.loads(row[0])
+                if isinstance(parsed, dict):
+                    return parsed
+        finally:
+            conn.close()
+    except Exception:
+        return None
+    return None
 
 
 def merge_manifests(
@@ -2502,7 +2523,13 @@ def build_pack(
         )
 
     try:
-        build_extras_db(code, meta["abbr"], meta["bbox"], output_dir / f"{code}_extras.db")
+        build_extras_db(
+            code,
+            meta["abbr"],
+            meta["bbox"],
+            output_dir / f"{code}_extras.db",
+            pbf_path=primary_pbf,
+        )
     except Exception as exc:
         print(f"[warn] extras step build_extras_db skipped: {exc}", flush=True)
 

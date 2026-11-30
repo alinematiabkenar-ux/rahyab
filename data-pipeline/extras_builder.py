@@ -244,11 +244,12 @@ def build_extras_db(
     state_abbr: str,
     bbox: tuple[float, float, float, float],
     out_db_path: Path,
+    pbf_path: Path | None = None,
 ) -> Path | None:
     """
-    X4: Build separate `<pack>_extras.db` containing `meta`, `fra_crossings`, and `hpms_speed`.
-    NEVER touches `<pack>_places.db`. Each external data source is wrapped in try/except so
-    any failure logs `[warn] extras step <name> skipped: <reason>` and continues cleanly.
+    X4/P1-P4: Build separate `<pack>_extras.db` containing v1/v2 tables (`meta`, `fra_crossings`,
+    `hpms_speed`, `hpms_lanes`, `tiger_ranges`, `gnis_names`, `gnis_fts`) plus v3 OSM tables
+    (`osm_lane_ways`, `osm_exit_nodes`). NEVER touches `<pack>_places.db`.
     """
     from extras_fra_hpms import (
         init_extras_schema,
@@ -256,6 +257,7 @@ def build_extras_db(
         populate_hpms_speed,
     )
     from extras_gnis import init_gnis_schema, populate_gnis_names
+    from extras_osm_lanes import init_osm_lanes_schema, populate_osm_lanes_and_exits
     from extras_tiger import init_tiger_schema, populate_tiger_ranges
 
     tmp_path = out_db_path.with_suffix(".db.tmp")
@@ -267,6 +269,7 @@ def build_extras_db(
     hpms_count = 0
     tiger_count = 0
     gnis_count = 0
+    osm_coverage: dict[str, Any] = {}
 
     try:
         conn = sqlite3.connect(str(tmp_path))
@@ -274,6 +277,7 @@ def build_extras_db(
             init_extras_schema(conn)
             init_tiger_schema(conn)
             init_gnis_schema(conn)
+            init_osm_lanes_schema(conn)
 
             try:
                 fra_count = populate_fra_crossings(conn, state_abbr, bbox)
@@ -304,20 +308,31 @@ def build_extras_db(
             except Exception as exc:
                 print(f"[warn] extras step gnis_names skipped: {type(exc).__name__}: {exc}", flush=True)
 
+            try:
+                osm_coverage = populate_osm_lanes_and_exits(conn, pbf_path, bbox=bbox)
+                if osm_coverage.get("osmLaneWaysCount", 0) > 0 or osm_coverage.get("osmExitNodesCount", 0) > 0:
+                    sources_used.append("OpenStreetMap (ODbL)")
+            except Exception as exc:
+                print(f"[warn] extras step osm_lanes skipped: {type(exc).__name__}: {exc}", flush=True)
+
             built_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
             meta_rows = [
-                ("schema_version", "2"),
+                ("schema_version", "3"),
                 ("pack_code", pack_code.lower()),
                 ("state_abbr", state_abbr.upper()),
                 ("built_at", built_at),
                 ("sources", ", ".join(sources_used) if sources_used else "none"),
-                ("licenses", "Public Domain (USDOT FRA, FHWA HPMS, US Census TIGER/Line, USGS GNIS)"),
+                ("licenses", "Public Domain (USDOT FRA, FHWA HPMS, US Census TIGER/Line, USGS GNIS); OpenStreetMap ODbL"),
                 ("fra_count", str(fra_count)),
                 ("hpms_count", str(hpms_count)),
                 ("hpms_lanes_count", str(hpms_lanes_count)),
                 ("tiger_count", str(tiger_count)),
                 ("gnis_count", str(gnis_count)),
+                ("osm_lane_ways_count", str(osm_coverage.get("osmLaneWaysCount", 0))),
+                ("osm_exit_nodes_count", str(osm_coverage.get("osmExitNodesCount", 0))),
             ]
+            if osm_coverage:
+                meta_rows.append(("osm_coverage_json", json.dumps(osm_coverage, sort_keys=True)))
             conn.executemany(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                 meta_rows,
@@ -330,7 +345,10 @@ def build_extras_db(
         print(
             f"[extras] Wrote {out_db_path.name} "
             f"(fra={fra_count}, hpms={hpms_count}, hpms_lanes={hpms_lanes_count}, "
-            f"tiger={tiger_count}, gnis={gnis_count}, bytes={out_db_path.stat().st_size})",
+            f"tiger={tiger_count}, gnis={gnis_count}, "
+            f"osm_ways={osm_coverage.get('osmLaneWaysCount', 0)}, "
+            f"osm_exits={osm_coverage.get('osmExitNodesCount', 0)}, "
+            f"bytes={out_db_path.stat().st_size})",
             flush=True,
         )
         return out_db_path

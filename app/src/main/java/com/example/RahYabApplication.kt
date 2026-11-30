@@ -33,13 +33,16 @@ class RahYabApplication : Application() {
     private val extrasDbReaderDelegate = lazy { com.example.data.packs.ExtrasDbReader(packManager) }
     val extrasDbReader: com.example.data.packs.ExtrasDbReader by extrasDbReaderDelegate
 
+    private val osmLaneRepositoryDelegate = lazy { com.example.data.packs.OsmLaneRepository(packManager) }
+    val osmLaneRepository: com.example.data.packs.OsmLaneRepository by osmLaneRepositoryDelegate
+
     private val offlineSearchDelegate = lazy { OfflinePlaceSearchEngine(packManager, database.savedPlaceDao()) }
     val offlineSearchEngine: OfflinePlaceSearchEngine by offlineSearchDelegate
 
     private val onlineSearchDelegate = lazy { OnlineOregonDevSearchClient() }
     val onlineOregonDevSearchClient: OnlineOregonDevSearchClient by onlineSearchDelegate
 
-    private val routingEngineDelegate = lazy { ValhallaRoutingEngine(this, packManager) }
+    private val routingEngineDelegate = lazy { ValhallaRoutingEngine(this, packManager, osmLaneRepository) }
     val routingEngine: ValhallaRoutingEngine by routingEngineDelegate
 
     private val locationTrackerDelegate = lazy { LocationTracker(this) }

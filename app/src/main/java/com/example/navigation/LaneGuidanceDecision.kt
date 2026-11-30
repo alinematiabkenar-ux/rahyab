@@ -113,7 +113,10 @@ data class LaneGuidanceDecision(
             maneuver: RouteManeuver,
             edgeLaneCountBeforeManeuver: Int? = null,
             hpmsThroughLanes: Int? = null,
-            isReportedWrongByUser: Boolean = false
+            isReportedWrongByUser: Boolean = false,
+            hasAddedExitLaneWithin700m: Boolean = false,
+            osmApproachWay: com.example.data.packs.OsmLaneWayRecord? = null,
+            approachBearingDeg: Double? = null
         ): LaneGuidanceDecision {
             val lanes = maneuver.lanes
             val fallbackEn = buildFallbackManeuverCue(maneuver, AppLanguage.ENGLISH)
@@ -124,15 +127,18 @@ data class LaneGuidanceDecision(
                 LaneSlotDecision(
                     index = idx,
                     directions = lane.directions,
-                    activeDirections = lane.activeDirections,
-                    tier = lane.highlightTier,
+                    activeDirections = if (lane.isRestrictedForCars) emptyList() else lane.activeDirections,
+                    tier = if (lane.isRestrictedForCars) LaneHighlightTier.INACTIVE else lane.highlightTier,
                     isUnmarked = unmarked
                 )
             }
 
-            // Lane count alone or completely unmarked lanes cannot produce lane-specific guidance.
+            // Lane count alone or completely unmarked lanes cannot produce lane-specific guidance
+            // unless an unmarked outer lane fallback or added exit lane applies.
             val hasAnyDirectionalMarkings = slots.any { !it.isUnmarked && it.directions.isNotEmpty() }
-            if (slots.size < 2 || !hasAnyDirectionalMarkings) {
+            val hasUnmarkedFallback = LaneGuidancePrecisionHelper.tryUnmarkedOuterLaneFallback(maneuver.type, lanes) != null ||
+                (hasAddedExitLaneWithin700m && LaneGuidancePrecisionHelper.addedExitLaneIndex(maneuver.type, lanes) != null)
+            if (slots.size < 2 || (!hasAnyDirectionalMarkings && !hasUnmarkedFallback)) {
                 return LaneGuidanceDecision(
                     maneuverIndex = maneuver.index,
                     maneuverType = maneuver.type,
@@ -194,20 +200,35 @@ data class LaneGuidanceDecision(
                 edgeLaneCountBeforeManeuver = edgeLaneCountBeforeManeuver,
                 isHighway = maneuver.isHighwayRoad || maneuver.isHighwayExitOrSplit,
                 hpmsThroughLanes = hpmsThroughLanes,
-                isReportedWrongByUser = isReportedWrongByUser
+                isReportedWrongByUser = isReportedWrongByUser,
+                hasAddedExitLaneWithin700m = hasAddedExitLaneWithin700m,
+                osmApproachWay = osmApproachWay,
+                approachBearingDeg = approachBearingDeg
             )
 
             val actionable = validation.hasAdvice && validation.confidence != LaneConfidence.LOW
-            val targets = if (preferred.isNotEmpty()) preferred else otherValid
-            val posEn = if (actionable) formatDisplayPositionText(targets, slots.size, AppLanguage.ENGLISH) else null
-            val posFa = if (actionable) formatDisplayPositionText(targets, slots.size, AppLanguage.PERSIAN) else null
+            val effectiveOtherValid = if (preferred.isEmpty() && otherValid.isEmpty() && validation.targetIndices.isNotEmpty()) {
+                validation.targetIndices
+            } else {
+                otherValid
+            }
+            val finalSlots = if (preferred.isEmpty() && otherValid.isEmpty() && effectiveOtherValid.isNotEmpty()) {
+                slots.map { slot ->
+                    if (slot.index in effectiveOtherValid) slot.copy(tier = LaneHighlightTier.VALID) else slot
+                }
+            } else {
+                slots
+            }
+            val targets = if (preferred.isNotEmpty()) preferred else effectiveOtherValid
+            val posEn = if (actionable) formatDisplayPositionText(targets, finalSlots.size, AppLanguage.ENGLISH) else null
+            val posFa = if (actionable) formatDisplayPositionText(targets, finalSlots.size, AppLanguage.PERSIAN) else null
 
             return LaneGuidanceDecision(
                 maneuverIndex = maneuver.index,
                 maneuverType = maneuver.type,
-                slots = slots,
+                slots = finalSlots,
                 preferredIndices = preferred,
-                otherValidIndices = otherValid,
+                otherValidIndices = effectiveOtherValid,
                 confidence = validation.confidence,
                 reasons = validation.reasons,
                 suggestedSide = validation.suggestedSide,
