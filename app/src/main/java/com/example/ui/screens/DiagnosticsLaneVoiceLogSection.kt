@@ -91,7 +91,7 @@ fun DiagnosticsLaneVoiceLogCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text(strings.diagnosticsCopyAll, maxLines = 1)
+                    Text(strings.copyAll, maxLines = 1)
                 }
             }
 
