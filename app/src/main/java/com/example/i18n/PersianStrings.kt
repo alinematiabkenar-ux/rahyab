@@ -492,6 +492,9 @@ object PersianStrings : AppStrings {
     override val simSpeedIncreaseDesc = "افزایش سرعت شبیه‌سازی"
     // L1, L4, L5, L6: Lane accuracy, confidence hints & wrong-lane reports
     override val diagLaneSourceLabel = "منبع خطوط مانور فعلی"
+    override val diagExitInfoSourceLabel = "منبع اطلاعات خروجی"
+    override val diagExitGoreCueDistancesLabel = "فاصله تا نقطه انشعاب در هر اعلان"
+    override val diagNoExitGoreCues = "هنوز اعلان خروجی ثبت نشده است"
     override val laneHintUseRightLanes = "از خطوط سمت راست بروید"
     override val laneHintUseLeftLanes = "از خطوط سمت چپ بروید"
     override val laneHintUseMiddleLanes = "از خطوط میانی بروید"
@@ -501,6 +504,23 @@ object PersianStrings : AppStrings {
     override val diagNoLaneReports = "گزارش خط نادرستی ثبت نشده است."
     override val diagClearLaneReports = "پاک کردن"
     override val diagLaneReportsCleared = "گزارش‌های خط پاک شدند"
+    // A8: Wrong-exit reports
+    override val reportWrongExitDesc = "گزارش خروجی نادرست"
+    override val wrongExitSavedMessage = "ذخیره شد. اطلاعات این خروجی در این محل نشان داده نمی‌شود."
+    override val diagSectionExitReports = "گزارش‌های خروجی"
+    override val diagNoExitReports = "گزارش خروجی نادرستی ثبت نشده است."
+    override val diagClearExitReports = "پاک کردن"
+    override val diagCopyExitReports = "کپی همه"
+    override val diagExitReportsCopied = "گزارش‌های خروجی در حافظه کپی شد"
+    override val diagExitReportsCleared = "گزارش‌های خروجی پاک شدند"
+    // A9: Route lane coverage & audit export
+    override val diagSectionRouteCoverage = "پوشش داده‌های خطوط در این مسیر"
+    override val diagOsmLaneCoveragePctLabel = "درصد مسیر دارای داده خطوط OSM"
+    override val diagManeuverConfidenceBreakdownLabel = "مانورها بر اساس سطح اطمینان"
+    override val diagExitsWithOsmNumberLabel = "خروجی‌های دارای شماره خروجی OSM"
+    override val diagCopyRouteAuditButton = "کپی گزارش کامل مسیر"
+    override val diagRouteAuditCopied = "گزارش کامل مسیر در حافظه کپی شد"
+    override val diagNoRouteForAudit = "ابتدا یک مسیر محاسبه کنید تا پوشش خطوط و گزارش مسیر نمایش داده شود."
     // D5: GNIS landmarks
     override val gnisLandmarkBadge = "عارضه جغرافیایی"
     // Offline readiness & explicit Google Maps Platform online search

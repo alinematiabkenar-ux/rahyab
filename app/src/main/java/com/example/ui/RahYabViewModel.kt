@@ -73,6 +73,7 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     internal val installedPackDao = app.database.installedPackDao()
     internal val parkedCarDao = app.database.parkedCarDao()
     internal val wrongLaneReportDao = app.database.wrongLaneReportDao()
+    internal val wrongExitReportDao = app.database.wrongExitReportDao()
     internal val parkedCarManager = com.example.navigation.ParkedCarManager()
     internal val carBluetoothReceiver = com.example.navigation.CarBluetoothReceiver(
         selectedAddressProvider = { settings.value.carBluetoothDeviceAddress },
@@ -116,6 +117,10 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
 
     val wrongLaneReports: StateFlow<List<com.example.data.local.WrongLaneReportEntity>> =
         wrongLaneReportDao.observeAll()
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val wrongExitReports: StateFlow<List<com.example.data.local.WrongExitReportEntity>> =
+        wrongExitReportDao.observeAll()
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     internal val _nowTick = MutableStateFlow(System.currentTimeMillis())
@@ -514,6 +519,10 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     fun readLastErrorLogLines(maxLines: Int = 20): List<String> = CrashLogManager.readLastErrorLines(app, maxLines)
     fun reportWrongLane() = reportWrongLaneImpl()
     fun clearWrongLaneReports() = clearWrongLaneReportsImpl()
+    fun reportWrongExit() = reportWrongExitImpl()
+    fun clearWrongExitReports() = clearWrongExitReportsImpl()
+    fun computeCurrentRouteCoverage() = computeCurrentRouteCoverageImpl()
+    fun buildCurrentRouteAuditText() = buildCurrentRouteAuditTextImpl()
     fun showSnackbar(message: String) { _snackbarMessage.value = message }
     fun consumeSnackbar() { _snackbarMessage.value = null }
 

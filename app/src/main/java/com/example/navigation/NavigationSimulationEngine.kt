@@ -125,6 +125,7 @@ internal object NavigationSimulationEngine {
             speedMps = realisticSpeedMps,
             accuracyMeters = 4f,
             timestampMs = timestampMs,
+            hasBearing = true,
             provider = "simulation"
         )
     }

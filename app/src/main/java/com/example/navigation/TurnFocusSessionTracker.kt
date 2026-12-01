@@ -139,6 +139,9 @@ class TurnFocusSessionTracker {
                     )
                 val justTightened = activeStage != TurnFocusStage.LANE_LEVEL && shouldTighten
                 if (shouldTighten) activeStage = TurnFocusStage.LANE_LEVEL
+                if (justTightened && activeManeuver != null && ExitGoreTimingHelper.isExitOrRampManeuver(activeManeuver.type)) {
+                    ExitGoreCueDiagnosticsStore.record(activeManeuver, "turn_focus_lane_level", remainingToActive)
+                }
                 val desiredZoom = TurnFocusStageHelper.computeTargetZoom(
                     stage = activeStage,
                     remainingMeters = remainingToActive,
@@ -184,7 +187,8 @@ class TurnFocusSessionTracker {
         val prev = route.maneuvers.getOrNull(currentManeuverIndex - 1)
         val idx = cur.index
 
-        val curProgress = NavigationGeometryHelper.vertexProgressMeters(route.shape, cur.beginShapeIndex)
+        val curTargetIdx = ExitGoreTimingHelper.effectiveTargetShapeIndex(cur, route.shape.size)
+        val curProgress = NavigationGeometryHelper.vertexProgressMeters(route.shape, curTargetIdx)
         val gpsAgeSec = gpsAgeMs.coerceAtLeast(0L) / 1000.0
         val effectiveDist = (distanceToNextManeuverMeters - speedMps.coerceAtLeast(0f) * gpsAgeSec).coerceAtLeast(0.0)
         if (vehicleProgressMeters >= curProgress - 0.5 || distanceToNextManeuverMeters <= 0.5 ||
@@ -254,12 +258,15 @@ class TurnFocusSessionTracker {
         activeListIndex = currentManeuverIndex
         activeIsHighway = isHighway
         activeTriggerDistance = triggerDist
-        activeBeginShapeIndex = cur.beginShapeIndex
+        activeBeginShapeIndex = curTargetIdx
         activeEndShapeIndex = cur.endShapeIndex
         activeCloseFollowDist = closeFollowDist
         activeStage = initialStage
         activeTargetZoom = initialZoom
         activeMatchedSignal = matchedSignal
+        if (ExitGoreTimingHelper.isExitOrRampManeuver(cur.type)) {
+            ExitGoreCueDiagnosticsStore.record(cur, "turn_focus_enter", (curProgress - vehicleProgressMeters).coerceAtLeast(0.0))
+        }
 
         val tooLateThreshold = TurnFocusPlanner.tooLateThresholdMeters(isHighway)
         val shouldBeep = config.beepsEnabled && firstDist >= tooLateThreshold

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Straight
 import androidx.compose.material.icons.filled.TurnLeft
 import androidx.compose.material.icons.filled.TurnRight
@@ -117,6 +118,30 @@ fun ReportWrongLaneFlagButton(
         Icon(
             imageVector = Icons.Filled.Flag,
             contentDescription = strings.reportWrongLaneDesc,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+fun ReportWrongExitButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val strings = LocalAppStrings.current
+    IconButton(
+        onClick = onClick,
+        colors = IconButtonDefaults.iconButtonColors(
+            containerColor = Color.White.copy(alpha = 0.14f),
+            contentColor = Color(0xFFFFD166)
+        ),
+        modifier = modifier
+            .size(48.dp)
+            .testTag("report_wrong_exit_button")
+    ) {
+        Icon(
+            imageVector = Icons.Filled.ReportProblem,
+            contentDescription = strings.reportWrongExitDesc,
             modifier = Modifier.size(20.dp)
         )
     }

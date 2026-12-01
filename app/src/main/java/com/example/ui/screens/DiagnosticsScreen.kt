@@ -112,7 +112,13 @@ fun DiagnosticsScreen(
     val parkedCar by viewModel.parkedCar.collectAsStateWithLifecycle()
     val navState by viewModel.navigationState.collectAsStateWithLifecycle()
     val wrongLaneReports by viewModel.wrongLaneReports.collectAsStateWithLifecycle()
+    val wrongExitReports by viewModel.wrongExitReports.collectAsStateWithLifecycle()
     val carScreenDiag by com.example.car.CarScreenDiagnosticsStore.state.collectAsStateWithLifecycle()
+    val exitGoreCues by com.example.navigation.ExitGoreCueDiagnosticsStore.records.collectAsStateWithLifecycle()
+    val candidateRoutes by viewModel.candidateRoutes.collectAsStateWithLifecycle()
+    val routeCoverage = remember(navState.route, candidateRoutes, lastRouteDiag) {
+        viewModel.computeCurrentRouteCoverage()
+    }
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var errorLines by remember { mutableStateOf(viewModel.readLastErrorLogLines(20)) }
@@ -160,7 +166,9 @@ fun DiagnosticsScreen(
         navState.currentManeuver?.laneSource,
         navState.currentManeuver?.exitInfoSource,
         wrongLaneReports,
-        carScreenDiag
+        wrongExitReports,
+        carScreenDiag,
+        exitGoreCues
     ) {
         formatDiagnosticsReport(
             strings = strings,
@@ -181,7 +189,9 @@ fun DiagnosticsScreen(
             speedLimitSource = navState.speedLimitSource,
             currentManeuverLaneSource = navState.currentManeuver?.laneSource?.name ?: "NONE",
             currentManeuverExitInfoSource = navState.currentManeuver?.exitInfoSource?.name ?: "NONE",
+            exitGoreCues = exitGoreCues,
             wrongLaneReports = wrongLaneReports,
+            wrongExitReports = wrongExitReports,
             carScreenDiag = carScreenDiag
         )
     }
@@ -441,7 +451,34 @@ fun DiagnosticsScreen(
                         label = strings.diagExitInfoSourceLabel,
                         value = navState.currentManeuver?.exitInfoSource?.name ?: "NONE"
                     )
+                    DiagKeyValueRow(
+                        label = strings.diagExitGoreCueDistancesLabel,
+                        value = if (exitGoreCues.isEmpty()) {
+                            strings.diagNoExitGoreCues
+                        } else {
+                            exitGoreCues.takeLast(4).joinToString(" | ") { it.formatCompact() }
+                        }
+                    )
                 }
+            }
+
+            // 4b. Lane data coverage & Route audit export (A9)
+            item {
+                DiagnosticsRouteCoverageCard(
+                    coverage = routeCoverage,
+                    strings = strings,
+                    language = language,
+                    onCopyRouteAudit = {
+                        val audit = viewModel.buildCurrentRouteAuditText()
+                        if (audit.isNotBlank()) {
+                            runCatching {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                clipboard?.setPrimaryClip(ClipData.newPlainText("RahYab Route Audit", audit))
+                            }
+                            viewModel.showSnackbar(strings.diagRouteAuditCopied)
+                        }
+                    }
+                )
             }
 
             // 5. Text-to-Speech (TTS) + Test Buttons + Persian Voice Setup & English Fallback Option
@@ -599,6 +636,24 @@ fun DiagnosticsScreen(
                 )
             }
 
+            // 5c. Exit reports (A8)
+            item {
+                DiagnosticsExitReportsCard(
+                    reports = wrongExitReports,
+                    strings = strings,
+                    language = language,
+                    onCopyAll = {
+                        val exitText = formatExitReportsForCopyAll(wrongExitReports, strings)
+                        runCatching {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("RahYab Exit Reports", exitText))
+                        }
+                        viewModel.showSnackbar(strings.diagExitReportsCopied)
+                    },
+                    onClear = { viewModel.clearWrongExitReports() }
+                )
+            }
+
             // 6. Last 20 Lines of App Error Log
             item {
                 DiagCard(title = strings.diagSectionErrorLog, icon = Icons.Filled.BugReport) {
@@ -718,7 +773,9 @@ fun formatDiagnosticsReport(
     speedLimitSource: String = "none",
     currentManeuverLaneSource: String = "NONE",
     currentManeuverExitInfoSource: String = "NONE",
+    exitGoreCues: List<com.example.navigation.GoreCueTimingRecord> = emptyList(),
     wrongLaneReports: List<com.example.data.local.WrongLaneReportEntity> = emptyList(),
+    wrongExitReports: List<com.example.data.local.WrongExitReportEntity> = emptyList(),
     carScreenDiag: com.example.car.CarScreenDiagnosticsSnapshot = com.example.car.CarScreenDiagnosticsSnapshot()
 ): String = buildString {
     appendLine("=== ${strings.appName} — ${strings.diagnosticsTitle} ===")
@@ -775,6 +832,11 @@ fun formatDiagnosticsReport(
     appendLine("${strings.diagSpeedLimitSourceLabel}: $speedLimitSource")
     appendLine("${strings.diagLaneSourceLabel}: $currentManeuverLaneSource")
     appendLine("${strings.diagExitInfoSourceLabel}: $currentManeuverExitInfoSource")
+    appendLine(
+        "${strings.diagExitGoreCueDistancesLabel}: " +
+            if (exitGoreCues.isEmpty()) strings.diagNoExitGoreCues
+            else exitGoreCues.joinToString("; ") { it.formatCompact() }
+    )
     appendLine()
     appendLine("[${strings.diagSectionTts}]")
     appendLine("${strings.diagPersianTtsEngine}: ${ttsInfo.persianEngineLabel.ifBlank { ttsInfo.persianEnginePackage.ifBlank { ttsInfo.engineLabel.ifBlank { ttsInfo.enginePackage.ifBlank { "—" } } } }}")
@@ -783,6 +845,8 @@ fun formatDiagnosticsReport(
     appendLine("${strings.diagEnglishVoiceStatus}: ${strings.diagAvailableLabel}=${yesNo(ttsInfo.isEnglishUsAvailable, strings)}, ${strings.diagInstalledLabel}=${yesNo(ttsInfo.isEnglishUsInstalled, strings)}")
     appendLine()
     appendLine(formatLaneReportsForCopyAll(wrongLaneReports, strings))
+    appendLine()
+    appendLine(formatExitReportsForCopyAll(wrongExitReports, strings))
     appendLine()
     appendLine("[${strings.diagSectionErrorLog}]")
     if (errorLines.isEmpty()) {

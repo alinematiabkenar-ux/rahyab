@@ -14,8 +14,7 @@ import kotlin.math.max
  */
 class NavigationSessionController {
 
-    private var offRouteCount = 0
-    private var lastRerouteRequestMs = 0L
+    private val missedExitDetector = MissedExitDetector()
     private val lastSpokenAlertIds = mutableSetOf<String>()
     private val spokenFreeDriveCameraIds = mutableSetOf<String>()
     private val spokenStagesByManeuver = mutableMapOf<Int, MutableSet<String>>()
@@ -28,7 +27,8 @@ class NavigationSessionController {
     private val travelModeEtaAdjuster = TravelModeEtaAdjuster()
 
     fun reset() {
-        offRouteCount = 0; lastRerouteRequestMs = 0L
+        missedExitDetector.reset()
+        ExitGoreCueDiagnosticsStore.clear()
         lastSpokenAlertIds.clear(); spokenFreeDriveCameraIds.clear()
         spokenStagesByManeuver.clear(); previousDistByManeuver.clear(); previousSignalPassedByManeuver.clear()
         displayedJunctionManeuverIndices.clear()
@@ -100,6 +100,8 @@ class NavigationSessionController {
         }
 
         if (trackedRouteId != route.id) {
+            missedExitDetector.resetTrackersOnly()
+            ExitGoreCueDiagnosticsStore.clear()
             spokenStagesByManeuver.clear(); previousDistByManeuver.clear(); previousSignalPassedByManeuver.clear()
             displayedJunctionManeuverIndices.clear()
             trackedRouteId = route.id; lastSpokenManeuverIndex = -1; lastSpokenManeuverTimeMs = 0L
@@ -111,42 +113,20 @@ class NavigationSessionController {
         val bestIdx = snap.segmentIndex
         val bestDist = snap.distanceMeters
 
-        // 2. Off-route check (30 m for WALK/BIKE, 48 m for DRIVE, for 3 consecutive updates)
         val mode = currentState.effectiveTravelMode
         val isDrive = mode == TravelMode.DRIVE
         val isWalk = mode == TravelMode.WALK
-        val isBike = mode == TravelMode.BIKE
-        val offRouteThresholdMeters = if (isWalk || isBike) 30.0 else 48.0
-        val minRerouteSpeedMps = when (mode) {
-            TravelMode.WALK -> 0.5f
-            TravelMode.BIKE -> 1.0f
-            TravelMode.DRIVE -> MIN_REROUTE_SPEED_MPS
-        }
-        val isMovingFastEnoughToReroute = fix.speedMps >= minRerouteSpeedMps
-        val isOffRouteNow = bestDist > offRouteThresholdMeters && isMovingFastEnoughToReroute
-        if (isOffRouteNow) {
-            offRouteCount++
-        } else {
-            offRouteCount = 0
-        }
         val now = nowMs
         val gpsFixAgeMs = if (fix.timestampMs > 0L && now >= fix.timestampMs && (now - fix.timestampMs) <= 30_000L) {
             (now - fix.timestampMs).coerceAtMost(15_000L)
         } else 0L
-        val shouldReroute = isMovingFastEnoughToReroute &&
-            offRouteCount >= 3 &&
-            (now - lastRerouteRequestMs > 12_000L)
-        if (shouldReroute) {
-            lastRerouteRequestMs = now
-            offRouteCount = 0
-        }
 
         // Only snap position/bearing to the route when within 30 meters; otherwise show real GPS position
         val shouldSnapToRoute = bestDist <= 30.0
         val snappedLoc = if (shouldSnapToRoute) snap.point else LatLon(fix.lat, fix.lon)
         val snappedBearing = if (shouldSnapToRoute) snap.roadBearing else fix.bearing
 
-        // 3. Determine upcoming maneuver (with GPS jitter guard so stopped/slow jitter never bounces backward)
+        // 2. Determine upcoming maneuver (with GPS jitter guard so stopped/slow jitter never bounces backward)
         var upcomingManeuverIdx = route.maneuvers.indexOfFirst { it.beginShapeIndex > bestIdx }
         if (upcomingManeuverIdx == -1) {
             upcomingManeuverIdx = route.maneuvers.lastIndex
@@ -165,14 +145,26 @@ class NavigationSessionController {
         }
         val upcomingManeuver = route.maneuvers[upcomingManeuverIdx]
 
-        // 4. Distance & live speed-blended ETA
-        val distToNextManeuver = NavigationGeometryHelper
-            .polylineDistanceFromPoint(route.shape, snappedLoc, bestIdx, upcomingManeuver.beginShapeIndex)
-            .coerceAtLeast(
-                OfflinePlaceSearchEngine.haversineMeters(
-                    snappedLoc.lat, snappedLoc.lon, upcomingManeuver.lat, upcomingManeuver.lon
-                )
-            )
+        // 3. Off-route & A6 missed-exit / wrong-branch detection (rules a, b, c + 48 m / 30 m fallback + 12 s cooldown)
+        val vehicleProgressMeters = NavigationGeometryHelper.progressAlongRouteMeters(route.shape, snap.point, bestIdx)
+        val offRouteEval = missedExitDetector.evaluate(
+            route = route,
+            previousState = currentState,
+            fix = fix,
+            snap = snap,
+            upcomingManeuverIdx = upcomingManeuverIdx,
+            vehicleProgressMeters = vehicleProgressMeters,
+            mode = mode,
+            nowMs = now
+        )
+        val isOffRouteNow = offRouteEval.isOffRouteNow
+        val shouldReroute = offRouteEval.shouldReroute
+
+        // 4. Distance & live speed-blended ETA (exits/ramps measured to exact gore point)
+        val upcomingTargetShapeIdx = ExitGoreTimingHelper.effectiveTargetShapeIndex(upcomingManeuver, route.shape.size)
+        val distToNextManeuver = ExitGoreTimingHelper.distanceToManeuverTargetMeters(
+            route.shape, snappedLoc, bestIdx, upcomingManeuver
+        )
         val remainingDistance = NavigationGeometryHelper
             .polylineDistanceFromPoint(route.shape, snappedLoc, bestIdx, route.shape.lastIndex)
         val fractionRemaining = if (route.distanceMeters > 1.0) {
@@ -208,8 +200,7 @@ class NavigationSessionController {
         }
 
         // 6. Speed-aware & road-class-aware voice timing with threshold crossing & signal awareness
-        val vehicleProgressMeters = NavigationGeometryHelper.progressAlongRouteMeters(route.shape, snappedLoc, bestIdx)
-        val upcomingProgressMeters = NavigationGeometryHelper.vertexProgressMeters(route.shape, upcomingManeuver.beginShapeIndex)
+        val upcomingProgressMeters = NavigationGeometryHelper.vertexProgressMeters(route.shape, upcomingTargetShapeIdx)
         val isUpcomingAlreadyPassed = vehicleProgressMeters > upcomingProgressMeters + 1.0
         val isHighway = isDrive && (upcomingManeuver.isHighwayRoad || fix.speedMps >= 20f)
         val approachManeuver = route.maneuvers.getOrNull(upcomingManeuverIdx - 1)
@@ -234,6 +225,9 @@ class NavigationSessionController {
         lastSpokenManeuverIndex = voiceTrigger.lastSpokenManeuverIndex
         lastSpokenManeuverTimeMs = voiceTrigger.lastSpokenManeuverTimeMs
         val maneuverToSpeak = voiceTrigger.maneuverToSpeak
+        if (maneuverToSpeak != null && ExitGoreTimingHelper.isExitOrRampManeuver(maneuverToSpeak.first.type)) {
+            ExitGoreCueDiagnosticsStore.record(maneuverToSpeak.first, maneuverToSpeak.second, distToNextManeuver, eventTimeMs)
+        }
 
         // 7. Lane guidance visibility (DRIVE only; always visible before any preparation or Turn Focus cue)
         val laneWindowMeters = ManeuverTimingPlanner.lanePanelLeadDistanceMeters(

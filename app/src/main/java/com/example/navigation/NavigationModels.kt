@@ -133,7 +133,8 @@ data class RouteManeuver(
     val rawLaneJson: String = "",
     val hasRoadLaneGeometry: Boolean = true,
     val exitInfoSource: ExitInfoSource = if (signpost?.hasContent == true) ExitInfoSource.VALHALLA else ExitInfoSource.NONE,
-    val osmExitNodeId: Long? = null
+    val osmExitNodeId: Long? = null,
+    val goreShapeIndex: Int = beginShapeIndex
 )
 
 enum class RoadAlertKind {
@@ -274,6 +275,7 @@ data class ActiveNavigationState(
     val laneConfidenceReasons: List<String> = emptyList(),
     val laneSideHint: LaneTargetSide? = null,
     val laneDecision: LaneGuidanceDecision? = null,
+    val isCurrentExitSuppressed: Boolean = false,
     val travelMode: TravelMode = TravelMode.DRIVE,
     val isWalkingMode: Boolean = (travelMode == TravelMode.WALK)
 ) {

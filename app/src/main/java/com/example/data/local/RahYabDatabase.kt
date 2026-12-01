@@ -215,9 +215,10 @@ interface ParkedCarDao {
         UserReportEntity::class,
         InstalledPackEntity::class,
         ParkedCarEntity::class,
-        WrongLaneReportEntity::class
+        WrongLaneReportEntity::class,
+        WrongExitReportEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class RahYabDatabase : RoomDatabase() {
@@ -226,6 +227,7 @@ abstract class RahYabDatabase : RoomDatabase() {
     abstract fun installedPackDao(): InstalledPackDao
     abstract fun parkedCarDao(): ParkedCarDao
     abstract fun wrongLaneReportDao(): WrongLaneReportDao
+    abstract fun wrongExitReportDao(): WrongExitReportDao
 
     companion object {
         @Volatile
@@ -298,6 +300,29 @@ abstract class RahYabDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS wrong_exit_reports (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        timestampMs INTEGER NOT NULL,
+                        lat REAL NOT NULL,
+                        lon REAL NOT NULL,
+                        bearingDegrees REAL NOT NULL,
+                        mapVersion TEXT NOT NULL,
+                        maneuverType TEXT NOT NULL,
+                        street TEXT NOT NULL,
+                        exitInfo TEXT NOT NULL,
+                        exitInfoSource TEXT NOT NULL,
+                        osmJunctionNodeId INTEGER NOT NULL,
+                        signpostText TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): RahYabDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -305,7 +330,7 @@ abstract class RahYabDatabase : RoomDatabase() {
                     RahYabDatabase::class.java,
                     "rahyab_local.db"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .build()
                     .also {
                         instance = it

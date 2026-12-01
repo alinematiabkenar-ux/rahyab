@@ -144,12 +144,15 @@ fun TurnByTurnTopHud(
     laneHighlightColor: com.example.map.LaneHighlightColor = com.example.map.LaneHighlightColor.BLUE,
     showReportWrongLaneButton: Boolean = false,
     onReportWrongLane: () -> Unit = {},
+    showReportWrongExitButton: Boolean = false,
+    onReportWrongExit: () -> Unit = {},
+    suppressExitInfo: Boolean = false,
     turnFocusActive: Boolean = false
 ) {
     val strings = LocalAppStrings.current
     val language = LocalAppLanguage.current
     val distText = BilingualFormatter.formatDistance(distanceMeters, unit, language)
-    val signpost = maneuver.signpost
+    val signpost = if (suppressExitInfo) null else maneuver.signpost
     val useHighwayGreen = signpost != null || maneuver.isHighwayExitOrSplit
     val primaryRoad = signpost?.primaryDestinations?.takeIf { it.isNotBlank() }
         ?: maneuver.streetNames.joinToString(" / ").ifBlank { maneuver.instructionEn }
@@ -259,8 +262,15 @@ fun TurnByTurnTopHud(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (showReportWrongLaneButton) {
-                        ReportWrongLaneFlagButton(onClick = onReportWrongLane)
+                    if (showReportWrongLaneButton || showReportWrongExitButton) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (showReportWrongExitButton) {
+                                ReportWrongExitButton(onClick = onReportWrongExit)
+                            }
+                            if (showReportWrongLaneButton) {
+                                ReportWrongLaneFlagButton(onClick = onReportWrongLane)
+                            }
+                        }
                     }
                 }
             }

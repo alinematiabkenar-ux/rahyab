@@ -104,6 +104,7 @@ internal fun DriveTopOverlay(
     onEnableDevOregon: () -> Unit,
     onStartVoiceCommand: () -> Unit,
     onReportWrongLane: () -> Unit = {},
+    onReportWrongExit: () -> Unit = {},
     googleMapsSearchState: GoogleMapsSearchUiState = GoogleMapsSearchUiState(),
     onSearchGoogleMapsOnline: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -144,6 +145,10 @@ internal fun DriveTopOverlay(
                     activeManeuver.lanes.isNotEmpty() &&
                     (navState.showLaneStrip || navState.showJunctionPreview || navState.turnFocusActive),
                 onReportWrongLane = onReportWrongLane,
+                showReportWrongExitButton = isDriveMode &&
+                    com.example.navigation.WrongExitSuppressionHelper.isExitForkOrRampManeuver(activeManeuver.type),
+                onReportWrongExit = onReportWrongExit,
+                suppressExitInfo = navState.isCurrentExitSuppressed,
                 turnFocusActive = isDriveMode && navState.turnFocusActive
             )
 

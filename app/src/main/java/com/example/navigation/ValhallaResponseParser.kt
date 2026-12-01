@@ -37,7 +37,8 @@ object ValhallaResponseParser {
         val laneCountsByShapeIndex: Map<Int, Int>,
         val gradeSpans: List<EdgeGradeSpan> = emptyList(),
         val oneWayByShapeIndex: Map<Int, Boolean> = emptyMap(),
-        val wayIdsByShapeIndex: Map<Int, Long> = emptyMap()
+        val wayIdsByShapeIndex: Map<Int, Long> = emptyMap(),
+        val rampStartShapeIndices: Set<Int> = emptySet()
     )
 
     fun parseTraceAttributes(traceJson: String, shapeSize: Int): TraceAttributesData =

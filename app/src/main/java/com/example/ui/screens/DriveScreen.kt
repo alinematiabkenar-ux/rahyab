@@ -245,7 +245,7 @@ fun DriveScreen(
             onNavigateToMaps = onNavigateToMaps,
             onEnableDevOregon = { viewModel.setDevOnlineOregonMode(true) },
             onStartVoiceCommand = onStartVoiceCommand,
-            onReportWrongLane = { viewModel.reportWrongLane() },
+            onReportWrongLane = { viewModel.reportWrongLane() }, onReportWrongExit = { viewModel.reportWrongExit() },
             googleMapsSearchState = GoogleMapsSearchUiState(
                 results = gmapsResults, isSearching = isSearchingGmaps, statusMessage = gmapsStatus,
                 isOnline = networkState.isOnline,

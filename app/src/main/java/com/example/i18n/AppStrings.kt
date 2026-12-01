@@ -542,6 +542,8 @@ interface AppStrings {
     // L1, L4, L5, L6: Lane accuracy, confidence hints & wrong-lane reports
     val diagLaneSourceLabel: String
     val diagExitInfoSourceLabel: String
+    val diagExitGoreCueDistancesLabel: String
+    val diagNoExitGoreCues: String
     val laneHintUseRightLanes: String
     val laneHintUseLeftLanes: String
     val laneHintUseMiddleLanes: String
@@ -551,6 +553,23 @@ interface AppStrings {
     val diagNoLaneReports: String
     val diagClearLaneReports: String
     val diagLaneReportsCleared: String
+    // A8: Wrong-exit reports
+    val reportWrongExitDesc: String
+    val wrongExitSavedMessage: String
+    val diagSectionExitReports: String
+    val diagNoExitReports: String
+    val diagClearExitReports: String
+    val diagCopyExitReports: String
+    val diagExitReportsCopied: String
+    val diagExitReportsCleared: String
+    // A9: Route lane coverage & audit export
+    val diagSectionRouteCoverage: String
+    val diagOsmLaneCoveragePctLabel: String
+    val diagManeuverConfidenceBreakdownLabel: String
+    val diagExitsWithOsmNumberLabel: String
+    val diagCopyRouteAuditButton: String
+    val diagRouteAuditCopied: String
+    val diagNoRouteForAudit: String
     // D5: GNIS landmarks
     val gnisLandmarkBadge: String
     // Offline readiness & explicit Google Maps Platform online search

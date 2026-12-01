@@ -492,6 +492,9 @@ object EnglishStrings : AppStrings {
     override val simSpeedIncreaseDesc = "Increase simulation speed"
     // L1, L4, L5, L6: Lane accuracy, confidence hints & wrong-lane reports
     override val diagLaneSourceLabel = "Current maneuver lane source"
+    override val diagExitInfoSourceLabel = "Exit info source"
+    override val diagExitGoreCueDistancesLabel = "Distance to gore at each cue"
+    override val diagNoExitGoreCues = "No exit cues fired yet"
     override val laneHintUseRightLanes = "Use the right lanes"
     override val laneHintUseLeftLanes = "Use the left lanes"
     override val laneHintUseMiddleLanes = "Use the middle lanes"
@@ -501,6 +504,23 @@ object EnglishStrings : AppStrings {
     override val diagNoLaneReports = "No wrong-lane reports saved."
     override val diagClearLaneReports = "Clear"
     override val diagLaneReportsCleared = "Lane reports cleared"
+    // A8: Wrong-exit reports
+    override val reportWrongExitDesc = "Report wrong exit"
+    override val wrongExitSavedMessage = "Saved. This exit instruction will be hidden here."
+    override val diagSectionExitReports = "Exit reports"
+    override val diagNoExitReports = "No wrong-exit reports saved."
+    override val diagClearExitReports = "Clear"
+    override val diagCopyExitReports = "Copy all"
+    override val diagExitReportsCopied = "Exit reports copied to clipboard"
+    override val diagExitReportsCleared = "Exit reports cleared"
+    // A9: Route lane coverage & audit export
+    override val diagSectionRouteCoverage = "Lane data coverage on this route"
+    override val diagOsmLaneCoveragePctLabel = "Route length with OSM lane data"
+    override val diagManeuverConfidenceBreakdownLabel = "Maneuvers by confidence"
+    override val diagExitsWithOsmNumberLabel = "Exits with OSM exit number"
+    override val diagCopyRouteAuditButton = "Copy route audit"
+    override val diagRouteAuditCopied = "Route audit copied to clipboard"
+    override val diagNoRouteForAudit = "Calculate a route first to see lane coverage and copy an audit."
     // D5: GNIS landmarks
     override val gnisLandmarkBadge = "Landmark"
     // Offline readiness & explicit Google Maps Platform online search

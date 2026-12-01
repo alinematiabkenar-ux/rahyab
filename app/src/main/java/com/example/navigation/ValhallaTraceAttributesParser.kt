@@ -30,6 +30,7 @@ internal object ValhallaTraceAttributesParser {
         val laneCounts = mutableMapOf<Int, Int>()
         val wayIds = mutableMapOf<Int, Long>()
         val oneWayMap = mutableMapOf<Int, Boolean>()
+        val rampStarts = mutableSetOf<Int>()
         val gradeSpans = mutableListOf<EdgeGradeSpan>()
         val lastIdx = shapeSize - 1
 
@@ -94,6 +95,11 @@ internal object ValhallaTraceAttributesParser {
                 }
             }
 
+            val edgeUse = edge.optString("use", "").trim().lowercase()
+            if (edgeUse == "ramp" || edgeUse == "turn_channel") {
+                rampStarts.add(beginIdx)
+            }
+
             // X5: Optional elevation grades (absent on old packs without elevation tiles)
             val maxUp = optFiniteDouble(edge, "max_upward_grade")
             val maxDown = optFiniteDouble(edge, "max_downward_grade")
@@ -116,7 +122,8 @@ internal object ValhallaTraceAttributesParser {
             laneCountsByShapeIndex = laneCounts,
             gradeSpans = gradeSpans,
             oneWayByShapeIndex = oneWayMap,
-            wayIdsByShapeIndex = wayIds
+            wayIdsByShapeIndex = wayIds,
+            rampStartShapeIndices = rampStarts
         )
     }
 
@@ -151,6 +158,7 @@ internal object ValhallaTraceAttributesParser {
             traceData.laneCountsByShapeIndex.isEmpty() &&
             traceData.wayIdsByShapeIndex.isEmpty() &&
             traceData.oneWayByShapeIndex.isEmpty() &&
+            traceData.rampStartShapeIndices.isEmpty() &&
             steepGradeAlerts.isEmpty()
         ) {
             return route
@@ -191,13 +199,19 @@ internal object ValhallaTraceAttributesParser {
                 oneWayByShapeIndex = mergedOneWay,
                 edgeLaneCountsByShapeIndex = mergedEdgeLaneCounts
             )
+            val goreIdx = ExitGoreTimingHelper.resolveGoreShapeIndex(
+                shape = route.shape,
+                maneuver = maneuver,
+                rampStartShapeIndices = traceData.rampStartShapeIndices
+            )
             maneuver.copy(
                 speedLimitMph = finalSpeedMph,
                 laneCount = finalLaneCount,
                 isMultiLaneRoad = maneuver.isMultiLaneRoad ||
                     finalLaneCount >= 2 ||
                     (finalSpeedMph != null && finalSpeedMph >= 35),
-                hasRoadLaneGeometry = maneuver.hasRoadLaneGeometry || verifiedGeometry
+                hasRoadLaneGeometry = maneuver.hasRoadLaneGeometry || verifiedGeometry,
+                goreShapeIndex = goreIdx
             )
         }
 

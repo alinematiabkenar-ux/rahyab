@@ -423,10 +423,7 @@ data class LaneGuidanceDecision(
         }
 
         private fun persianCount(n: Int): String = when (n) {
-            2 -> "دو"
-            3 -> "سه"
-            4 -> "چهار"
-            else -> persianNum(n)
+            2 -> "دو"; 3 -> "سه"; 4 -> "چهار"; else -> persianNum(n)
         }
 
         private fun isAllLanesTurnUseful(type: ManeuverType, slots: List<LaneSlotDecision>): Boolean {

@@ -9,6 +9,11 @@ import kotlin.math.cos
  */
 internal object NavigationGeometryHelper {
 
+    private const val HEADING_MATCH_MIN_SPEED_MPS = 3.0f
+    private const val HEADING_PENALTY_METERS_PER_DEG = 0.4
+    private const val HEADING_MAX_DIFF_DEGREES = 75.0
+    private const val HEADING_VALID_SEGMENT_MAX_DIST_METERS = 30.0
+
     fun snapToRoute(
         fix: GpsFix,
         shape: List<LatLon>,
@@ -24,6 +29,9 @@ internal object NavigationGeometryHelper {
             )
         }
         val cosLat = cos(Math.toRadians(fix.lat)).coerceAtLeast(0.1)
+        val useHeading = fix.speedMps >= HEADING_MATCH_MIN_SPEED_MPS &&
+            fix.bearing.isFinite() &&
+            (fix.hasBearing || fix.provider == "simulation")
 
         fun searchRange(startIdx: Int, endExclusive: Int): NavigationSessionController.SnapProjection {
             var bestDist = Double.MAX_VALUE
@@ -31,6 +39,21 @@ internal object NavigationGeometryHelper {
             var bestIdx = startIdx.coerceIn(0, (shape.lastIndex - 1).coerceAtLeast(0))
             var bestT = 0.0
             var bestBearing = fix.bearing
+
+            var bestValidScore = Double.MAX_VALUE
+            var bestValidDist = Double.MAX_VALUE
+            var bestValidPoint = bestPoint
+            var bestValidIdx = bestIdx
+            var bestValidT = 0.0
+            var bestValidBearing = fix.bearing
+            var hasValidWithin30m = false
+
+            var bestAllScore = Double.MAX_VALUE
+            var bestAllScoreDist = Double.MAX_VALUE
+            var bestAllScorePoint = bestPoint
+            var bestAllScoreIdx = bestIdx
+            var bestAllScoreT = 0.0
+            var bestAllScoreBearing = fix.bearing
 
             for (i in startIdx until endExclusive) {
                 val a = shape[i]
@@ -52,15 +75,58 @@ internal object NavigationGeometryHelper {
                 val projLat = a.lat + t * (b.lat - a.lat)
                 val projLon = a.lon + t * (b.lon - a.lon)
                 val dist = OfflinePlaceSearchEngine.haversineMeters(fix.lat, fix.lon, projLat, projLon)
+                val segBearingDeg = ValhallaResponseParser.bearingDegrees(a, b)
+                val segBearing = segBearingDeg.toFloat()
+
                 val isCloser = dist < bestDist - 0.01
-                // When tied at a shared vertex (end of segment i-1 == start of segment i), prefer the outgoing segment
                 val isForwardVertexTie = abs(dist - bestDist) <= 0.01 && bestT >= 0.999 && t < 0.999
                 if (isCloser || isForwardVertexTie) {
                     bestDist = dist
                     bestPoint = LatLon(projLat, projLon)
                     bestIdx = i
                     bestT = t
-                    bestBearing = ValhallaResponseParser.bearingDegrees(a, b).toFloat()
+                    bestBearing = segBearing
+                }
+
+                if (useHeading) {
+                    val bearingDiff = ValhallaResponseParser.angleDiffDegrees(fix.bearing.toDouble(), segBearingDeg)
+                    val score = dist + HEADING_PENALTY_METERS_PER_DEG * bearingDiff
+                    val isBetterAll = score < bestAllScore - 0.01
+                    val isTieAll = abs(score - bestAllScore) <= 0.01 && bestAllScoreT >= 0.999 && t < 0.999
+                    if (isBetterAll || isTieAll) {
+                        bestAllScore = score
+                        bestAllScoreDist = dist
+                        bestAllScorePoint = LatLon(projLat, projLon)
+                        bestAllScoreIdx = i
+                        bestAllScoreT = t
+                        bestAllScoreBearing = segBearing
+                    }
+                    if (bearingDiff <= HEADING_MAX_DIFF_DEGREES && dist <= HEADING_VALID_SEGMENT_MAX_DIST_METERS) {
+                        hasValidWithin30m = true
+                        val isBetterValid = score < bestValidScore - 0.01
+                        val isTieValid = abs(score - bestValidScore) <= 0.01 && bestValidT >= 0.999 && t < 0.999
+                        if (isBetterValid || isTieValid) {
+                            bestValidScore = score
+                            bestValidDist = dist
+                            bestValidPoint = LatLon(projLat, projLon)
+                            bestValidIdx = i
+                            bestValidT = t
+                            bestValidBearing = segBearing
+                        }
+                    }
+                }
+            }
+
+            if (useHeading) {
+                if (hasValidWithin30m) {
+                    return NavigationSessionController.SnapProjection(
+                        bestValidPoint, bestValidIdx, bestValidDist, bestValidBearing
+                    )
+                }
+                if (bestDist > HEADING_VALID_SEGMENT_MAX_DIST_METERS && bestAllScore < Double.MAX_VALUE) {
+                    return NavigationSessionController.SnapProjection(
+                        bestAllScorePoint, bestAllScoreIdx, bestAllScoreDist, bestAllScoreBearing
+                    )
                 }
             }
             return NavigationSessionController.SnapProjection(bestPoint, bestIdx, bestDist, bestBearing)
@@ -71,7 +137,9 @@ internal object NavigationGeometryHelper {
             val winStart = (hintIndex - 8).coerceAtLeast(0)
             val winEnd = (hintIndex + 120).coerceAtMost(shape.lastIndex)
             val local = searchRange(winStart, winEnd)
-            if (local.distanceMeters <= 35.0) {
+            val localHeadingOk = !useHeading ||
+                ValhallaResponseParser.angleDiffDegrees(fix.bearing.toDouble(), local.roadBearing.toDouble()) <= HEADING_MAX_DIFF_DEGREES
+            if (local.distanceMeters <= (if (useHeading) HEADING_VALID_SEGMENT_MAX_DIST_METERS else 35.0) && localHeadingOk) {
                 return local
             }
         }

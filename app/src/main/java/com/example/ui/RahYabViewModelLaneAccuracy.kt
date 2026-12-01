@@ -24,21 +24,37 @@ internal fun RahYabViewModel.evaluateLaneConfidenceImpl(
             laneConfidence = LaneConfidence.HIGH,
             laneConfidenceReasons = emptyList(),
             laneSideHint = null,
-            laneDecision = null
+            laneDecision = null,
+            isCurrentExitSuppressed = false
         )
     }
     val route = state.route ?: return state
     val maneuver = state.activeTurnFocusManeuver ?: state.currentManeuver ?: return state
+    val currentMapVersion = resolveCurrentMapVersionImpl(maneuver.lat, maneuver.lon)
+    val isExitSuppressed = com.example.navigation.WrongExitSuppressionHelper.isExitForkOrRampManeuver(maneuver.type) &&
+        com.example.navigation.WrongExitSuppressionHelper.matchesWrongExitSuppression(
+            lat = maneuver.lat,
+            lon = maneuver.lon,
+            bearingDegrees = state.snappedBearing,
+            currentMapVersion = currentMapVersion,
+            reports = wrongExitReports.value.map { r ->
+                com.example.navigation.WrongExitSuppressionRecord(
+                    lat = r.lat,
+                    lon = r.lon,
+                    bearingDegrees = r.bearingDegrees,
+                    mapVersion = r.mapVersion
+                )
+            }
+        )
     if (maneuver.lanes.isEmpty()) {
         return state.copy(
             laneConfidence = LaneConfidence.HIGH,
             laneConfidenceReasons = emptyList(),
             laneSideHint = null,
-            laneDecision = null
+            laneDecision = null,
+            isCurrentExitSuppressed = isExitSuppressed
         )
     }
-
-    val currentMapVersion = resolveCurrentMapVersionImpl(maneuver.lat, maneuver.lon)
     val reports = wrongLaneReports.value.map { r ->
         WrongLaneSuppressionRecord(
             lat = r.lat,
@@ -80,7 +96,8 @@ internal fun RahYabViewModel.evaluateLaneConfidenceImpl(
         laneConfidence = decision.confidence,
         laneConfidenceReasons = decision.reasons,
         laneSideHint = decision.suggestedSide,
-        laneDecision = decision
+        laneDecision = decision,
+        isCurrentExitSuppressed = isExitSuppressed
     )
 }
 
@@ -144,6 +161,37 @@ internal fun RahYabViewModel.clearWrongLaneReportsImpl() {
     _snackbarMessage.value = stringsFor(settings.value.language).diagLaneReportsCleared
 }
 
+internal fun RahYabViewModel.reportWrongExitImpl() {
+    val cur = _navigationState.value
+    val maneuver = cur.displayedManeuver ?: cur.currentManeuver ?: return
+    val mapVersion = resolveCurrentMapVersionImpl(maneuver.lat, maneuver.lon)
+    val report = com.example.data.local.WrongExitReportEntity(
+        timestampMs = System.currentTimeMillis(),
+        lat = maneuver.lat,
+        lon = maneuver.lon,
+        bearingDegrees = cur.snappedBearing,
+        mapVersion = mapVersion,
+        maneuverType = maneuver.type.name,
+        street = maneuver.streetNames.joinToString(" / "),
+        exitInfo = com.example.navigation.WrongExitSuppressionHelper.formatExitInfoSummary(maneuver),
+        exitInfoSource = maneuver.exitInfoSource.name,
+        osmJunctionNodeId = maneuver.osmExitNodeId ?: 0L,
+        signpostText = com.example.navigation.WrongExitSuppressionHelper.formatSignpostText(maneuver)
+    )
+    viewModelScope.launch(Dispatchers.IO) {
+        wrongExitReportDao.insert(report)
+    }
+    _navigationState.value = cur.copy(isCurrentExitSuppressed = true)
+    _snackbarMessage.value = stringsFor(settings.value.language).wrongExitSavedMessage
+}
+
+internal fun RahYabViewModel.clearWrongExitReportsImpl() {
+    viewModelScope.launch(Dispatchers.IO) {
+        wrongExitReportDao.clearAll()
+    }
+    _snackbarMessage.value = stringsFor(settings.value.language).diagExitReportsCleared
+}
+
 internal fun RahYabViewModel.refreshHpmsThroughLanesImpl(
     lat: Double,
     lon: Double,
@@ -170,4 +218,33 @@ internal fun RahYabViewModel.refreshHpmsThroughLanesImpl(
             app.extrasDbReader.lookupHpmsThroughLanes(lat, lon, headingDegrees)
         }.getOrNull()
     }
+}
+
+internal fun RahYabViewModel.activeOrPreviewRouteImpl(): com.example.navigation.OfflineRoute? =
+    _navigationState.value.route
+        ?: _candidateRoutes.value.getOrNull(_selectedRouteIndex.value)
+        ?: _candidateRoutes.value.firstOrNull()
+
+internal fun RahYabViewModel.computeCurrentRouteCoverageImpl(): com.example.navigation.RouteCoverageSummary? {
+    val route = activeOrPreviewRouteImpl() ?: return null
+    val osmData = app.osmLaneRepository.getCachedForRoute(route.id)
+    return com.example.navigation.RouteAuditExporter.computeCoverageSummary(route, osmData)
+}
+
+internal fun RahYabViewModel.buildCurrentRouteAuditTextImpl(): String {
+    val route = activeOrPreviewRouteImpl() ?: return ""
+    val osmData = app.osmLaneRepository.getCachedForRoute(route.id)
+    val anchor = route.shape.firstOrNull()
+    val mapVersion = if (anchor != null) resolveCurrentMapVersionImpl(anchor.lat, anchor.lon) else "unknown"
+    val dateIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+        timeZone = java.util.TimeZone.getTimeZone("UTC")
+    }.format(java.util.Date())
+    return com.example.navigation.RouteAuditExporter.buildAuditText(
+        route = route,
+        osmData = osmData,
+        appVersionName = com.example.BuildConfig.VERSION_NAME,
+        mapVersion = mapVersion,
+        extrasSchemaVersion = osmData?.extrasSchemaVersion,
+        dateIso = dateIso
+    )
 }
