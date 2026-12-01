@@ -309,7 +309,7 @@ class CarMapSurfaceRenderer(
     }
 
     private fun updatePositionAndRoutes(updatePuck: Boolean = true) = CarMapStyleHelper.updatePositionAndRoutes(
-        app, loadedStyle, currentSettings.laneHighlightOnMapEnabled, currentSettings.laneHighlightColor.hex, updatePuck = updatePuck
+        app, loadedStyle, currentSettings.laneHighlightOnMapEnabled, currentSettings.laneHighlightColor.hex, updatePuck = updatePuck, isNightMode = isDarkMode
     )
 
     private fun updateExtraLayers() = CarMapStyleHelper.updateExtraLayers(

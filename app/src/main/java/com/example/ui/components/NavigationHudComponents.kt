@@ -182,11 +182,15 @@ fun TurnByTurnTopHud(
             }
         }
     }
-    val showingDedicatedLanePanel = !isRerouting &&
-        (showLaneStrip || turnFocusActive) &&
-        effectiveLaneDecision != null &&
-        effectiveLaneDecision.slots.isNotEmpty() &&
-        !effectiveLaneDecision.shouldSkipLaneChangeInstruction
+    val panelVisibility = com.example.navigation.LanePanelVisibilityPolicy.evaluate(
+        isRerouting = isRerouting,
+        isDriveMode = true,
+        decision = effectiveLaneDecision,
+        turnFocusActive = turnFocusActive,
+        showLaneStrip = showLaneStrip,
+        laneStripSettingEnabled = false
+    )
+    val showingDedicatedLanePanel = panelVisibility.visible
 
     val bannerBg = when {
         useHighwayGreen && isNightMode -> Color(0xFF004B3B)
@@ -283,7 +287,7 @@ fun TurnByTurnTopHud(
             val lanePanelLabel = if (thenManeuver != null && primaryRoad.isNotBlank()) {
                 if (language == AppLanguage.PERSIAN) "خطوط برای: $primaryRoad" else "Lanes for $primaryRoad"
             } else {
-                null
+                primaryRoad.takeIf { it.isNotBlank() }
             }
             Box(
                 modifier = Modifier
@@ -297,7 +301,10 @@ fun TurnByTurnTopHud(
                     compact = showingJunctionCard,
                     pulseTriggerKey = lanePulseTriggerKey,
                     laneChangeCuePulseKey = laneChangeCuePulseKey,
-                    maneuverLabel = lanePanelLabel
+                    maneuverLabel = lanePanelLabel,
+                    distanceText = distText,
+                    exitNumber = signpost?.primaryExitNumber,
+                    streetLabel = lanePanelLabel
                 )
             }
         }
@@ -358,6 +365,7 @@ fun TurnByTurnTopHud(
                     laneConfidence = laneConfidence,
                     laneSideHint = laneSideHint,
                     compactWithLanePanel = showingDedicatedLanePanel,
+                    laneHighlightColor = laneHighlightColor,
                     modifier = Modifier.fillMaxWidth()
                 )
             }

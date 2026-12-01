@@ -1,10 +1,13 @@
 package com.example.map
 
 import com.example.data.search.OfflinePlaceSearchEngine
+import com.example.navigation.LaneConfidence
 import com.example.navigation.LaneDirection
 import com.example.navigation.LaneGuidanceValidator
 import com.example.navigation.LaneHighlightTier
 import com.example.navigation.LaneInfo
+import com.example.navigation.LaneTierPalette
+import com.example.navigation.LaneVisualTier
 import com.example.navigation.LatLon
 import com.example.navigation.OfflineRoute
 import com.example.navigation.RouteManeuver
@@ -27,7 +30,10 @@ data class LaneStripFeature(
     val isTarget: Boolean,
     val arrowDirection: LaneDirection,
     val points: List<LatLon>,
-    val offsetMeters: Double
+    val offsetMeters: Double,
+    val visualTier: LaneVisualTier = if (isTarget) LaneVisualTier.STRONG else LaneVisualTier.ASPHALT,
+    val isRestrictedForCars: Boolean = false,
+    val allDirections: List<LaneDirection> = listOf(arrowDirection)
 )
 
 data class LaneSeparatorFeature(
@@ -40,7 +46,10 @@ data class LaneArrowMarker(
     val position: LatLon,
     val bearingDegrees: Float,
     val direction: LaneDirection,
-    val isLargeArrow: Boolean = false
+    val isLargeArrow: Boolean = false,
+    val isTarget: Boolean = true,
+    val directions: List<LaneDirection> = listOf(direction),
+    val isRestricted: Boolean = false
 )
 
 data class LaneOverlayData(
@@ -49,21 +58,29 @@ data class LaneOverlayData(
     val lanes: List<LaneStripFeature>,
     val separators: List<LaneSeparatorFeature>,
     val arrowMarkers: List<LaneArrowMarker>,
-    val outgoingRampPath: List<LatLon> = emptyList()
+    val outgoingRampPath: List<LatLon> = emptyList(),
+    val roadBasePoints: List<LatLon> = emptyList(),
+    val outerEdgeLines: List<LaneSeparatorFeature> = emptyList(),
+    val allLaneArrowMarkers: List<LaneArrowMarker> = arrowMarkers,
+    val overlayStartShapeIndex: Int = -1,
+    val overlayEndShapeIndex: Int = -1,
+    val overlayStartPoint: LatLon? = null,
+    val overlayEndPoint: LatLon? = null,
+    val laneConfidence: LaneConfidence = LaneConfidence.HIGH
 )
 
 /**
- * LN1: Pure Kotlin geometric builder for highlighting the correct road lanes directly on the map.
+ * LN1 / V2: Pure Kotlin geometric builder for highlighting ALL road lanes directly on the map.
  *
  * Rules:
- * - Active ONLY in [TravelMode.DRIVE] when not off-route and lane data has >= 2 lanes with at
- *   least one non-valid lane (if all lanes are valid or fewer than 2 lanes exist, returns null).
- * - Extracts route geometry from 500 m before the maneuver (or route start if closer) to 30 m after.
- * - Offsets each lane in local east/north meters (3.6 m lane width, left to right):
- *   - One-way roads (`forward`/`backward`, or highway fallback): `offset_i = (i - (N - 1) / 2.0) * 3.6`
- *   - Two-way roads (`both`, or non-highway fallback): `offset_i = (i + 0.5) * 3.6`
- * - Builds white dashed separator polylines between adjacent lanes and places a lane arrow marker
- *   inside each target lane ~40 m before the maneuver.
+ * - Active ONLY in [TravelMode.DRIVE] when not off-route and lane data has >= 2 lanes.
+ * - Draws an opaque road base band across all lanes, solid white outer edges, white dashed
+ *   separators, V1 tier fills (STRONG / LIGHT; inactive lanes show only the asphalt base),
+ *   and painted white arrows in EVERY lane (40 m large arrow + every 150 m).
+ * - In [LaneConfidence.LOW], still draws the road base, white markings, and 60%-white arrows
+ *   with ZERO blue fill.
+ * - Records [LaneOverlayData.overlayStartShapeIndex]..[LaneOverlayData.overlayEndShapeIndex]
+ *   so the normal route line and chevrons are hidden along the overlay segment.
  */
 object LaneOverlayBuilder {
 
@@ -73,7 +90,10 @@ object LaneOverlayBuilder {
     const val AFTER_MANEUVER_METERS = 30.0
     const val HIGHWAY_SPLIT_AFTER_METERS = 12.0
     const val ARROW_BEFORE_MANEUVER_METERS = 40.0
-    const val FOCUS_ARROW_INTERVAL_METERS = 130.0
+    const val FOCUS_ARROW_INTERVAL_METERS = 110.0
+    const val ALL_LANE_ARROW_INTERVAL_METERS = 150.0
+    const val UNCERTAIN_CITY_CAP_METERS = 250.0
+    const val UNCERTAIN_HIGHWAY_CAP_METERS = 500.0
 
     fun computeLaneOffsetsMeters(laneCount: Int, isOneWay: Boolean): List<Double> {
         if (laneCount < 2) return emptyList()
@@ -94,7 +114,6 @@ object LaneOverlayBuilder {
 
     fun isOneWayForManeuver(route: OfflineRoute, maneuver: RouteManeuver): Boolean {
         val pivot = maneuver.beginShapeIndex.coerceIn(0, (route.shape.size - 1).coerceAtLeast(0))
-        // Check approach edge just before pivot first, then pivot and small neighborhood
         val probeOrder = listOf(pivot - 1, pivot, pivot - 2, pivot + 1, pivot - 3)
         for (idx in probeOrder) {
             route.oneWayByShapeIndex[idx]?.let { return it }
@@ -125,7 +144,8 @@ object LaneOverlayBuilder {
         enabled: Boolean = true,
         startDistanceMeters: Double = BEFORE_MANEUVER_METERS,
         isFocusMode: Boolean = false,
-        focusManeuverIndex: Int = -1
+        focusManeuverIndex: Int = -1,
+        laneConfidence: LaneConfidence = LaneConfidence.HIGH
     ): LaneOverlayData? {
         if (!enabled || isOffRoute || travelMode != TravelMode.DRIVE) return null
         if (route == null || route.shape.size < 2) return null
@@ -145,35 +165,33 @@ object LaneOverlayBuilder {
         if (lanes.size < 2) return null
         if (!hasSupportedRoadLaneGeometry(route, maneuver)) return null
 
-        // Match LaneGuidanceDecision.primaryTargetIndices: resolve preferred (ACTIVE) lanes FIRST
-        // so a legally valid neighboring lane never suppresses a strictly preferred blue lane.
-        // Suppress the overlay only when no lane is targeted or EVERY lane is equally targeted.
-        val hasPreferredActive = lanes.any { it.isActive || it.highlightTier == LaneHighlightTier.ACTIVE }
-        val targetFlags = lanes.map { lane ->
-            if (hasPreferredActive) {
-                lane.isActive || lane.highlightTier == LaneHighlightTier.ACTIVE
-            } else {
-                lane.isValid || lane.isRecommended || lane.highlightTier == LaneHighlightTier.VALID
-            }
+        // Resolve V1 visual tiers. In LOW confidence we still draw road base + markings + arrows
+        // with zero blue fill. In HIGH/MEDIUM, suppress only when no lane is highlighted or every lane is STRONG.
+        val visualTiers = LaneTierPalette.resolveVisualTiersForLanes(lanes, laneConfidence)
+        if (laneConfidence != LaneConfidence.LOW) {
+            val hasHighlighted = visualTiers.any { it == LaneVisualTier.STRONG || it == LaneVisualTier.LIGHT }
+            val allEquallyStrong = visualTiers.all { it == LaneVisualTier.STRONG }
+            if (!hasHighlighted || allEquallyStrong) return null
         }
-        if (targetFlags.none { it } || targetFlags.all { it }) return null
+        val targetFlags = visualTiers.map { it == LaneVisualTier.STRONG }
 
         val pivotIdx = maneuver.beginShapeIndex.coerceIn(0, route.shape.lastIndex)
         val isHighwaySplit = maneuver.isHighwayExitOrSplit || maneuver.isHighwayRoad
-        val approachDrawMeters = LaneGuidanceValidator.computeApproachDrawDistanceMeters(
-            shape = route.shape,
-            edgeLaneCountsByShapeIndex = route.edgeLaneCountsByShapeIndex,
+        val approachDrawMeters = computeV2ApproachDrawMeters(
+            route = route,
             pivotIdx = pivotIdx,
             maneuverLaneCount = lanes.size,
             isHighway = isHighwaySplit,
-            maxStartDistanceMeters = effectiveStart
+            effectiveStart = effectiveStart,
+            isFocusMode = isFocusMode
         )
         if (approachDrawMeters < 5.0) return null
-        val beforePts = LaneOverlayGeometryHelper.collectBackward(route.shape, pivotIdx, approachDrawMeters)
-        // End incoming multi-lane strips cleanly at/near highway splits so unverified incoming
-        // lane stripes do not bleed onto the outgoing ramp; verified ramp guidance continues via outgoingRampPath.
+
+        val beforeCollected = LaneOverlayGeometryHelper.collectBackwardWithIndex(route.shape, pivotIdx, approachDrawMeters)
         val afterMeters = if (isHighwaySplit) HIGHWAY_SPLIT_AFTER_METERS else AFTER_MANEUVER_METERS
-        val afterPts = LaneOverlayGeometryHelper.collectForward(route.shape, pivotIdx, afterMeters)
+        val afterCollected = LaneOverlayGeometryHelper.collectForwardWithIndex(route.shape, pivotIdx, afterMeters)
+        val beforePts = beforeCollected.points
+        val afterPts = afterCollected.points
         val centerLine = ArrayList<LatLon>(beforePts.size + afterPts.size + 1).apply {
             addAll(beforePts)
             add(route.shape[pivotIdx])
@@ -190,14 +208,33 @@ object LaneOverlayBuilder {
         val laneFeatures = lanes.mapIndexed { i, info ->
             val offsetM = laneOffsets[i]
             val pts = LaneOverlayGeometryHelper.offsetPolylineMeters(centerLine, origin, offsetM)
+            val vTier = visualTiers[i]
             LaneStripFeature(
                 laneIndex = i,
                 isTarget = targetFlags[i],
                 arrowDirection = primaryArrowDirection(info),
                 points = pts,
-                offsetMeters = offsetM
+                offsetMeters = offsetM,
+                visualTier = vTier,
+                isRestrictedForCars = info.isRestrictedForCars,
+                allDirections = info.directions.ifEmpty { listOf(primaryArrowDirection(info)) }
             )
         }
+
+        val roadBaseOffset = (laneOffsets.first() + laneOffsets.last()) * 0.5
+        val roadBasePoints = LaneOverlayGeometryHelper.offsetPolylineMeters(centerLine, origin, roadBaseOffset)
+        val leftOuterOffset = laneOffsets.first() - LANE_WIDTH_METERS * 0.5
+        val rightOuterOffset = laneOffsets.last() + LANE_WIDTH_METERS * 0.5
+        val outerEdgeLines = listOf(
+            LaneSeparatorFeature(
+                points = LaneOverlayGeometryHelper.offsetPolylineMeters(centerLine, origin, leftOuterOffset),
+                offsetMeters = leftOuterOffset
+            ),
+            LaneSeparatorFeature(
+                points = LaneOverlayGeometryHelper.offsetPolylineMeters(centerLine, origin, rightOuterOffset),
+                offsetMeters = rightOuterOffset
+            )
+        )
 
         val separators = sepOffsets.map { sepOffset ->
             LaneSeparatorFeature(
@@ -207,10 +244,26 @@ object LaneOverlayBuilder {
         }
 
         val arrowMarkers = laneFeatures.filter { it.isTarget }.flatMap { strip ->
-            buildArrowMarkersForStrip(strip, pivotLocalIndex, isFocusMode)
+            LaneOverlayGeometryHelper.buildArrowMarkersForStrip(
+                strip = strip,
+                pivotLocalIndex = pivotLocalIndex,
+                isFocusMode = isFocusMode,
+                intervalMeters = FOCUS_ARROW_INTERVAL_METERS,
+                repeatWhenNotFocus = false
+            )
         }
 
-        val outgoingRampPath = if (isFocusMode && isHighwaySplit) {
+        val allLaneArrowMarkers = laneFeatures.flatMap { strip ->
+            LaneOverlayGeometryHelper.buildArrowMarkersForStrip(
+                strip = strip,
+                pivotLocalIndex = pivotLocalIndex,
+                isFocusMode = true,
+                intervalMeters = ALL_LANE_ARROW_INTERVAL_METERS,
+                repeatWhenNotFocus = true
+            )
+        }
+
+        val outgoingRampPath = if (isFocusMode && isHighwaySplit && laneConfidence != LaneConfidence.LOW) {
             LaneOverlayGeometryHelper.buildOutgoingRampPath(
                 shape = route.shape,
                 pivotIdx = pivotIdx,
@@ -226,8 +279,59 @@ object LaneOverlayBuilder {
             lanes = laneFeatures,
             separators = separators,
             arrowMarkers = arrowMarkers,
-            outgoingRampPath = outgoingRampPath
+            outgoingRampPath = outgoingRampPath,
+            roadBasePoints = roadBasePoints,
+            outerEdgeLines = outerEdgeLines,
+            allLaneArrowMarkers = allLaneArrowMarkers,
+            overlayStartShapeIndex = beforeCollected.boundaryShapeIndex,
+            overlayEndShapeIndex = afterCollected.boundaryShapeIndex,
+            overlayStartPoint = centerLine.first(),
+            overlayEndPoint = centerLine.last(),
+            laneConfidence = laneConfidence
         )
+    }
+
+    /**
+     * V2 approach draw length:
+     * - Uses [LaneGuidanceValidator.computeApproachDrawDistanceMeters] when edge lane counts exist.
+     * - When Turn Focus is active and edge lane counts are missing or diverge early (uncertain count),
+     *   ensures an early-draw fallback capped at 250 m in city / 500 m on highways (never farther when uncertain).
+     */
+    private fun computeV2ApproachDrawMeters(
+        route: OfflineRoute,
+        pivotIdx: Int,
+        maneuverLaneCount: Int,
+        isHighway: Boolean,
+        effectiveStart: Double,
+        isFocusMode: Boolean
+    ): Double {
+        val hasEdgeCountsOnApproach = (0 until pivotIdx).any { idx ->
+            (route.edgeLaneCountsByShapeIndex[idx] ?: 0) > 0
+        }
+        val uncertainCap = if (isHighway) UNCERTAIN_HIGHWAY_CAP_METERS else UNCERTAIN_CITY_CAP_METERS
+        val availableApproach = LaneOverlayGeometryHelper.distanceAlongShape(route.shape, 0, pivotIdx)
+
+        if (!hasEdgeCountsOnApproach) {
+            val baseCap = if (isFocusMode) uncertainCap else {
+                if (isHighway) LaneGuidanceValidator.FALLBACK_HIGHWAY_APPROACH_METERS
+                else LaneGuidanceValidator.FALLBACK_CITY_APPROACH_METERS
+            }
+            return minOf(effectiveStart, baseCap, availableApproach)
+        }
+
+        val validatedMeters = LaneGuidanceValidator.computeApproachDrawDistanceMeters(
+            shape = route.shape,
+            edgeLaneCountsByShapeIndex = route.edgeLaneCountsByShapeIndex,
+            pivotIdx = pivotIdx,
+            maneuverLaneCount = maneuverLaneCount,
+            isHighway = isHighway,
+            maxStartDistanceMeters = effectiveStart
+        )
+        return if (isFocusMode && validatedMeters < uncertainCap) {
+            minOf(maxOf(validatedMeters, minOf(uncertainCap, effectiveStart)), availableApproach)
+        } else {
+            validatedMeters
+        }
     }
 
     private fun selectEligibleManeuver(
@@ -239,15 +343,12 @@ object LaneOverlayBuilder {
         isFocusMode: Boolean,
         focusManeuverIndex: Int
     ): RouteManeuver? {
-        // 0. While Turn Focus is actively tracking a specific maneuver, stay synchronized to it
-        //    through red-light stops and until Turn Focus releases on completion
         if (isFocusMode && focusManeuverIndex >= 0) {
             val focusM = route.maneuvers.firstOrNull { it.index == focusManeuverIndex }
             if (focusM != null) {
                 return if (focusM.lanes.size >= 2) focusM else null
             }
         }
-        // 1. Check if we are still within 30 m past the previous maneuver (keep overlay until 30 m after)
         if (currentManeuverIndex > 0) {
             val prev = route.maneuvers.getOrNull(currentManeuverIndex - 1)
             if (prev != null && prev.lanes.size >= 2 && snappedShapeIndex >= prev.beginShapeIndex) {
@@ -257,7 +358,6 @@ object LaneOverlayBuilder {
                 }
             }
         }
-        // 2. Active upcoming maneuver within startDistanceMeters before (or still within 30 m after its pivot)
         val cur = route.maneuvers.getOrNull(currentManeuverIndex) ?: return null
         if (cur.lanes.size < 2) return null
         if (snappedShapeIndex > cur.beginShapeIndex) {
@@ -273,69 +373,6 @@ object LaneOverlayBuilder {
         info.activeDirections.firstOrNull()
             ?: info.directions.firstOrNull()
             ?: LaneDirection.THROUGH
-
-    private fun buildArrowMarkersForStrip(
-        strip: LaneStripFeature,
-        pivotLocalIndex: Int,
-        isFocusMode: Boolean
-    ): List<LaneArrowMarker> {
-        val primary = buildArrowMarkerAtDistanceBeforePivot(
-            strip = strip,
-            pivotLocalIndex = pivotLocalIndex,
-            distanceBeforePivotMeters = ARROW_BEFORE_MANEUVER_METERS,
-            isLargeArrow = isFocusMode,
-            fallbackToMidpoint = true
-        ) ?: return emptyList()
-        if (!isFocusMode) return listOf(primary)
-        val out = ArrayList<LaneArrowMarker>()
-        out.add(primary)
-        var d = ARROW_BEFORE_MANEUVER_METERS + FOCUS_ARROW_INTERVAL_METERS
-        while (d <= MAX_FOCUS_START_METERS) {
-            val marker = buildArrowMarkerAtDistanceBeforePivot(
-                strip = strip,
-                pivotLocalIndex = pivotLocalIndex,
-                distanceBeforePivotMeters = d,
-                isLargeArrow = false,
-                fallbackToMidpoint = false
-            ) ?: break
-            out.add(marker)
-            d += FOCUS_ARROW_INTERVAL_METERS
-        }
-        return out
-    }
-
-    private fun buildArrowMarkerAtDistanceBeforePivot(
-        strip: LaneStripFeature,
-        pivotLocalIndex: Int,
-        distanceBeforePivotMeters: Double,
-        isLargeArrow: Boolean,
-        fallbackToMidpoint: Boolean
-    ): LaneArrowMarker? {
-        val pts = strip.points
-        if (pts.size < 2) return null
-        val safePivot = pivotLocalIndex.coerceIn(1, pts.lastIndex)
-        var acc = 0.0
-        var i = safePivot
-        while (i > 0) {
-            val cur = pts[i]
-            val prev = pts[i - 1]
-            val seg = OfflinePlaceSearchEngine.haversineMeters(cur.lat, cur.lon, prev.lat, prev.lon)
-            if (seg > 0.05) {
-                if (acc + seg >= distanceBeforePivotMeters) {
-                    val frac = ((distanceBeforePivotMeters - acc) / seg).coerceIn(0.0, 1.0)
-                    val pos = LaneOverlayGeometryHelper.interpolate(cur, prev, frac)
-                    val bearing = ValhallaResponseParser.bearingDegrees(prev, cur).toFloat()
-                    return LaneArrowMarker(strip.laneIndex, pos, bearing, strip.arrowDirection, isLargeArrow)
-                }
-                acc += seg
-            }
-            i--
-        }
-        if (!fallbackToMidpoint) return null
-        val pos = LaneOverlayGeometryHelper.interpolate(pts[0], pts[safePivot], 0.5)
-        val bearing = ValhallaResponseParser.bearingDegrees(pts[0], pts[safePivot]).toFloat()
-        return LaneArrowMarker(strip.laneIndex, pos, bearing, strip.arrowDirection, isLargeArrow)
-    }
 
     internal fun offsetPolylineMeters(
         points: List<LatLon>,

@@ -56,7 +56,8 @@ fun JunctionViewCard(
     laneChangeCuePulseKey: Long = 0L,
     laneConfidence: LaneConfidence = LaneConfidence.HIGH,
     laneSideHint: LaneTargetSide? = null,
-    compactWithLanePanel: Boolean = false
+    compactWithLanePanel: Boolean = false,
+    laneHighlightColor: com.example.map.LaneHighlightColor = com.example.map.LaneHighlightColor.BLUE
 ) {
     val strings = LocalAppStrings.current
     val language = LocalAppLanguage.current
@@ -70,13 +71,14 @@ fun JunctionViewCard(
             cuePulse.animateTo(0f, androidx.compose.animation.core.tween(200))
         }
     }
-    val imageBitmap = remember(scene, isNightMode, laneConfidence) {
+    val imageBitmap = remember(scene, isNightMode, laneConfidence, laneHighlightColor) {
         JunctionViewRenderer.render(
             scene = scene,
             widthPx = 720,
             heightPx = 360,
             isNightMode = isNightMode,
-            laneConfidence = laneConfidence
+            laneConfidence = laneConfidence,
+            highlightColor = laneHighlightColor
         ).asImageBitmap()
     }
     val subtitle = if (laneConfidence == LaneConfidence.LOW && laneSideHint != null) {

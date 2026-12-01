@@ -182,9 +182,9 @@ fun DriveScreen(
                     com.example.map.LaneOverlayBuilder.BEFORE_MANEUVER_METERS
                 }
                 val focusIdx = if (navState.turnFocusActive) navState.turnFocusManeuverIndex else -1
-                if (navState.isNavigating && !navState.hasArrived && navState.laneConfidence != com.example.navigation.LaneConfidence.LOW) {
-                    remember(navState.route, navState.currentManeuverIndex, navState.snappedShapeIndex, (navState.distanceToNextManeuverMeters / 15.0).toInt(), navState.effectiveTravelMode, navState.isOffRoute, settings.laneHighlightOnMapEnabled, navState.turnFocusActive, laneStartDist.toInt(), focusIdx) {
-                        com.example.map.LaneOverlayBuilder.build(navState.route, navState.currentManeuverIndex, navState.snappedShapeIndex, navState.distanceToNextManeuverMeters, navState.effectiveTravelMode, navState.isOffRoute, settings.laneHighlightOnMapEnabled, startDistanceMeters = laneStartDist, isFocusMode = navState.turnFocusActive, focusManeuverIndex = focusIdx)
+                if (navState.isNavigating && !navState.hasArrived) {
+                    remember(navState.route, navState.currentManeuverIndex, navState.snappedShapeIndex, (navState.distanceToNextManeuverMeters / 15.0).toInt(), navState.effectiveTravelMode, navState.isOffRoute, settings.laneHighlightOnMapEnabled, navState.turnFocusActive, laneStartDist.toInt(), focusIdx, navState.laneConfidence) {
+                        com.example.map.LaneOverlayBuilder.build(navState.route, navState.currentManeuverIndex, navState.snappedShapeIndex, navState.distanceToNextManeuverMeters, navState.effectiveTravelMode, navState.isOffRoute, settings.laneHighlightOnMapEnabled, startDistanceMeters = laneStartDist, isFocusMode = navState.turnFocusActive, focusManeuverIndex = focusIdx, laneConfidence = navState.laneConfidence)
                     }
                 } else null
             },

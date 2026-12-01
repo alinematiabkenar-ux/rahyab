@@ -380,7 +380,7 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
             LaneGuidanceDecision.evaluate(displayM, edgeLaneCountBeforeManeuver = edgeLanes)
         } else null
         val enriched = focused.copy(
-            showLaneStrip = focused.showLaneStrip || (focused.turnFocusActive && decision?.shouldShowFullDiagram == true),
+            showLaneStrip = focused.showLaneStrip || LanePanelVisibilityPolicy.shouldForceLaneStripDuringFocus(focused.turnFocusActive, displayM, decision),
             laneConfidence = decision?.confidence ?: LaneConfidence.HIGH,
             laneConfidenceReasons = decision?.reasons.orEmpty(),
             laneSideHint = decision?.suggestedSide,

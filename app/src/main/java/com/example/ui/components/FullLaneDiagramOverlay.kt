@@ -13,12 +13,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -30,7 +29,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -54,28 +52,28 @@ import com.example.navigation.LaneConfidence
 import com.example.navigation.LaneDemoScenarios
 import com.example.navigation.LaneGuidanceDecision
 import com.example.navigation.LaneHighlightTier
+import com.example.navigation.LanePanelVisibilityPolicy
 import com.example.navigation.LaneSlotDecision
 import com.example.navigation.LaneTargetSide
+import com.example.navigation.LaneTierPalette
+import com.example.navigation.LaneVisualTier
 import com.example.navigation.RouteManeuver
 import com.example.ui.components.LaneArrowCanvasDrawer.drawDashedLaneDivider
 import com.example.ui.components.LaneArrowCanvasDrawer.drawLaneSlotArrows
+import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.RahYabTheme
 
 /**
- * High-contrast, glanceable full-lane guidance overlay driven by [LaneGuidanceDecision]
- * (derived from Valhalla `turn_lanes` / `approach_lanes` route instructions).
+ * V3: Large, high-contrast top lane-guidance panel driven by [LaneGuidanceDecision].
  *
- * Key guarantees:
+ * Guarantees:
  * - Shows ALL known lanes traveling in the driver's direction side-by-side in strict physical
  *   Left-to-Right order (`LayoutDirection.Ltr`) in both English and Persian RTL modes.
- * - Visible dashed lane dividers separate every lane column on a road-asphalt backdrop.
- * - Target (`ACTIVE`) lane renders in bright highlight color (default bright blue) with a bold
- *   white outline and a large white directional arrow (~1.5x the height of neighboring arrows)
- *   strictly contained inside its own lane column without covering adjacent lanes.
- * - Secondary (`VALID`) lanes use distinct medium emphasis; non-recommended (`INACTIVE`) lanes
- *   render in contrasting gray with their known directional arrows clearly visible.
- * - Displays an explicit position callout (e.g., "Second lane from the right.") and adapts
- *   smoothly to compact screens or simultaneous Junction View display via [BoxWithConstraints].
+ * - Uses shared [LaneTierPalette] tiers (`STRONG`, `LIGHT`, `ASPHALT`, `RESTRICTED` with `◆ HOV`).
+ * - In [LaneConfidence.LOW], still displays ALL lanes and arrows with ZERO blue fill plus
+ *   the side-hint text ("Use the right lanes" / "از خطوط سمت راست بروید", or left/middle).
+ * - Shows distance countdown and street name or exit number; scales up (~26% portrait height,
+ *   ~38% landscape width) and smoothly compacts when paired with Highway Junction View.
  */
 @Composable
 fun FullLaneDiagramOverlay(
@@ -86,17 +84,25 @@ fun FullLaneDiagramOverlay(
     compact: Boolean = false,
     pulseTriggerKey: Int = 0,
     laneChangeCuePulseKey: Long = 0L,
-    maneuverLabel: String? = null
+    maneuverLabel: String? = null,
+    distanceText: String? = null,
+    exitNumber: String? = null,
+    streetLabel: String? = null
 ) {
     if (decision.slots.isEmpty() || decision.shouldSkipLaneChangeInstruction) return
 
     val language = LocalAppLanguage.current
-    if (decision.confidence == LaneConfidence.LOW || !decision.hasActionableLaneGuidance) {
-        LaneSideHintBanner(
-            side = decision.suggestedSide ?: LaneTargetSide.MIDDLE,
-            isNightMode = isNightMode,
-            modifier = modifier
-        )
+    val strings = LocalAppStrings.current
+    val isLowConfidence = decision.confidence == LaneConfidence.LOW || !decision.hasActionableLaneGuidance
+
+    if (decision.slots.size < 2) {
+        if (isLowConfidence) {
+            LaneSideHintBanner(
+                side = decision.suggestedSide ?: LaneTargetSide.MIDDLE,
+                isNightMode = isNightMode,
+                modifier = modifier
+            )
+        }
         return
     }
 
@@ -122,219 +128,191 @@ fun FullLaneDiagramOverlay(
         }
     }
 
-    val accentBase = parseHighlightAccent(highlightColor)
-    val roadBg = if (isNightMode) Color(0xFF0B1220) else Color(0xFF1E293B)
-    val roadBorder = if (isNightMode) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.34f)
-    val dividerColor = if (isNightMode) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.52f)
-
-    val activeFillTop = if (decision.confidence == LaneConfidence.MEDIUM) {
-        accentBase.copy(alpha = 0.58f)
-    } else {
-        accentBase
+    val effectiveConfidence = if (isLowConfidence) LaneConfidence.LOW else decision.confidence
+    val tierColors = LaneTierPalette.colorsFor(highlightColor)
+    val accentBase = Color(LaneTierPalette.argbWithAlpha(tierColors.strongRgb, 1f))
+    val roadBg = Color(LaneTierPalette.asphaltArgb(isNightMode))
+    val roadBorder = if (isNightMode) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.42f)
+    val dividerColor = if (isNightMode) Color.White.copy(alpha = 0.62f) else Color.White.copy(alpha = 0.78f)
+    val slotStyles = remember(decision.slots, effectiveConfidence, highlightColor, isNightMode) {
+        LaneTierPalette.resolveStylesForSlots(
+            slots = decision.slots,
+            confidence = effectiveConfidence,
+            highlightColor = highlightColor,
+            isNightMode = isNightMode
+        )
     }
-    val activeFillBottom = if (decision.confidence == LaneConfidence.MEDIUM) {
-        accentBase.copy(alpha = 0.42f)
-    } else {
-        accentBase.copy(alpha = 0.84f)
-    }
-    val activeBorder = if (decision.confidence == LaneConfidence.MEDIUM) {
-        Color.White.copy(alpha = 0.78f)
-    } else {
-        Color.White
-    }
+    val activeBorder = Color(LaneTierPalette.STRONG_BORDER_ARGB)
+    val positionLabel = if (isLowConfidence) null else decision.positionText(language)
+    val sideHintText = if (isLowConfidence) {
+        formatLaneSideHint(decision.suggestedSide ?: LaneTargetSide.MIDDLE, strings)
+    } else null
+    val headerLabel = streetLabel?.takeIf { it.isNotBlank() } ?: maneuverLabel?.takeIf { it.isNotBlank() }
 
-    val validBg = accentBase.copy(alpha = if (isNightMode) 0.28f else 0.34f)
-    val validBorder = Color.White.copy(alpha = 0.72f)
-    val validArrow = Color.White.copy(alpha = 0.92f)
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val sizing = LanePanelVisibilityPolicy.computeSizing(
+            availableWidthDp = maxWidth.value,
+            laneCount = decision.slots.size,
+            compact = compact
+        )
+        val panelWidthMod = if (sizing.maxPanelWidthDp != null) {
+            Modifier.widthIn(max = sizing.maxPanelWidthDp.dp).fillMaxWidth()
+        } else {
+            Modifier.fillMaxWidth()
+        }
 
-    val inactiveBg = if (isNightMode) Color(0xFF334155) else Color(0xFF475569)
-    val inactiveBorder = if (isNightMode) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.24f)
-    val inactiveArrow = if (isNightMode) Color(0xFFCBD5E1) else Color(0xFFE2E8F0)
-
-    val positionLabel = decision.positionText(language)
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = roadBg,
-        border = BorderStroke(1.5.dp, roadBorder),
-        shadowElevation = 6.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("lane_guidance_strip")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("full_lane_diagram_overlay")
-                .padding(horizontal = 8.dp, vertical = if (compact) 6.dp else 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = roadBg,
+            border = BorderStroke(1.5.dp, roadBorder),
+            shadowElevation = 8.dp,
+            modifier = panelWidthMod
+                .testTag("lane_guidance_strip")
         ) {
-            if (!maneuverLabel.isNullOrBlank()) {
-                Text(
-                    text = maneuverLabel,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = if (compact) 11.sp else 12.sp
-                    ),
-                    color = Color.White.copy(alpha = 0.88f),
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = if (compact) 4.dp else 6.dp)
-                        .testTag("lane_panel_maneuver_label")
-                )
-            }
-            // CRITICAL: Always render lanes in physical Left-to-Right windshield order,
-            // never mirrored even when LocalLayoutDirection is RTL in Persian.
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                BoxWithConstraints(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val slots = decision.slots
-                    val laneCount = slots.size
-                    val dividerWidth: Dp = when {
-                        laneCount >= 8 -> 2.dp
-                        laneCount >= 6 -> 4.dp
-                        else -> 6.dp
-                    }
-                    val totalDividersWidth = dividerWidth * (laneCount - 1).coerceAtLeast(0)
-                    val availablePerLane = (maxWidth - totalDividersWidth) / laneCount
-                    val useEvenFit = availablePerLane < 52.dp || laneCount >= 6
-                    val slotWidth: Dp = if (useEvenFit) availablePerLane else minOf(78.dp, availablePerLane)
-                    val baseHeight: Dp = when {
-                        compact -> 60.dp
-                        laneCount >= 8 -> 58.dp
-                        laneCount >= 6 -> 68.dp
-                        else -> 86.dp
-                    }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("full_lane_diagram_overlay")
+                    .padding(horizontal = 8.dp, vertical = if (compact) 6.dp else 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (!distanceText.isNullOrBlank() || !exitNumber.isNullOrBlank() || !headerLabel.isNullOrBlank()) {
+                    LanePanelHeaderRow(
+                        distanceText = distanceText,
+                        exitNumber = exitNumber,
+                        headerLabel = headerLabel,
+                        compact = compact,
+                        language = language
+                    )
+                    Spacer(modifier = Modifier.height(if (compact) 4.dp else 8.dp))
+                }
 
-                    Row(
-                        modifier = if (useEvenFit) Modifier.fillMaxWidth() else Modifier,
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
+                // CRITICAL: Always render lanes in physical Left-to-Right windshield order,
+                // never mirrored even when LocalLayoutDirection is RTL in Persian.
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    BoxWithConstraints(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
                     ) {
-                        slots.forEachIndexed { index, slot ->
-                            if (index > 0) {
-                                Canvas(
-                                    modifier = Modifier
-                                        .width(dividerWidth)
-                                        .height(baseHeight)
-                                        .testTag("full_lane_divider_$index")
-                                ) {
-                                    drawDashedLaneDivider(dividerColor)
-                                }
-                            }
+                        val slots = decision.slots
+                        val laneCount = slots.size
+                        val dividerWidth: Dp = when {
+                            laneCount >= 8 -> 2.dp
+                            laneCount >= 6 -> 4.dp
+                            else -> 6.dp
+                        }
+                        val totalDividersWidth = dividerWidth * (laneCount - 1).coerceAtLeast(0)
+                        val availablePerLane = (maxWidth - totalDividersWidth) / laneCount
+                        val useEvenFit = availablePerLane < 56.dp || laneCount >= 6
+                        val slotWidth: Dp = if (useEvenFit) availablePerLane else minOf(84.dp, availablePerLane)
+                        val baseHeight: Dp = sizing.laneHeightDp.dp
 
-                            val tier = slot.tier
-                            val isActive = tier == LaneHighlightTier.ACTIVE
-                            val isValid = tier == LaneHighlightTier.VALID
-                            val isHighlighted = isActive || isValid
-                            val arrowHeightFraction = when (tier) {
-                                LaneHighlightTier.ACTIVE -> ACTIVE_ARROW_HEIGHT_FRACTION
-                                LaneHighlightTier.VALID -> VALID_ARROW_HEIGHT_FRACTION
-                                LaneHighlightTier.INACTIVE -> INACTIVE_ARROW_HEIGHT_FRACTION
-                            }
-
-                            val slotAlpha = if (!isHighlighted && cueDimFactor.value > 0.05f) {
-                                1f - 0.42f * cueDimFactor.value
-                            } else {
-                                1f
-                            }
-                            val slotScale = if (isActive) pulseScale.value else 1f
-                            val slotShape = RoundedCornerShape(if (laneCount >= 7) 7.dp else 11.dp)
-                            val slotBorderWidth = when (tier) {
-                                LaneHighlightTier.ACTIVE -> 3.dp
-                                LaneHighlightTier.VALID -> 1.75.dp
-                                LaneHighlightTier.INACTIVE -> 1.dp
-                            }
-                            val slotBorderColor = when (tier) {
-                                LaneHighlightTier.ACTIVE -> activeBorder
-                                LaneHighlightTier.VALID -> validBorder
-                                LaneHighlightTier.INACTIVE -> inactiveBorder
-                            }
-                            val primaryArrowColor = when (tier) {
-                                LaneHighlightTier.ACTIVE -> Color.White
-                                LaneHighlightTier.VALID -> validArrow
-                                LaneHighlightTier.INACTIVE -> inactiveArrow
-                            }
-                            val secondaryArrowColor = when (tier) {
-                                LaneHighlightTier.ACTIVE -> Color.White.copy(alpha = 0.36f)
-                                LaneHighlightTier.VALID -> Color.White.copy(alpha = 0.32f)
-                                LaneHighlightTier.INACTIVE -> inactiveArrow
-                            }
-
-                            val slotDesc = buildSlotContentDescription(index, laneCount, slot)
-                            val widthMod = if (useEvenFit) Modifier.weight(1f) else Modifier.width(slotWidth)
-
-                            Box(
-                                modifier = widthMod
-                                    .height(baseHeight)
-                                    .graphicsLayer {
-                                        scaleX = slotScale
-                                        scaleY = slotScale
-                                        alpha = slotAlpha
+                        Row(
+                            modifier = if (useEvenFit) Modifier.fillMaxWidth() else Modifier,
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            slots.forEachIndexed { index, slot ->
+                                if (index > 0) {
+                                    Canvas(
+                                        modifier = Modifier
+                                            .width(dividerWidth)
+                                            .height(baseHeight)
+                                            .testTag("full_lane_divider_$index")
+                                    ) {
+                                        drawDashedLaneDivider(dividerColor)
                                     }
-                                    .clip(slotShape)
-                                    .then(
-                                        if (isActive) {
-                                            Modifier.background(
-                                                Brush.verticalGradient(listOf(activeFillTop, activeFillBottom))
-                                            )
-                                        } else {
-                                            Modifier.background(if (isValid) validBg else inactiveBg)
+                                }
+
+                                val slotStyle = slotStyles[index]
+                                val vTier = slotStyle.visualTier
+                                val isStrong = vTier == LaneVisualTier.STRONG
+                                val isHighlighted = slotStyle.isTarget
+                                val arrowHeightFraction = when (vTier) {
+                                    LaneVisualTier.STRONG -> ACTIVE_ARROW_HEIGHT_FRACTION
+                                    LaneVisualTier.LIGHT -> VALID_ARROW_HEIGHT_FRACTION
+                                    LaneVisualTier.ASPHALT, LaneVisualTier.RESTRICTED -> INACTIVE_ARROW_HEIGHT_FRACTION
+                                }
+                                val slotAlpha = if (!isHighlighted && cueDimFactor.value > 0.05f) {
+                                    1f - 0.42f * cueDimFactor.value
+                                } else 1f
+                                val slotScale = if (isStrong) pulseScale.value else 1f
+                                val slotShape = RoundedCornerShape(if (laneCount >= 7) 7.dp else 12.dp)
+                                val slotBorderWidth = when (vTier) {
+                                    LaneVisualTier.STRONG -> 3.dp
+                                    LaneVisualTier.LIGHT -> 2.dp
+                                    LaneVisualTier.ASPHALT, LaneVisualTier.RESTRICTED -> 1.dp
+                                }
+                                val slotDesc = buildLaneSlotContentDescription(index, laneCount, slot)
+                                val widthMod = if (useEvenFit) Modifier.weight(1f) else Modifier.width(slotWidth)
+
+                                Box(
+                                    modifier = widthMod
+                                        .height(baseHeight)
+                                        .graphicsLayer {
+                                            scaleX = slotScale
+                                            scaleY = slotScale
+                                            alpha = slotAlpha
                                         }
-                                    )
-                                    .border(slotBorderWidth, slotBorderColor, slotShape)
-                                    .testTag("lane_box_$index")
-                                    .semantics { contentDescription = slotDesc },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                val arrowBoxHeight = baseHeight * arrowHeightFraction
-                                Canvas(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(arrowBoxHeight)
-                                        .padding(horizontal = if (laneCount >= 7) 2.dp else 5.dp)
-                                        .testTag("full_lane_arrow_$index")
+                                        .clip(slotShape)
+                                        .background(Color(slotStyle.fillArgb))
+                                        .border(slotBorderWidth, Color(slotStyle.borderArgb), slotShape)
+                                        .testTag("lane_box_$index")
+                                        .semantics { contentDescription = slotDesc },
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    drawLaneSlotArrows(
-                                        slot = slot,
-                                        primaryColor = primaryArrowColor,
-                                        dimmedColor = secondaryArrowColor,
-                                        heightFraction = 1.0f
-                                    )
+                                    val arrowBoxHeight = baseHeight * arrowHeightFraction
+                                    Canvas(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(arrowBoxHeight)
+                                            .padding(horizontal = if (laneCount >= 7) 2.dp else 5.dp)
+                                            .testTag("full_lane_arrow_$index")
+                                    ) {
+                                        drawLaneSlotArrows(
+                                            slot = slot,
+                                            primaryColor = Color(slotStyle.arrowArgb),
+                                            dimmedColor = Color(slotStyle.secondaryArrowArgb),
+                                            heightFraction = 1.0f
+                                        )
+                                    }
+                                    if (slotStyle.isRestricted && slotWidth >= 34.dp) {
+                                        Text(
+                                            text = if (slotWidth >= 48.dp) "◆ HOV" else "◆",
+                                            color = Color(LaneTierPalette.RESTRICTED_BADGE_ARGB),
+                                            fontSize = if (compact) 8.sp else 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .padding(bottom = 2.dp)
+                                                .testTag("lane_restricted_badge_$index")
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            if (!positionLabel.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(if (compact) 5.dp else 8.dp))
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = accentBase.copy(alpha = if (isNightMode) 0.24f else 0.28f),
-                    border = BorderStroke(1.dp, activeBorder.copy(alpha = 0.55f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
+                if (!sideHintText.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(if (compact) 5.dp else 8.dp))
+                    LanePanelFooterPill(
+                        text = sideHintText,
+                        containerColor = Color.White.copy(alpha = 0.12f),
+                        borderColor = Color.White.copy(alpha = 0.34f),
+                        compact = compact,
+                        textTag = "full_lane_side_hint_text",
+                        containerTag = "lane_side_hint_banner"
+                    )
+                } else if (!positionLabel.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(if (compact) 5.dp else 8.dp))
+                    LanePanelFooterPill(
                         text = positionLabel,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = if (compact) 13.sp else 15.sp
-                        ),
-                        color = Color.White,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = if (compact) 4.dp else 6.dp)
-                            .testTag("full_lane_position_text")
+                        containerColor = accentBase.copy(alpha = if (isNightMode) 0.24f else 0.28f),
+                        borderColor = activeBorder.copy(alpha = 0.55f),
+                        compact = compact,
+                        textTag = "full_lane_position_text"
                     )
                 }
             }
@@ -342,10 +320,6 @@ fun FullLaneDiagramOverlay(
     }
 }
 
-/**
- * Convenience overload that evaluates a Valhalla [RouteManeuver] directly into a
- * [LaneGuidanceDecision] and renders [FullLaneDiagramOverlay].
- */
 @Composable
 fun FullLaneDiagramOverlay(
     maneuver: RouteManeuver,
@@ -355,7 +329,10 @@ fun FullLaneDiagramOverlay(
     compact: Boolean = false,
     pulseTriggerKey: Int = 0,
     laneChangeCuePulseKey: Long = 0L,
-    maneuverLabel: String? = null
+    maneuverLabel: String? = null,
+    distanceText: String? = null,
+    exitNumber: String? = null,
+    streetLabel: String? = null
 ) {
     val decision = remember(maneuver) { LaneGuidanceDecision.evaluate(maneuver) }
     FullLaneDiagramOverlay(
@@ -366,31 +343,13 @@ fun FullLaneDiagramOverlay(
         compact = compact,
         pulseTriggerKey = pulseTriggerKey,
         laneChangeCuePulseKey = laneChangeCuePulseKey,
-        maneuverLabel = maneuverLabel
+        maneuverLabel = maneuverLabel,
+        distanceText = distanceText,
+        exitNumber = exitNumber,
+        streetLabel = streetLabel
     )
 }
 
-private fun parseHighlightAccent(color: LaneHighlightColor): Color = when (color) {
-    LaneHighlightColor.BLUE -> Color(0xFF1E88E5)
-    LaneHighlightColor.RED -> Color(0xFFE53935)
-    LaneHighlightColor.GREEN -> Color(0xFF2E7D32)
-}
-
-private fun buildSlotContentDescription(index: Int, total: Int, slot: LaneSlotDecision): String {
-    val tierLabel = when (slot.tier) {
-        LaneHighlightTier.ACTIVE -> "Recommended lane"
-        LaneHighlightTier.VALID -> "Allowed lane"
-        LaneHighlightTier.INACTIVE -> "Other lane"
-    }
-    val dirs = if (slot.directions.isEmpty()) {
-        "unmarked"
-    } else {
-        slot.directions.joinToString(" and ") { it.name.lowercase().replace('_', ' ') }
-    }
-    return "Lane ${index + 1} of $total: $tierLabel ($dirs)"
-}
-
-// Target arrow height (0.87) / neighbor arrow height (0.58) = 1.50x exact proportion
 internal const val ACTIVE_ARROW_HEIGHT_FRACTION = 0.87f
 internal const val VALID_ARROW_HEIGHT_FRACTION = 0.70f
 internal const val INACTIVE_ARROW_HEIGHT_FRACTION = 0.58f
@@ -407,6 +366,9 @@ private fun FullLaneDiagramFourLanePreview() {
             FullLaneDiagramOverlay(
                 maneuver = demoManeuver,
                 isNightMode = true,
+                distanceText = "0.3 mi",
+                exitNumber = "194B",
+                streetLabel = "I-105 West",
                 modifier = Modifier.padding(12.dp)
             )
         }

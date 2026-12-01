@@ -14,7 +14,8 @@ data class LaneSlotDecision(
     val directions: List<LaneDirection>,
     val activeDirections: List<LaneDirection>,
     val tier: LaneHighlightTier,
-    val isUnmarked: Boolean
+    val isUnmarked: Boolean,
+    val isRestrictedForCars: Boolean = false
 )
 
 /**
@@ -97,11 +98,8 @@ data class LaneGuidanceDecision(
             !isCarHostColorControlled
 
         if (canReferenceBlueTarget) {
-            return if (language == AppLanguage.PERSIAN) {
-                "به خط آبی بروید."
-            } else {
-                "Get in the blue lane."
-            }
+            val blueCount = LaneTierPalette.countHighlightedSlots(slots, confidence)
+            return LaneVoicePhraseResolver.formatBlueLanePhrase(blueCount, language)
         }
 
         return formatImperativePositionCue(targets, slots.size, language)
@@ -125,11 +123,10 @@ data class LaneGuidanceDecision(
             val slots = lanes.mapIndexed { idx, lane ->
                 val unmarked = lane.isUnmarkedSlot || lane.directions.isEmpty()
                 LaneSlotDecision(
-                    index = idx,
-                    directions = lane.directions,
+                    index = idx, directions = lane.directions,
                     activeDirections = if (lane.isRestrictedForCars) emptyList() else lane.activeDirections,
                     tier = if (lane.isRestrictedForCars) LaneHighlightTier.INACTIVE else lane.highlightTier,
-                    isUnmarked = unmarked
+                    isUnmarked = unmarked, isRestrictedForCars = lane.isRestrictedForCars
                 )
             }
 

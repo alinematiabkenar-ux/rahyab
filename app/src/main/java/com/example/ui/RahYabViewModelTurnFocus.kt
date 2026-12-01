@@ -116,7 +116,10 @@ internal fun RahYabViewModel.evaluateTurnFocusImpl(
         turnFocusPendingTightenAnim = false
         turnFocusPendingEnterAnimMs = decision.recommendedEnterAnimMs
         lastFocusCameraTarget = null
-        val showPanelNow = state.showLaneStrip || (state.laneDecision?.shouldShowFullDiagram == true)
+        val focusM = state.route?.maneuvers?.firstOrNull { it.index == decision.maneuverIndex } ?: state.currentManeuver
+        val showPanelNow = state.showLaneStrip || com.example.navigation.LanePanelVisibilityPolicy.shouldForceLaneStripDuringFocus(
+            turnFocusActive = true, maneuver = focusM, decision = state.laneDecision
+        )
         val isClosePair = decision.closeFollowingTurnDistanceMeters != null
         // Visual guidance starts on THIS navigation update — never delayed by speech or optional beeps
         val enteredState = state.copy(
@@ -163,12 +166,15 @@ internal fun RahYabViewModel.evaluateTurnFocusImpl(
                     val surface = navigationHub.resolveActiveLaneDisplaySurface()
                     val isDiagramVisibleOnPhone = surface == com.example.navigation.LaneDisplaySurface.PHONE_SCREEN &&
                         cur.showLaneStrip &&
-                        activeDecision.shouldShowFullDiagram
-                    activeDecision.resolveVoiceCue(
+                        activeDecision.hasActionableLaneGuidance &&
+                        activeDecision.slots.size >= 2
+                    com.example.navigation.LaneVoicePhraseResolver.resolveTurnFocusShortPhrase(
+                        decision = activeDecision,
                         surface = surface,
                         isDiagramVisibleOnActiveDisplay = isDiagramVisibleOnPhone,
                         highlightColor = curSettings.laneHighlightColor,
                         isCarHostColorControlled = navigationHub.isCarSessionActive,
+                        shortPhraseEnabled = curSettings.turnFocusShortPhraseEnabled,
                         language = curSettings.language
                     )
                 }
@@ -193,8 +199,12 @@ internal fun RahYabViewModel.evaluateTurnFocusImpl(
         turnFocusPendingTightenAnim = true
     }
 
-    val keepPanelVisible = state.showLaneStrip ||
-        (decision.isActive && state.laneDecision?.shouldShowFullDiagram == true)
+    val focusM = if (decision.isActive) {
+        state.route?.maneuvers?.firstOrNull { it.index == decision.maneuverIndex } ?: state.currentManeuver
+    } else null
+    val keepPanelVisible = state.showLaneStrip || com.example.navigation.LanePanelVisibilityPolicy.shouldForceLaneStripDuringFocus(
+        turnFocusActive = decision.isActive, maneuver = focusM, decision = state.laneDecision
+    )
     val updated = state.copy(
         showLaneStrip = keepPanelVisible,
         turnFocusActive = decision.isActive,
@@ -319,7 +329,6 @@ internal fun RahYabViewModel.computeFocusOrFollowCameraCommandImpl(
     if (exitAnim) turnFocusPendingExitAnim = false
 
     val isLaneOverlayActive = !state.hasArrived &&
-        state.laneConfidence != com.example.navigation.LaneConfidence.LOW &&
         LaneOverlayBuilder.build(
             route = state.route,
             currentManeuverIndex = state.currentManeuverIndex,
@@ -329,7 +338,8 @@ internal fun RahYabViewModel.computeFocusOrFollowCameraCommandImpl(
             isOffRoute = state.isOffRoute,
             enabled = s.laneHighlightOnMapEnabled,
             isFocusMode = state.turnFocusActive,
-            focusManeuverIndex = state.turnFocusManeuverIndex
+            focusManeuverIndex = state.turnFocusManeuverIndex,
+            laneConfidence = state.laneConfidence
         ) != null
 
     val update = cameraFollowController.computeFollowCameraUpdate(

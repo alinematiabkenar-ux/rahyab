@@ -9,11 +9,14 @@ import android.graphics.Path
 import android.graphics.RectF
 import androidx.car.app.model.CarIcon
 import androidx.core.graphics.drawable.IconCompat
+import com.example.map.LaneHighlightColor
 import com.example.navigation.LaneConfidence
 import com.example.navigation.LaneDirection
 import com.example.navigation.LaneGuidanceDecision
 import com.example.navigation.LaneHighlightTier
 import com.example.navigation.LaneInfo
+import com.example.navigation.LaneTierPalette
+import com.example.navigation.LaneVisualTier
 
 /**
  * AA6: Draws a high-contrast Android Auto lane guidance strip bitmap (`Step.Builder.setLanesImage`)
@@ -29,16 +32,20 @@ object CarLaneBitmapRenderer {
     fun renderLanesIcon(
         lanes: List<LaneInfo>,
         confidence: LaneConfidence = LaneConfidence.HIGH,
-        decision: LaneGuidanceDecision? = null
+        decision: LaneGuidanceDecision? = null,
+        highlightColor: LaneHighlightColor = LaneHighlightColor.BLUE,
+        isNightMode: Boolean = true
     ): CarIcon? {
-        val bmp = renderLanesBitmap(lanes, confidence, decision) ?: return null
+        val bmp = renderLanesBitmap(lanes, confidence, decision, highlightColor, isNightMode) ?: return null
         return CarIcon.Builder(IconCompat.createWithBitmap(bmp)).build()
     }
 
     fun renderLanesBitmap(
         lanes: List<LaneInfo>,
         confidence: LaneConfidence = LaneConfidence.HIGH,
-        decision: LaneGuidanceDecision? = null
+        decision: LaneGuidanceDecision? = null,
+        highlightColor: LaneHighlightColor = LaneHighlightColor.BLUE,
+        isNightMode: Boolean = true
     ): Bitmap? {
         if (lanes.isEmpty() || confidence == LaneConfidence.LOW) return null
         if (decision != null && (
@@ -51,6 +58,24 @@ object CarLaneBitmapRenderer {
         }
 
         val visible = lanes.take(8)
+        val effectiveLanes = visible.mapIndexed { idx, lane ->
+            val slot = decision?.slots?.getOrNull(idx)
+            if (slot != null) {
+                lane.copy(
+                    level = slot.tier,
+                    isActive = slot.tier == LaneHighlightTier.ACTIVE,
+                    isValid = slot.tier == LaneHighlightTier.ACTIVE || slot.tier == LaneHighlightTier.VALID,
+                    isRestrictedForCars = lane.isRestrictedForCars || slot.isRestrictedForCars
+                )
+            } else lane
+        }
+        val styles = LaneTierPalette.resolveStylesForLanes(
+            lanes = effectiveLanes,
+            confidence = confidence,
+            highlightColor = highlightColor,
+            isNightMode = isNightMode
+        )
+
         val laneW = 54
         val laneH = 72
         val pad = 6
@@ -59,67 +84,25 @@ object CarLaneBitmapRenderer {
         val canvas = Canvas(bmp)
 
         val backdropPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(30, 41, 59) // #1E293B road asphalt
+            color = LaneTierPalette.asphaltArgb(isNightMode)
             style = Paint.Style.FILL
         }
         canvas.drawRoundRect(RectF(0f, 0f, width.toFloat(), laneH.toFloat()), 12f, 12f, backdropPaint)
 
         val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(140, 226, 232, 240)
+            color = Color.argb(175, 255, 255, 255)
             strokeWidth = 2f
             style = Paint.Style.STROKE
             pathEffect = DashPathEffect(floatArrayOf(6f, 5f), 0f)
         }
-        val activeFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (confidence == LaneConfidence.MEDIUM) {
-                Color.argb(175, 30, 136, 229)
-            } else {
-                Color.rgb(30, 136, 229) // #1E88E5 bright blue
-            }
-            style = Paint.Style.FILL
-        }
-        val validFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(105, 30, 136, 229)
-            style = Paint.Style.FILL
-        }
-        val inactiveFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(71, 85, 105) // #475569 neutral gray
-            style = Paint.Style.FILL
-        }
-        val activeBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            style = Paint.Style.STROKE
-            strokeWidth = 2.6f
-        }
-        val inactiveBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(70, 255, 255, 255)
-            style = Paint.Style.STROKE
-            strokeWidth = 1.2f
-        }
-        val activeArrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            style = Paint.Style.STROKE
-            strokeWidth = 5.4f
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-        val secondaryOnActivePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(115, 255, 255, 255)
-            style = Paint.Style.STROKE
-            strokeWidth = 3.8f
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-        val inactiveArrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(226, 232, 240)
-            style = Paint.Style.STROKE
-            strokeWidth = 3.6f
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
         val unmarkedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(165, 203, 213, 225)
+            color = LaneTierPalette.INACTIVE_ARROW_ARGB
             style = Paint.Style.FILL
+        }
+        val restrictedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = LaneTierPalette.RESTRICTED_BADGE_ARGB
+            style = Paint.Style.STROKE
+            strokeWidth = 1.8f
         }
 
         visible.forEachIndexed { idx, lane ->
@@ -129,44 +112,66 @@ object CarLaneBitmapRenderer {
                 canvas.drawLine(left, 8f, left, laneH - 8f, dividerPaint)
             }
 
-            val tier = decision?.slots?.getOrNull(idx)?.tier ?: lane.highlightTier
+            val laneStyle = styles[idx]
             val slotRect = RectF(left + 4f, 6f, left + laneW - 4f, laneH - 6f)
-            val fillPaint = when (tier) {
-                LaneHighlightTier.ACTIVE -> activeFillPaint
-                LaneHighlightTier.VALID -> validFillPaint
-                LaneHighlightTier.INACTIVE -> inactiveFillPaint
+            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = laneStyle.fillArgb
+                style = Paint.Style.FILL
+            }
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = laneStyle.borderArgb
+                style = Paint.Style.STROKE
+                strokeWidth = when (laneStyle.visualTier) {
+                    LaneVisualTier.STRONG -> 2.6f
+                    LaneVisualTier.LIGHT -> 1.8f
+                    LaneVisualTier.ASPHALT, LaneVisualTier.RESTRICTED -> 1.1f
+                }
             }
             canvas.drawRoundRect(slotRect, 8f, 8f, fillPaint)
-            canvas.drawRoundRect(
-                slotRect,
-                8f,
-                8f,
-                if (tier == LaneHighlightTier.ACTIVE) activeBorderPaint else inactiveBorderPaint
-            )
+            canvas.drawRoundRect(slotRect, 8f, 8f, borderPaint)
 
             if (lane.isUnmarkedSlot || lane.directions.isEmpty()) {
-                // Preserve unknown/unmarked lane position without inventing a straight arrow.
                 canvas.drawCircle(cx, laneH * 0.5f, 4f, unmarkedPaint)
-                return@forEachIndexed
+            } else {
+                val scale = when (laneStyle.visualTier) {
+                    LaneVisualTier.STRONG -> 1.0f
+                    LaneVisualTier.LIGHT -> 0.86f
+                    LaneVisualTier.ASPHALT, LaneVisualTier.RESTRICTED -> 0.68f
+                }
+                val primaryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = laneStyle.arrowArgb
+                    style = Paint.Style.STROKE
+                    strokeWidth = if (laneStyle.isTarget) 5.2f else 3.6f
+                    strokeCap = Paint.Cap.ROUND
+                    strokeJoin = Paint.Join.ROUND
+                }
+                val secondaryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = laneStyle.secondaryArrowArgb
+                    style = Paint.Style.STROKE
+                    strokeWidth = 3.6f
+                    strokeCap = Paint.Cap.ROUND
+                    strokeJoin = Paint.Join.ROUND
+                }
+                val sorted = lane.directions.sortedBy { d ->
+                    laneStyle.isTarget && (lane.activeDirections.isEmpty() || d in lane.activeDirections)
+                }
+                for (dir in sorted) {
+                    val isRecDir = laneStyle.isTarget &&
+                        (lane.activeDirections.isEmpty() || dir in lane.activeDirections)
+                    drawArrow(canvas, cx, laneH.toFloat(), dir, scale, if (isRecDir) primaryPaint else secondaryPaint)
+                }
             }
 
-            val scale = when (tier) {
-                LaneHighlightTier.ACTIVE -> 1.0f
-                LaneHighlightTier.VALID -> 0.84f
-                LaneHighlightTier.INACTIVE -> 0.68f
-            }
-            val sorted = lane.directions.sortedBy { d ->
-                lane.isRecommended && (lane.activeDirections.isEmpty() || d in lane.activeDirections)
-            }
-            for (dir in sorted) {
-                val isRecDir = lane.isRecommended &&
-                    (lane.activeDirections.isEmpty() || dir in lane.activeDirections)
-                val paint = when {
-                    isRecDir && tier != LaneHighlightTier.INACTIVE -> activeArrowPaint
-                    tier != LaneHighlightTier.INACTIVE -> secondaryOnActivePaint
-                    else -> inactiveArrowPaint
+            if (laneStyle.isRestricted) {
+                val dy = laneH - 13f
+                val dPath = Path().apply {
+                    moveTo(cx, dy - 4.5f)
+                    lineTo(cx + 4f, dy)
+                    lineTo(cx, dy + 4.5f)
+                    lineTo(cx - 4f, dy)
+                    close()
                 }
-                drawArrow(canvas, cx, laneH.toFloat(), dir, scale, paint)
+                canvas.drawPath(dPath, restrictedPaint)
             }
         }
 
@@ -180,14 +185,23 @@ object CarLaneBitmapRenderer {
         dir: LaneDirection,
         scale: Float,
         paint: Paint
+    ) = drawArrowCentered(canvas, cx, height * 0.5f, height, dir, scale, paint)
+
+    internal fun drawArrowCentered(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        boxHeight: Float,
+        dir: LaneDirection,
+        scale: Float,
+        paint: Paint
     ) {
-        val cy = height * 0.5f
-        val halfSpan = (height * 0.36f) * scale
+        val halfSpan = (boxHeight * 0.36f) * scale
         val bottomY = cy + halfSpan
         val topY = cy - halfSpan
         val midY = cy + halfSpan * 0.04f
-        val armX = 14f * scale
-        val head = 7.5f * scale
+        val armX = (boxHeight * 0.195f) * scale
+        val head = (boxHeight * 0.105f) * scale
         val path = Path()
 
         when (dir) {

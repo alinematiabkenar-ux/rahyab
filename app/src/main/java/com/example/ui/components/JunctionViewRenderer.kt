@@ -8,10 +8,14 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Shader
+import com.example.map.LaneHighlightColor
 import com.example.navigation.JunctionScene
 import com.example.navigation.JunctionSceneType
 import com.example.navigation.JunctionSide
 import com.example.navigation.LaneConfidence
+import com.example.navigation.LaneHighlightTier
+import com.example.navigation.LaneTierPalette
+import com.example.navigation.LaneVisualTier
 
 /**
  * J2: Shared Android Canvas renderer producing Sygic-style highway junction view [Bitmap]s
@@ -72,7 +76,8 @@ object JunctionViewRenderer {
         widthPx: Int = 720,
         heightPx: Int = 360,
         isNightMode: Boolean = false,
-        laneConfidence: LaneConfidence = LaneConfidence.HIGH
+        laneConfidence: LaneConfidence = LaneConfidence.HIGH,
+        highlightColor: LaneHighlightColor = LaneHighlightColor.BLUE
     ): Bitmap {
         val w = widthPx.coerceIn(240, 1280)
         val h = heightPx.coerceIn(140, 720)
@@ -82,7 +87,7 @@ object JunctionViewRenderer {
 
         val horizonY = h * 0.46f
         drawSkyAndTerrain(canvas, w.toFloat(), h.toFloat(), horizonY, p)
-        drawPerspectiveRoadAndBranch(canvas, w.toFloat(), h.toFloat(), horizonY, scene, p, laneConfidence)
+        drawPerspectiveRoadAndBranch(canvas, w.toFloat(), h.toFloat(), horizonY, scene, p, isNightMode, laneConfidence, highlightColor)
         JunctionViewSignDrawer.drawOverheadGantryAndSign(
             canvas = canvas,
             w = w.toFloat(),
@@ -115,7 +120,9 @@ object JunctionViewRenderer {
         horizonY: Float,
         scene: JunctionScene,
         p: Palette,
-        laneConfidence: LaneConfidence
+        isNightMode: Boolean,
+        laneConfidence: LaneConfidence,
+        highlightColor: LaneHighlightColor
     ) {
         val total = scene.totalLanes.coerceIn(2, 7)
         val roadBottomLeft = w * 0.10f
@@ -125,7 +132,7 @@ object JunctionViewRenderer {
 
         val asphaltPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = p.asphalt
+            color = LaneTierPalette.asphaltArgb(isNightMode)
         }
 
         val mainRoadPath = Path().apply {
@@ -164,39 +171,46 @@ object JunctionViewRenderer {
             canvas.drawPath(branchPath, asphaltPaint)
         }
 
-        val dimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = p.asphaltDim
-            alpha = 115
-        }
-        val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = p.routeGlow
-            if (laneConfidence == LaneConfidence.MEDIUM) {
-                alpha = (Color.alpha(p.routeGlow) * 0.5f).toInt().coerceAtLeast(35)
+        val recSet = scene.recommendedLaneIndices.toSet()
+        val restrictedSet = scene.restrictedLaneIndices.toSet()
+        val rawTiers = if (scene.laneTiers.size >= total) {
+            scene.laneTiers.take(total)
+        } else {
+            List(total) { idx ->
+                if (idx in recSet && idx !in restrictedSet) LaneHighlightTier.ACTIVE else LaneHighlightTier.INACTIVE
             }
         }
+        val restrictedFlags = List(total) { idx -> idx in restrictedSet }
+        val visualTiers = LaneTierPalette.resolveVisualTiers(rawTiers, restrictedFlags, laneConfidence)
+        val tierColors = LaneTierPalette.colorsFor(highlightColor)
 
-        if (laneConfidence != LaneConfidence.LOW) {
-            val recSet = scene.recommendedLaneIndices.toSet()
-            for (idx in 0 until total) {
-                val t0 = idx.toFloat() / total
-                val t1 = (idx + 1).toFloat() / total
-                val b0 = lerp(roadBottomLeft, roadBottomRight, t0)
-                val b1 = lerp(roadBottomLeft, roadBottomRight, t1)
-                val top0 = lerp(roadTopLeft, roadTopRight, t0)
-                val top1 = lerp(roadTopLeft, roadTopRight, t1)
+        val diamondPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (w * 0.004f).coerceAtLeast(2f)
+            color = LaneTierPalette.RESTRICTED_BADGE_ARGB
+        }
 
-                val isRec = idx in recSet
-                val isExitLane = idx in scene.exitLaneIndices && scene.type != JunctionSceneType.LANE_DROP
+        for (idx in 0 until total) {
+            val t0 = idx.toFloat() / total
+            val t1 = (idx + 1).toFloat() / total
+            val b0 = lerp(roadBottomLeft, roadBottomRight, t0)
+            val b1 = lerp(roadBottomLeft, roadBottomRight, t1)
+            val top0 = lerp(roadTopLeft, roadTopRight, t0)
+            val top1 = lerp(roadTopLeft, roadTopRight, t1)
+
+            val vTier = visualTiers[idx]
+            val laneStyle = LaneTierPalette.styleFor(vTier, highlightColor, isNightMode)
+            val isExitLane = idx in scene.exitLaneIndices && scene.type != JunctionSceneType.LANE_DROP
+
+            if (laneStyle.hasColorFill) {
                 val lanePath = Path()
-                if (isRec && isExitLane && scene.side == JunctionSide.RIGHT) {
+                if (isExitLane && scene.side == JunctionSide.RIGHT) {
                     lanePath.moveTo(b0, h)
                     lanePath.quadTo(lerp(b0, w * 0.85f, 0.45f), splitY + (h - splitY) * 0.15f, w * 0.93f, horizonY + (h - horizonY) * 0.20f)
                     lanePath.lineTo(w * 0.99f, horizonY + (h - horizonY) * 0.34f)
                     lanePath.quadTo(lerp(b1, w * 0.90f, 0.45f), splitY + (h - splitY) * 0.28f, b1, h)
                     lanePath.close()
-                } else if (isRec && isExitLane && scene.side == JunctionSide.LEFT) {
+                } else if (isExitLane && scene.side == JunctionSide.LEFT) {
                     lanePath.moveTo(b0, h)
                     lanePath.quadTo(lerp(b0, w * 0.10f, 0.45f), splitY + (h - splitY) * 0.28f, w * 0.01f, horizonY + (h - horizonY) * 0.34f)
                     lanePath.lineTo(w * 0.07f, horizonY + (h - horizonY) * 0.20f)
@@ -209,7 +223,24 @@ object JunctionViewRenderer {
                     lanePath.lineTo(b1, h)
                     lanePath.close()
                 }
-                canvas.drawPath(lanePath, if (isRec) highlightPaint else dimPaint)
+                val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.FILL
+                    color = laneStyle.fillArgb
+                }
+                canvas.drawPath(lanePath, fillPaint)
+            } else if (vTier == LaneVisualTier.RESTRICTED) {
+                val cx = lerp((b0 + b1) * 0.5f, (top0 + top1) * 0.5f, 0.32f)
+                val cy = lerp(h, horizonY, 0.32f)
+                val rx = ((b1 - b0) * 0.16f).coerceIn(5f, 16f)
+                val ry = rx * 1.45f
+                val dPath = Path().apply {
+                    moveTo(cx, cy - ry)
+                    lineTo(cx + rx, cy)
+                    lineTo(cx, cy + ry)
+                    lineTo(cx - rx, cy)
+                    close()
+                }
+                canvas.drawPath(dPath, diamondPaint)
             }
         }
 
@@ -234,7 +265,8 @@ object JunctionViewRenderer {
         }
 
         if (laneConfidence != LaneConfidence.LOW) {
-            drawRouteGuidanceArrow(canvas, w, h, horizonY, roadBottomLeft, roadBottomRight, roadTopLeft, roadTopRight, scene, p)
+            val arrowPalette = p.copy(routeSolid = LaneTierPalette.argbWithAlpha(tierColors.strongRgb, 1f))
+            drawRouteGuidanceArrow(canvas, w, h, horizonY, roadBottomLeft, roadBottomRight, roadTopLeft, roadTopRight, scene, arrowPalette)
         }
     }
 

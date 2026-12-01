@@ -68,6 +68,8 @@ class CarNavigationScreen(
     private var lastReportedLaneDecision: com.example.navigation.LaneGuidanceDecision? = null
     private var cachedJunctionKey: Triple<JunctionScene, Boolean, com.example.navigation.LaneConfidence>? = null
     private var cachedJunctionIcon: CarIcon? = null
+    private var cachedLanePanelKey: Triple<CarLanePanelSpec, Boolean, com.example.map.LaneHighlightColor>? = null
+    private var cachedLanePanelIcon: CarIcon? = null
 
     private val navCallback = object : NavigationManagerCallback {
         override fun onStopNavigation() {
@@ -234,12 +236,36 @@ class CarNavigationScreen(
                 widthPx = 500,
                 heightPx = 260,
                 isNightMode = isNight,
-                laneConfidence = nav.laneConfidence
+                laneConfidence = nav.laneConfidence,
+                highlightColor = settings.laneHighlightColor
             )
         }.getOrNull() ?: return null
         val icon = CarIcon.Builder(IconCompat.createWithBitmap(bmp)).build()
         cachedJunctionKey = key
         cachedJunctionIcon = icon
+        return icon
+    }
+
+    private fun buildTurnFocusLanePanelCarIcon(nav: ActiveNavigationState): CarIcon? {
+        val spec = CarLanePanelBitmapRenderer.buildPanelSpec(
+            nav = nav,
+            unit = settings.distanceUnit,
+            language = settings.language
+        ) ?: return null
+        val isNight = carContext.isDarkMode
+        val key = Triple(spec, isNight, settings.laneHighlightColor)
+        if (cachedLanePanelKey == key && cachedLanePanelIcon != null) {
+            return cachedLanePanelIcon
+        }
+        val icon = runCatching {
+            CarLanePanelBitmapRenderer.renderPanelIcon(
+                spec = spec,
+                highlightColor = settings.laneHighlightColor,
+                isNightMode = isNight
+            )
+        }.getOrNull() ?: return null
+        cachedLanePanelKey = key
+        cachedLanePanelIcon = icon
         return icon
     }
 
@@ -259,7 +285,13 @@ class CarNavigationScreen(
                 language = settings.language,
                 includeLanes = includeLanes,
                 lanesImageProvider = { lanes ->
-                    CarLaneBitmapRenderer.renderLanesIcon(lanes, nav.laneConfidence, nav.laneDecision)
+                    CarLaneBitmapRenderer.renderLanesIcon(
+                        lanes = lanes,
+                        confidence = nav.laneConfidence,
+                        decision = nav.laneDecision,
+                        highlightColor = settings.laneHighlightColor,
+                        isNightMode = carContext.isDarkMode
+                    )
                 },
                 laneConfidence = nav.laneConfidence,
                 laneSideHint = nav.laneSideHint,
@@ -364,7 +396,7 @@ class CarNavigationScreen(
             templateBuilder.setNavigationInfo(RoutingInfo.Builder().setLoading(true).build())
             hadStep = false
         } else {
-            val junctionIcon = buildJunctionCarIcon(nav)
+            val junctionIcon = buildJunctionCarIcon(nav) ?: buildTurnFocusLanePanelCarIcon(nav)
             val step = buildCurrentStepSafe(nav, suppressLanes = false)
             val routingBuilder = RoutingInfo.Builder()
                 .setCurrentStep(

@@ -272,7 +272,7 @@ fun MapLibreMapContainer(
     // 1. ROUTE LINES EFFECT — runs when route candidates, selected index, active nav route, or progress changes.
     // Splits active navigation route into driven (gray) and remaining (highlighted + chevrons) segments off-thread.
     val routeSplitBucket = if (activeNavRoute != null) snappedShapeIndex else 0
-    LaunchedEffect(loadedStyle, candidateRoutes, selectedRouteIndex, activeNavRoute, routeSplitBucket) {
+    LaunchedEffect(loadedStyle, candidateRoutes, selectedRouteIndex, activeNavRoute, routeSplitBucket, laneOverlay) {
         val style = loadedStyle ?: return@LaunchedEffect
         if (!style.isFullyLoaded) return@LaunchedEffect
 
@@ -283,32 +283,37 @@ fun MapLibreMapContainer(
         if (activeNavRoute != null && activeNavRoute.shape.size >= 2) {
             val shape = activeNavRoute.shape
             val splitIdx = routeSplitBucket.coerceIn(0, shape.lastIndex)
-            val (drivenFc, remainingFc) = if (splitIdx <= 0) {
+            val (drivenFc, remainingFc) = if (splitIdx <= 0 && laneOverlay == null) {
                 emptyFc to routeGeoJsonCache.getOrBuildFeatureCollection(
                     route = activeNavRoute,
                     colorHex = MapStyleBuilder.ROUTE_COLOR_0
                 )
             } else {
                 withContext(Dispatchers.Default) {
-                    val drivenPts = ArrayList<Point>(splitIdx + 1)
-                    for (i in 0..splitIdx) {
-                        drivenPts.add(Point.fromLngLat(shape[i].lon, shape[i].lat))
-                    }
-                    val driven = if (drivenPts.size >= 2) {
+                    val driven = if (splitIdx >= 1) {
+                        val drivenPts = ArrayList<Point>(splitIdx + 1)
+                        for (i in 0..splitIdx) {
+                            drivenPts.add(Point.fromLngLat(shape[i].lon, shape[i].lat))
+                        }
                         FeatureCollection.fromFeature(Feature.fromGeometry(LineString.fromLngLats(drivenPts)))
                     } else {
                         emptyFc
                     }
-                    val remPts = ArrayList<Point>((shape.size - splitIdx).coerceAtLeast(2))
-                    for (i in splitIdx until shape.size) {
-                        remPts.add(Point.fromLngLat(shape[i].lon, shape[i].lat))
-                    }
-                    val rem = if (remPts.size >= 2) {
-                        val feat = Feature.fromGeometry(LineString.fromLngLats(remPts)).apply {
+                    val remainingSegments = com.example.map.RouteOverlaySplitter.splitRemainingRouteExcludingOverlay(
+                        shape = shape,
+                        snappedShapeIndex = splitIdx,
+                        overlay = laneOverlay
+                    )
+                    val remFeatures = remainingSegments.mapNotNull { seg ->
+                        if (seg.size < 2) return@mapNotNull null
+                        val pts = seg.map { Point.fromLngLat(it.lon, it.lat) }
+                        Feature.fromGeometry(LineString.fromLngLats(pts)).apply {
                             addStringProperty("mode", activeNavRoute.travelMode.code)
                             addStringProperty("color", MapStyleBuilder.ROUTE_COLOR_0)
                         }
-                        FeatureCollection.fromFeature(feat)
+                    }
+                    val rem = if (remFeatures.isNotEmpty()) {
+                        FeatureCollection.fromFeatures(remFeatures)
                     } else {
                         emptyFc
                     }
@@ -471,9 +476,9 @@ fun MapLibreMapContainer(
         val style = loadedStyle ?: return@LaunchedEffect
         com.example.map.MapExtraLayersHelper.updateManeuverArrow(style, maneuverArrow, enlargedManeuverArrow)
     }
-    LaunchedEffect(loadedStyle, laneOverlay, laneHighlightColorHex, laneConfidence) {
+    LaunchedEffect(loadedStyle, laneOverlay, laneHighlightColorHex, laneConfidence, isNightMode) {
         val style = loadedStyle ?: return@LaunchedEffect
-        com.example.map.LaneMapLayerHelper.updateLaneOverlay(style, laneOverlay, laneHighlightColorHex, laneConfidence)
+        com.example.map.LaneMapLayerHelper.updateLaneOverlay(style, laneOverlay, laneHighlightColorHex, laneConfidence, isNightMode)
     }
     LaunchedEffect(loadedStyle, destinationParkingSpots) {
         val style = loadedStyle ?: return@LaunchedEffect

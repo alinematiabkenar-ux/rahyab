@@ -41,11 +41,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import com.example.map.LaneHighlightColor
 import com.example.navigation.LaneConfidence
 import com.example.navigation.LaneDirection
 import com.example.navigation.LaneHighlightTier
 import com.example.navigation.LaneInfo
 import com.example.navigation.LaneTargetSide
+import com.example.navigation.LaneTierPalette
+import com.example.navigation.LaneVisualTier
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -79,7 +85,8 @@ fun LaneGuidanceBannerRow(
     modifier: Modifier = Modifier,
     laneChangeCuePulseKey: Long = 0L,
     confidence: LaneConfidence = LaneConfidence.HIGH,
-    sideHint: LaneTargetSide? = null
+    sideHint: LaneTargetSide? = null,
+    highlightColor: LaneHighlightColor = LaneHighlightColor.BLUE
 ) {
     if (lanes.isEmpty()) return
     if (confidence == LaneConfidence.LOW) {
@@ -121,62 +128,15 @@ fun LaneGuidanceBannerRow(
         }
     }
 
-    // High-contrast Day & Night visual palette tuned for both city navy and highway green banners
     val dividerColor = if (isNightMode) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.30f)
-    val laneWellBg = when {
-        useHighwayGreen && isNightMode -> Color.Black.copy(alpha = 0.28f)
-        useHighwayGreen -> Color.Black.copy(alpha = 0.22f)
-        isNightMode -> Color.Black.copy(alpha = 0.30f)
-        else -> Color.Black.copy(alpha = 0.24f)
-    }
-
-    val activeBoxBg = if (confidence == LaneConfidence.MEDIUM) {
-        if (isNightMode) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.20f)
-    } else {
-        when {
-            useHighwayGreen && isNightMode -> Color(0xFF00A8E8)
-            useHighwayGreen -> Color(0xFF0284C7)
-            isNightMode -> Color(0xFF0096D6)
-            else -> Color(0xFF0284C7)
-        }
-    }
-    val activeBoxBorder = if (confidence == LaneConfidence.MEDIUM) {
-        Color.White.copy(alpha = 0.62f)
-    } else {
-        Color.White
-    }
-    val activeArrowColor = Color.White
-
-    val validBoxBg = if (isNightMode) {
-        Color.White.copy(alpha = 0.16f)
-    } else {
-        Color.White.copy(alpha = 0.24f)
-    }
-    val validBoxBorder = if (isNightMode) {
-        Color.White.copy(alpha = 0.56f)
-    } else {
-        Color.White.copy(alpha = 0.68f)
-    }
-    val validArrowColor = if (isNightMode) {
-        Color.White.copy(alpha = 0.86f)
-    } else {
-        Color.White.copy(alpha = 0.90f)
-    }
-
-    val inactiveBoxBg = if (isNightMode) {
-        Color.White.copy(alpha = 0.05f)
-    } else {
-        Color.White.copy(alpha = 0.08f)
-    }
-    val inactiveBoxBorder = if (isNightMode) {
-        Color.White.copy(alpha = 0.14f)
-    } else {
-        Color.White.copy(alpha = 0.20f)
-    }
-    val inactiveArrowColor = if (isNightMode) {
-        Color(0xFF94A3B8).copy(alpha = 0.45f)
-    } else {
-        Color(0xFFCBD5E1).copy(alpha = 0.52f)
+    val laneWellBg = Color(LaneTierPalette.asphaltArgb(isNightMode))
+    val laneStyles = remember(lanes, confidence, highlightColor, isNightMode) {
+        LaneTierPalette.resolveStylesForLanes(
+            lanes = lanes,
+            confidence = confidence,
+            highlightColor = highlightColor,
+            isNightMode = isNightMode
+        )
     }
 
     Column(
@@ -224,38 +184,25 @@ fun LaneGuidanceBannerRow(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     lanes.forEachIndexed { index, lane ->
-                        val tier = lane.highlightTier
-                        val isHighlighted = tier == LaneHighlightTier.ACTIVE || tier == LaneHighlightTier.VALID
+                        val style = laneStyles[index]
+                        val vTier = style.visualTier
+                        val isHighlighted = style.isTarget
                         val scale = if (isHighlighted) pulseScale.value else 1f
                         val glowAlpha = if (isHighlighted) pulseGlow.value else 0f
 
-                        val boxBg = when (tier) {
-                            LaneHighlightTier.ACTIVE -> activeBoxBg
-                            LaneHighlightTier.VALID -> validBoxBg
-                            LaneHighlightTier.INACTIVE -> inactiveBoxBg
+                        val boxBg = Color(style.fillArgb)
+                        val borderColor = Color(style.borderArgb).let { base ->
+                            if (vTier == LaneVisualTier.LIGHT) {
+                                base.copy(alpha = (base.alpha + glowAlpha * 0.15f).coerceAtMost(1f))
+                            } else base
                         }
-                        val borderColor = when (tier) {
-                            LaneHighlightTier.ACTIVE -> activeBoxBorder
-                            LaneHighlightTier.VALID -> validBoxBorder.copy(
-                                alpha = (validBoxBorder.alpha + glowAlpha * 0.25f).coerceAtMost(1f)
-                            )
-                            LaneHighlightTier.INACTIVE -> inactiveBoxBorder
+                        val borderWidth = when (vTier) {
+                            LaneVisualTier.STRONG -> if (glowAlpha > 0.05f) 2.6.dp else 2.dp
+                            LaneVisualTier.LIGHT -> if (glowAlpha > 0.05f) 2.dp else 1.6.dp
+                            LaneVisualTier.ASPHALT, LaneVisualTier.RESTRICTED -> 1.dp
                         }
-                        val borderWidth = when (tier) {
-                            LaneHighlightTier.ACTIVE -> if (glowAlpha > 0.05f) 2.6.dp else 2.dp
-                            LaneHighlightTier.VALID -> if (glowAlpha > 0.05f) 2.dp else 1.4.dp
-                            LaneHighlightTier.INACTIVE -> 1.dp
-                        }
-                        val primaryArrowColor = when (tier) {
-                            LaneHighlightTier.ACTIVE -> activeArrowColor
-                            LaneHighlightTier.VALID -> validArrowColor
-                            LaneHighlightTier.INACTIVE -> inactiveArrowColor
-                        }
-                        val secondaryArrowColor = when (tier) {
-                            LaneHighlightTier.ACTIVE -> Color.White.copy(alpha = 0.34f)
-                            LaneHighlightTier.VALID -> Color.White.copy(alpha = 0.28f)
-                            LaneHighlightTier.INACTIVE -> inactiveArrowColor
-                        }
+                        val primaryArrowColor = Color(style.arrowArgb)
+                        val secondaryArrowColor = Color(style.secondaryArrowArgb)
 
                         val boxAlpha = if (!isHighlighted && cuePulseActive.value > 0.05f) {
                             1f - (0.68f * cuePulseActive.value)
@@ -293,6 +240,15 @@ fun LaneGuidanceBannerRow(
                                     lane = lane,
                                     primaryColor = primaryArrowColor,
                                     dimmedColor = secondaryArrowColor
+                                )
+                            }
+                            if (style.isRestricted && boxWidth >= 30.dp) {
+                                Text(
+                                    text = "◆",
+                                    color = Color(LaneTierPalette.RESTRICTED_BADGE_ARGB),
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.align(Alignment.BottomCenter)
                                 )
                             }
                         }

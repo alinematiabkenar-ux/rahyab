@@ -119,13 +119,19 @@ internal fun DriveTopOverlay(
         if (navState.isNavigating && navState.displayedManeuver != null) {
             val activeManeuver = navState.displayedManeuver!!
             val isDriveMode = navState.effectiveTravelMode == TravelMode.DRIVE
+            val withinLaneStripWindow = settings.laneHighlightOnMapEnabled &&
+                !navState.hasArrived &&
+                !navState.isOffRoute &&
+                activeManeuver.lanes.size >= 2 &&
+                navState.displayedManeuverDistanceMeters <= com.example.navigation.LanePanelVisibilityPolicy.LANE_STRIP_ONLY_WINDOW_METERS
+            val effectiveShowLaneStrip = isDriveMode && (navState.showLaneStrip || withinLaneStripWindow)
             TurnByTurnTopHud(
                 maneuver = activeManeuver,
                 thenManeuver = navState.displayedThenManeuver,
                 distanceMeters = navState.displayedManeuverDistanceMeters,
                 unit = settings.distanceUnit,
                 isRerouting = navState.isRerouting,
-                showLaneStrip = isDriveMode && navState.showLaneStrip,
+                showLaneStrip = effectiveShowLaneStrip,
                 showJunctionPreview = isDriveMode && navState.showJunctionPreview,
                 routeShape = navState.route?.shape.orEmpty(),
                 onDismissJunctionPreview = onDismissJunctionPreview,
@@ -143,7 +149,7 @@ internal fun DriveTopOverlay(
                 laneHighlightColor = settings.laneHighlightColor,
                 showReportWrongLaneButton = isDriveMode &&
                     activeManeuver.lanes.isNotEmpty() &&
-                    (navState.showLaneStrip || navState.showJunctionPreview || navState.turnFocusActive),
+                    (effectiveShowLaneStrip || navState.showJunctionPreview || navState.turnFocusActive),
                 onReportWrongLane = onReportWrongLane,
                 showReportWrongExitButton = isDriveMode &&
                     com.example.navigation.WrongExitSuppressionHelper.isExitForkOrRampManeuver(activeManeuver.type),

@@ -307,7 +307,8 @@ class TurnFocusSessionTracker {
             config = cfg, snappedLocation = state.snappedLocation, gpsAgeMs = state.lastGpsFixAgeMs,
             snappedBearing = state.snappedBearing, trafficSignals = trafficSignals
         )
-        val showPanel = state.showLaneStrip || (decision.isActive && state.laneDecision?.shouldShowFullDiagram == true)
+        val focusM = if (decision.isActive) state.route?.maneuvers?.firstOrNull { it.index == decision.maneuverIndex } ?: state.currentManeuver else null
+        val showPanel = state.showLaneStrip || LanePanelVisibilityPolicy.shouldForceLaneStripDuringFocus(decision.isActive, focusM, state.laneDecision)
         return state.copy(
             showLaneStrip = showPanel,
             turnFocusActive = decision.isActive,

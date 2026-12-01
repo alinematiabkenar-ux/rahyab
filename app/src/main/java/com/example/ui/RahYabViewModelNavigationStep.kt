@@ -92,7 +92,9 @@ internal fun RahYabViewModel.applyNavigationStepResultImpl(
     val focusedState = evaluateTurnFocusImpl(baseState, speedMps)
     val validatedState = evaluateLaneConfidenceImpl(focusedState)
     val showLaneNow = validatedState.showLaneStrip ||
-        (validatedState.turnFocusActive && validatedState.laneDecision?.shouldShowFullDiagram == true)
+        com.example.navigation.LanePanelVisibilityPolicy.shouldForceLaneStripDuringFocus(
+            validatedState.turnFocusActive, validatedState.activeTurnFocusManeuver ?: validatedState.currentManeuver, validatedState.laneDecision
+        )
     val effectiveState = if (showLaneNow != validatedState.showLaneStrip) {
         validatedState.copy(showLaneStrip = showLaneNow)
     } else {

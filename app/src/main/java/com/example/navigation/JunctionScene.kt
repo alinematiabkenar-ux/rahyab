@@ -41,7 +41,9 @@ data class JunctionScene(
     val exitNumber: String?,
     val shields: List<RouteShield>,
     val destinationLines: List<String>,
-    val hasRealLaneData: Boolean
+    val hasRealLaneData: Boolean,
+    val laneTiers: List<LaneHighlightTier> = emptyList(),
+    val restrictedLaneIndices: List<Int> = emptyList()
 )
 
 object JunctionSceneBuilder {
@@ -132,18 +134,24 @@ object JunctionSceneBuilder {
         }
 
         val totalLanes = lanes.size.coerceIn(2, 7)
+        val laneTiers = lanes.take(totalLanes).map { lane ->
+            if (lane.isRestrictedForCars) LaneHighlightTier.INACTIVE else lane.highlightTier
+        }
+        val restrictedIndices = lanes.take(totalLanes).mapIndexedNotNull { idx, lane ->
+            if (lane.isRestrictedForCars) idx else null
+        }
         val recommended = lanes.mapIndexedNotNull { idx, lane ->
-            if (lane.highlightTier == LaneHighlightTier.ACTIVE) idx else null
+            if (!lane.isRestrictedForCars && lane.highlightTier == LaneHighlightTier.ACTIVE) idx else null
         }.ifEmpty {
             lanes.mapIndexedNotNull { idx, lane ->
-                if (lane.isRecommended || lane.isValid) idx else null
+                if (!lane.isRestrictedForCars && (lane.isRecommended || lane.isValid)) idx else null
             }
         }
 
         val (continuing, branch) = partitionLanes(type, side, lanes, recommended, totalLanes)
         val effectiveRecommended = recommended.ifEmpty {
             if (type == JunctionSceneType.LANE_DROP) continuing else branch
-        }.filter { it in 0 until totalLanes }
+        }.filter { it in 0 until totalLanes && it !in restrictedIndices }
 
         val mainLaneCount = continuing.size.coerceAtLeast(1)
 
@@ -158,7 +166,9 @@ object JunctionSceneBuilder {
             exitNumber = exitNumber,
             shields = shields,
             destinationLines = destinationLines,
-            hasRealLaneData = true
+            hasRealLaneData = true,
+            laneTiers = laneTiers,
+            restrictedLaneIndices = restrictedIndices
         )
     }
 

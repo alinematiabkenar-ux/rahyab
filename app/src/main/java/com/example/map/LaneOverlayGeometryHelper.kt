@@ -85,11 +85,26 @@ internal object LaneOverlayGeometryHelper {
         return sum
     }
 
+    data class CollectedPolyline(
+        val points: List<LatLon>,
+        val boundaryShapeIndex: Int
+    )
+
     fun collectBackward(shape: List<LatLon>, pivotIdx: Int, targetMeters: Double): List<LatLon> =
-        collectAlong(shape, pivotIdx, targetMeters, step = -1).asReversed()
+        collectBackwardWithIndex(shape, pivotIdx, targetMeters).points
 
     fun collectForward(shape: List<LatLon>, pivotIdx: Int, targetMeters: Double): List<LatLon> =
-        collectAlong(shape, pivotIdx, targetMeters, step = 1)
+        collectForwardWithIndex(shape, pivotIdx, targetMeters).points
+
+    fun collectBackwardWithIndex(shape: List<LatLon>, pivotIdx: Int, targetMeters: Double): CollectedPolyline {
+        val (pts, boundary) = collectAlongWithIndex(shape, pivotIdx, targetMeters, step = -1)
+        return CollectedPolyline(points = pts.asReversed(), boundaryShapeIndex = boundary)
+    }
+
+    fun collectForwardWithIndex(shape: List<LatLon>, pivotIdx: Int, targetMeters: Double): CollectedPolyline {
+        val (pts, boundary) = collectAlongWithIndex(shape, pivotIdx, targetMeters, step = 1)
+        return CollectedPolyline(points = pts, boundaryShapeIndex = boundary)
+    }
 
     /**
      * Builds the verified blue outgoing ramp guidance path along the active route centerline
@@ -123,7 +138,12 @@ internal object LaneOverlayGeometryHelper {
         }
     }
 
-    private fun collectAlong(shape: List<LatLon>, pivotIdx: Int, targetMeters: Double, step: Int): List<LatLon> {
+    private fun collectAlongWithIndex(
+        shape: List<LatLon>,
+        pivotIdx: Int,
+        targetMeters: Double,
+        step: Int
+    ): Pair<List<LatLon>, Int> {
         val out = ArrayList<LatLon>()
         var acc = 0.0
         var i = pivotIdx
@@ -134,13 +154,100 @@ internal object LaneOverlayGeometryHelper {
             if (seg <= 0.05) { i += step; continue }
             if (acc + seg >= targetMeters) {
                 out.add(interpolate(cur, adj, ((targetMeters - acc) / seg).coerceIn(0.0, 1.0)))
-                break
+                return out to (i + step).coerceIn(0, shape.lastIndex)
             }
             out.add(adj)
             acc += seg
             i += step
         }
+        return out to i.coerceIn(0, shape.lastIndex)
+    }
+
+    fun buildArrowMarkersForStrip(
+        strip: LaneStripFeature,
+        pivotLocalIndex: Int,
+        isFocusMode: Boolean,
+        intervalMeters: Double,
+        repeatWhenNotFocus: Boolean,
+        arrowBeforeManeuverMeters: Double = LaneOverlayBuilder.ARROW_BEFORE_MANEUVER_METERS,
+        maxFocusStartMeters: Double = LaneOverlayBuilder.MAX_FOCUS_START_METERS
+    ): List<LaneArrowMarker> {
+        val primary = buildArrowMarkerAtDistanceBeforePivot(
+            strip = strip,
+            pivotLocalIndex = pivotLocalIndex,
+            distanceBeforePivotMeters = arrowBeforeManeuverMeters,
+            isLargeArrow = isFocusMode || repeatWhenNotFocus,
+            fallbackToMidpoint = true
+        ) ?: return emptyList()
+        if (!isFocusMode && !repeatWhenNotFocus) return listOf(primary)
+        val out = ArrayList<LaneArrowMarker>()
+        out.add(primary)
+        var d = arrowBeforeManeuverMeters + intervalMeters
+        while (d <= maxFocusStartMeters) {
+            val marker = buildArrowMarkerAtDistanceBeforePivot(
+                strip = strip,
+                pivotLocalIndex = pivotLocalIndex,
+                distanceBeforePivotMeters = d,
+                isLargeArrow = false,
+                fallbackToMidpoint = false
+            ) ?: break
+            out.add(marker)
+            d += intervalMeters
+        }
         return out
+    }
+
+    private fun buildArrowMarkerAtDistanceBeforePivot(
+        strip: LaneStripFeature,
+        pivotLocalIndex: Int,
+        distanceBeforePivotMeters: Double,
+        isLargeArrow: Boolean,
+        fallbackToMidpoint: Boolean
+    ): LaneArrowMarker? {
+        val pts = strip.points
+        if (pts.size < 2) return null
+        val safePivot = pivotLocalIndex.coerceIn(1, pts.lastIndex)
+        val isHighlighted = strip.visualTier == com.example.navigation.LaneVisualTier.STRONG ||
+            strip.visualTier == com.example.navigation.LaneVisualTier.LIGHT
+        var acc = 0.0
+        var i = safePivot
+        while (i > 0) {
+            val cur = pts[i]
+            val prev = pts[i - 1]
+            val seg = OfflinePlaceSearchEngine.haversineMeters(cur.lat, cur.lon, prev.lat, prev.lon)
+            if (seg > 0.05) {
+                if (acc + seg >= distanceBeforePivotMeters) {
+                    val frac = ((distanceBeforePivotMeters - acc) / seg).coerceIn(0.0, 1.0)
+                    val pos = interpolate(cur, prev, frac)
+                    val bearing = com.example.navigation.ValhallaResponseParser.bearingDegrees(prev, cur).toFloat()
+                    return LaneArrowMarker(
+                        laneIndex = strip.laneIndex,
+                        position = pos,
+                        bearingDegrees = bearing,
+                        direction = strip.arrowDirection,
+                        isLargeArrow = isLargeArrow,
+                        isTarget = isHighlighted,
+                        directions = strip.allDirections,
+                        isRestricted = strip.isRestrictedForCars
+                    )
+                }
+                acc += seg
+            }
+            i--
+        }
+        if (!fallbackToMidpoint) return null
+        val pos = interpolate(pts[0], pts[safePivot], 0.5)
+        val bearing = com.example.navigation.ValhallaResponseParser.bearingDegrees(pts[0], pts[safePivot]).toFloat()
+        return LaneArrowMarker(
+            laneIndex = strip.laneIndex,
+            position = pos,
+            bearingDegrees = bearing,
+            direction = strip.arrowDirection,
+            isLargeArrow = isLargeArrow,
+            isTarget = isHighlighted,
+            directions = strip.allDirections,
+            isRestricted = strip.isRestrictedForCars
+        )
     }
 
     fun interpolate(a: LatLon, b: LatLon, frac: Double): LatLon =

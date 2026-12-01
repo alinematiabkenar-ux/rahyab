@@ -53,7 +53,8 @@ internal object CarMapStyleHelper {
         style: Style?,
         laneHighlightEnabled: Boolean = true,
         laneHighlightColorHex: String = com.example.map.LaneHighlightColor.BLUE.hex,
-        updatePuck: Boolean = true
+        updatePuck: Boolean = true,
+        isNightMode: Boolean = false
     ) {
         if (style == null || !style.isFullyLoaded) return
         val hub = app.navigationHub
@@ -62,6 +63,28 @@ internal object CarMapStyleHelper {
         val emptyFc = RouteGeoJsonCache.EMPTY_FEATURE_COLLECTION
 
         runCatching {
+            val focusIdx = if (nav.turnFocusActive) nav.turnFocusManeuverIndex else -1
+            val laneStartDist = if (nav.turnFocusActive && nav.turnFocusTriggerDistanceMeters > 0.0) {
+                nav.turnFocusTriggerDistanceMeters
+            } else {
+                com.example.map.LaneOverlayBuilder.BEFORE_MANEUVER_METERS
+            }
+            val laneOverlay = if (nav.isNavigating && !nav.hasArrived) {
+                com.example.map.LaneOverlayBuilder.build(
+                    route = nav.route,
+                    currentManeuverIndex = nav.currentManeuverIndex,
+                    snappedShapeIndex = nav.snappedShapeIndex,
+                    distanceToNextManeuverMeters = nav.distanceToNextManeuverMeters,
+                    travelMode = nav.effectiveTravelMode,
+                    isOffRoute = nav.isOffRoute,
+                    enabled = laneHighlightEnabled,
+                    startDistanceMeters = laneStartDist,
+                    isFocusMode = nav.turnFocusActive,
+                    focusManeuverIndex = focusIdx,
+                    laneConfidence = nav.laneConfidence
+                )
+            } else null
+
             val activeRoute = if (nav.isNavigating) nav.route else null
             if (activeRoute != null && activeRoute.shape.size >= 2) {
                 val shape = activeRoute.shape
@@ -71,12 +94,19 @@ internal object CarMapStyleHelper {
                         Feature.fromGeometry(LineString.fromLngLats(shape.subList(0, split + 1).map { Point.fromLngLat(it.lon, it.lat) }))
                     )
                 } else emptyFc
-                val remPts = shape.subList(split, shape.size).map { Point.fromLngLat(it.lon, it.lat) }
-                val rem = if (remPts.size >= 2) {
-                    FeatureCollection.fromFeature(Feature.fromGeometry(LineString.fromLngLats(remPts)).apply {
+                val remainingSegments = com.example.map.RouteOverlaySplitter.splitRemainingRouteExcludingOverlay(
+                    shape = shape,
+                    snappedShapeIndex = split,
+                    overlay = laneOverlay
+                )
+                val remFeatures = remainingSegments.mapNotNull { seg ->
+                    if (seg.size < 2) return@mapNotNull null
+                    val pts = seg.map { Point.fromLngLat(it.lon, it.lat) }
+                    Feature.fromGeometry(LineString.fromLngLats(pts)).apply {
                         addStringProperty("color", MapStyleBuilder.ROUTE_COLOR_0)
-                    })
-                } else emptyFc
+                    }
+                }
+                val rem = if (remFeatures.isNotEmpty()) FeatureCollection.fromFeatures(remFeatures) else emptyFc
                 MapStyleBuilder.ALL_ROUTE_SOURCES.forEach { style.getSourceAs<GeoJsonSource>(it)?.setGeoJson(emptyFc) }
                 style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_DRIVEN_ROUTE)?.setGeoJson(driven)
                 style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_PRIMARY_ROUTE)?.setGeoJson(rem)
@@ -113,7 +143,6 @@ internal object CarMapStyleHelper {
                     style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_GPS_PUCK)?.setGeoJson(emptyFc)
                 }
             }
-            val focusIdx = if (nav.turnFocusActive) nav.turnFocusManeuverIndex else -1
             val arrow = if (nav.isNavigating && !nav.hasArrived) {
                 com.example.map.ManeuverArrowGeometry.build(
                     route = nav.route,
@@ -126,37 +155,18 @@ internal object CarMapStyleHelper {
             } else {
                 null
             }
-            val laneStartDist = if (nav.turnFocusActive && nav.turnFocusTriggerDistanceMeters > 0.0) {
-                nav.turnFocusTriggerDistanceMeters
-            } else {
-                com.example.map.LaneOverlayBuilder.BEFORE_MANEUVER_METERS
-            }
-            val laneOverlay = if (nav.isNavigating && !nav.hasArrived &&
-                nav.laneConfidence != com.example.navigation.LaneConfidence.LOW
-            ) {
-                com.example.map.LaneOverlayBuilder.build(
-                    route = nav.route,
-                    currentManeuverIndex = nav.currentManeuverIndex,
-                    snappedShapeIndex = nav.snappedShapeIndex,
-                    distanceToNextManeuverMeters = nav.distanceToNextManeuverMeters,
-                    travelMode = nav.effectiveTravelMode,
-                    isOffRoute = nav.isOffRoute,
-                    enabled = laneHighlightEnabled,
-                    startDistanceMeters = laneStartDist,
-                    isFocusMode = nav.turnFocusActive,
-                    focusManeuverIndex = focusIdx
-                )
-            } else null
             MapExtraLayersHelper.updateManeuverArrow(
                 style = style,
                 arrow = arrow,
-                enlarged = nav.isNavigating && !nav.hasArrived && nav.turnFocusActive && laneOverlay == null
+                enlarged = nav.isNavigating && !nav.hasArrived && nav.turnFocusActive &&
+                    (laneOverlay == null || nav.laneConfidence == com.example.navigation.LaneConfidence.LOW)
             )
             com.example.map.LaneMapLayerHelper.updateLaneOverlay(
                 style = style,
                 overlay = laneOverlay,
                 highlightColorHex = laneHighlightColorHex,
-                laneConfidence = nav.laneConfidence
+                laneConfidence = nav.laneConfidence,
+                isNightMode = isNightMode
             )
         }
     }
@@ -178,7 +188,6 @@ internal object CarMapStyleHelper {
         nav: com.example.navigation.ActiveNavigationState,
         laneHighlightEnabled: Boolean
     ): Boolean {
-        if (nav.laneConfidence == com.example.navigation.LaneConfidence.LOW) return false
         val laneStartDist = if (nav.turnFocusActive && nav.turnFocusTriggerDistanceMeters > 0.0) {
             nav.turnFocusTriggerDistanceMeters
         } else {
@@ -195,7 +204,8 @@ internal object CarMapStyleHelper {
             enabled = laneHighlightEnabled,
             startDistanceMeters = laneStartDist,
             isFocusMode = nav.turnFocusActive,
-            focusManeuverIndex = focusIdx
+            focusManeuverIndex = focusIdx,
+            laneConfidence = nav.laneConfidence
         ) != null
     }
 
