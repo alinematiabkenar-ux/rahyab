@@ -559,4 +559,16 @@ object PersianStrings : AppStrings {
     override val diagSectionLaneVoiceLog = "گزارش اعلام صوتی خطوط"
     override val diagNoLaneVoiceLogs = "هنوز اعلام صوتی خطی ثبت نشده است"
     override val diagLaneVoiceLogCopied = "گزارش اعلام صوتی خطوط کپی شد"
+    // R3: Per-state routing pack selection
+    override val routingCrossStateTooLong = "این سفر برای عبور آفلاین از مرز بین دو نقشهٔ ایالتی هنوز طولانی است. ابتدا تا نقطه‌ای نزدیک مرز مسیریابی کنید."
+    override val diagRoutingPackLabel = "بستهٔ مسیریابی"
+    // R5: Diagnostics Routing section & self test
+    override val diagSectionRouting = "مسیریابی"
+    override val diagRoutingTarSizeLabel = "حجم فایل Valhalla"
+    override val diagRoutingOpensLabel = "باز شدن گراف"
+    override val diagRoutingOpensChecking = "در حال بررسی…"
+    override val diagRoutingRunSelfTest = "اجرای تست مسیریابی"
+    override val diagRoutingSelfTestRunning = "در حال تست…"
+    override val diagRoutingUsesMotorwayLabel = "استفاده از I-5 / آزادراه"
+    override val diagRoutingSanityWarningLabel = "هشدار سلامت مسیر"
 }

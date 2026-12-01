@@ -608,6 +608,18 @@ interface AppStrings {
     val diagSectionLaneVoiceLog: String
     val diagNoLaneVoiceLogs: String
     val diagLaneVoiceLogCopied: String
+    // R3: Per-state routing pack selection
+    val routingCrossStateTooLong: String
+    val diagRoutingPackLabel: String
+    // R5: Diagnostics Routing section & self test
+    val diagSectionRouting: String
+    val diagRoutingTarSizeLabel: String
+    val diagRoutingOpensLabel: String
+    val diagRoutingOpensChecking: String
+    val diagRoutingRunSelfTest: String
+    val diagRoutingSelfTestRunning: String
+    val diagRoutingUsesMotorwayLabel: String
+    val diagRoutingSanityWarningLabel: String
 }
 
 val LocalAppStrings = compositionLocalOf<AppStrings> { EnglishStrings }

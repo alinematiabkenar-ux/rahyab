@@ -20,6 +20,7 @@ internal object PackAuditAndImportHelper {
         installedPackDao: InstalledPackDao,
         activeJobs: ConcurrentHashMap<String, Job>
     ) {
+        manager.cleanupLegacyUnifiedValhallaTilesOnce()
         val existing = installedPackDao.getAllOnce().associateBy { it.stateCode.lowercase() }
         for (state in UsStatesCatalog.allPackEntries) {
             val code = state.code
@@ -32,10 +33,7 @@ internal object PackAuditAndImportHelper {
             if (!anyPresent && record == null) continue
 
             val pmValid = pm.exists() && manager.isValidPmtilesFile(pm)
-            val vhValid = vh.exists() && vh.length() > 512L
-            if (vhValid && !manager.hasAnyValidValhallaTiles()) {
-                runCatching { manager.extractTarIntoDirectory(vh, manager.unifiedValhallaTileDir) }
-            }
+            val vhValid = manager.hasUsableRoutingForState(code)
             val dbValid = db.exists() && manager.isValidPlacesDb(db)
 
             val currentStatus = record?.status?.let {
@@ -141,7 +139,7 @@ internal object PackAuditAndImportHelper {
                             target.delete()
                             return Result.failure(IllegalArgumentException("Invalid Valhalla tar archive"))
                         }
-                        manager.extractTarIntoDirectory(target, manager.unifiedValhallaTileDir)
+                        manager.clearStateExtractedTiles(code)
                     }
                     lowerName.endsWith(".db") || lowerName.endsWith(".sqlite") -> {
                         val target = manager.placesDbFile(code)

@@ -59,7 +59,8 @@ internal fun RahYabViewModel.calculateAllTravelModePreviewsImpl() {
                 destination = LatLon(dest.lat, dest.lon),
                 options = options,
                 headingDegrees = if (mode == TravelMode.WALK) null else routingHeading,
-                allowDevOnlineFallback = s.devOnlineOregonMode
+                allowDevOnlineFallback = s.devOnlineOregonMode,
+                language = s.language
             )
 
             if (_selectedPlace.value?.id != dest.id) return@launch

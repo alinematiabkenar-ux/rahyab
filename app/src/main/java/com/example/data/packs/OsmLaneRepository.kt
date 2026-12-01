@@ -235,6 +235,67 @@ class OsmLaneRepository(
         files: List<Pair<String, File>> = packManager?.getInstalledExtrasDatabases().orEmpty()
     ): OsmExitNodeRecord? = queryExitNodesNear(lat, lon, radiusMeters, files).firstOrNull()
 
+    /**
+     * R4: Checks whether at least one motorway/trunk/primary/secondary OSM way exists within
+     * [radiusMeters] of ([lat], [lon]) in `<state>_extras.db`. Returns `null` if no extras DB with
+     * `osm_lane_ways` is available (so callers avoid false positives on legacy packs).
+     */
+    fun hasMajorRoadNear(
+        lat: Double,
+        lon: Double,
+        radiusMeters: Double = com.example.navigation.RoutingSanityGuard.NEARBY_MAJOR_ROAD_RADIUS_METERS,
+        files: List<Pair<String, File>> = packManager?.getInstalledExtrasDatabases().orEmpty()
+    ): Boolean? {
+        if (files.isEmpty() || radiusMeters <= 0.0) return null
+        val latPad = radiusMeters / 111_000.0
+        val cosLat = cos(Math.toRadians(lat)).coerceAtLeast(0.15)
+        val lonPad = radiusMeters / (111_000.0 * cosLat)
+        val minLat = lat - latPad
+        val maxLat = lat + latPad
+        val minLon = lon - lonPad
+        val maxLon = lon + lonPad
+        var queriedAnyTable = false
+
+        for ((_, file) in files) {
+            if (!isReadableDbFile(file)) continue
+            val found = runCatching {
+                val conn = sqliteDriver.open(file.absolutePath)
+                try {
+                    if (!hasTable(conn, TABLE_OSM_LANE_WAYS)) return@runCatching false
+                    queriedAnyTable = true
+                    val stmt = conn.prepare(
+                        """
+                        SELECT 1 FROM $TABLE_OSM_LANE_WAYS
+                        WHERE highway IN ('motorway','trunk','primary','secondary','motorway_link','trunk_link','primary_link','secondary_link')
+                          AND (
+                            (first_lat >= ? AND first_lat <= ? AND first_lon >= ? AND first_lon <= ?)
+                            OR (last_lat >= ? AND last_lat <= ? AND last_lon >= ? AND last_lon <= ?)
+                          )
+                        LIMIT 1
+                        """.trimIndent()
+                    )
+                    try {
+                        stmt.bindDouble(1, minLat)
+                        stmt.bindDouble(2, maxLat)
+                        stmt.bindDouble(3, minLon)
+                        stmt.bindDouble(4, maxLon)
+                        stmt.bindDouble(5, minLat)
+                        stmt.bindDouble(6, maxLat)
+                        stmt.bindDouble(7, minLon)
+                        stmt.bindDouble(8, maxLon)
+                        stmt.step()
+                    } finally {
+                        stmt.close()
+                    }
+                } finally {
+                    conn.close()
+                }
+            }.getOrDefault(false)
+            if (found) return true
+        }
+        return if (queriedAnyTable) false else null
+    }
+
     fun readExtrasSchemaVersion(
         files: List<Pair<String, File>> = packManager?.getInstalledExtrasDatabases().orEmpty()
     ): String? {

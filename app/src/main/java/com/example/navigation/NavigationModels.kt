@@ -197,7 +197,9 @@ data class OfflineRoute(
     val isFastestRoute: Boolean = false,
     val isShortestRoute: Boolean = false,
     val travelMode: TravelMode = TravelMode.DRIVE,
-    val hasRoadLaneGeometry: Boolean = true
+    val hasRoadLaneGeometry: Boolean = true,
+    val routingPackCode: String? = null,
+    val roadClassByShapeIndex: Map<Int, String> = emptyMap()
 )
 
 data class RouteOptions(
@@ -222,7 +224,8 @@ data class RouteOptions(
 
 class MissingStatesException(
     val missingStates: List<UsStateInfo>,
-    message: String
+    message: String,
+    val isCrossStateTooLong: Boolean = false
 ) : IllegalStateException(message)
 
 data class ActiveNavigationState(

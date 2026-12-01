@@ -118,6 +118,7 @@ internal object ValhallaRequestBuilder {
                 "edge.way_id",
                 "edge.traversability",
                 "edge.use",
+                "edge.road_class",
                 "edge.max_upward_grade",
                 "edge.max_downward_grade",
                 "edge.weighted_grade"

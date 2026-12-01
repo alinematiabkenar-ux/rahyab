@@ -153,7 +153,8 @@ internal fun RahYabViewModel.startWalkToCarImpl() {
             destination = com.example.navigation.LatLon(spot.lat, spot.lon),
             options = com.example.navigation.RouteOptions(isPedestrian = true),
             headingDegrees = null,
-            allowDevOnlineFallback = s.devOnlineOregonMode
+            allowDevOnlineFallback = s.devOnlineOregonMode,
+            language = s.language
         )
         _isCalculatingRoute.value = false
         res.onSuccess { routes ->

@@ -559,4 +559,16 @@ object EnglishStrings : AppStrings {
     override val diagSectionLaneVoiceLog = "Lane voice log"
     override val diagNoLaneVoiceLogs = "No spoken lane instructions logged yet"
     override val diagLaneVoiceLogCopied = "Lane voice log copied"
+    // R3: Per-state routing pack selection
+    override val routingCrossStateTooLong = "This trip is too long to cross between state maps offline yet. Route to a point near the state line first."
+    override val diagRoutingPackLabel = "Routing pack"
+    // R5: Diagnostics Routing section & self test
+    override val diagSectionRouting = "Routing"
+    override val diagRoutingTarSizeLabel = "Valhalla tar size"
+    override val diagRoutingOpensLabel = "Opens"
+    override val diagRoutingOpensChecking = "Checking…"
+    override val diagRoutingRunSelfTest = "Run self test"
+    override val diagRoutingSelfTestRunning = "Running self test…"
+    override val diagRoutingUsesMotorwayLabel = "Uses I-5 / motorway"
+    override val diagRoutingSanityWarningLabel = "Sanity warning"
 }

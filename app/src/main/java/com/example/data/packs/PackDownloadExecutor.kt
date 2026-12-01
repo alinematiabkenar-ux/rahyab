@@ -176,8 +176,8 @@ internal object PackDownloadExecutor {
                     throw IllegalStateException(PackArchiveAndValidation.buildMissingFilesNote(pmValid, vhValid, dbValid))
                 }
 
-                if (plan.downloadValhalla || !manager.hasAnyValidValhallaTiles()) {
-                    manager.extractTarIntoDirectory(manager.valhallaTarFile(code), manager.unifiedValhallaTileDir)
+                if (plan.downloadValhalla) {
+                    manager.clearStateExtractedTiles(code)
                 }
 
                 val diskBytes = manager.getStateDiskBytes(code)

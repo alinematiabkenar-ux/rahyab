@@ -108,6 +108,7 @@ fun DiagnosticsScreen(
     val compassHeading by viewModel.compassHeadingDegrees.collectAsStateWithLifecycle()
     val compassAccuracy by viewModel.compassSensorAccuracy.collectAsStateWithLifecycle()
     val lastRouteDiag by viewModel.lastRouteDiagnostics.collectAsStateWithLifecycle()
+    val routingSelfTests by viewModel.routingSelfTests.collectAsStateWithLifecycle()
     val ttsDiag by viewModel.ttsDiagnostics.collectAsStateWithLifecycle()
     val parkedCar by viewModel.parkedCar.collectAsStateWithLifecycle()
     val navState by viewModel.navigationState.collectAsStateWithLifecycle()
@@ -148,6 +149,12 @@ fun DiagnosticsScreen(
             }
     }
 
+    LaunchedEffect(installedPacks) {
+        if (installedPacks.isNotEmpty()) {
+            viewModel.probeInstalledRoutingPacks(installedPacks.map { it.stateCode })
+        }
+    }
+
     val fullReportText = remember(
         installedPacks,
         gpsFix,
@@ -168,7 +175,9 @@ fun DiagnosticsScreen(
         wrongLaneReports,
         wrongExitReports,
         carScreenDiag,
-        exitGoreCues
+        exitGoreCues,
+        routingSelfTests,
+        settings.distanceUnit
     ) {
         formatDiagnosticsReport(
             strings = strings,
@@ -192,7 +201,9 @@ fun DiagnosticsScreen(
             exitGoreCues = exitGoreCues,
             wrongLaneReports = wrongLaneReports,
             wrongExitReports = wrongExitReports,
-            carScreenDiag = carScreenDiag
+            carScreenDiag = carScreenDiag,
+            routingSelfTests = routingSelfTests,
+            distanceUnit = settings.distanceUnit
         )
     }
 
@@ -232,6 +243,7 @@ fun DiagnosticsScreen(
             IconButton(
                 onClick = {
                     viewModel.refreshTtsDiagnostics()
+                    viewModel.probeInstalledRoutingPacks(installedPacks.map { it.stateCode })
                     errorLines = viewModel.readLastErrorLogLines(20)
                     nowMs = System.currentTimeMillis()
                 },
@@ -348,6 +360,18 @@ fun DiagnosticsScreen(
                 }
             }
 
+            // 2b. Routing (per-state Valhalla health & one-tap self test, R5)
+            item {
+                DiagnosticsRoutingCard(
+                    installedPacks = installedPacks,
+                    results = routingSelfTests,
+                    distanceUnit = settings.distanceUnit,
+                    strings = strings,
+                    language = language,
+                    onRunSelfTest = { code -> viewModel.runRoutingPackSelfTest(code) }
+                )
+            }
+
             // 3. Current GPS & Compass
             item {
                 DiagCard(title = strings.diagSectionGpsCompass, icon = Icons.Filled.Explore) {
@@ -423,6 +447,10 @@ fun DiagnosticsScreen(
                         )
                     } else {
                         DiagKeyValueRow(
+                            label = strings.diagRoutingPackLabel,
+                            value = (routeDiag.routingPackCode ?: navState.route?.routingPackCode)?.uppercase(Locale.US) ?: "—"
+                        )
+                        DiagKeyValueRow(
                             label = strings.diagManeuversCount,
                             value = BilingualFormatter.formatNumber(routeDiag.maneuverCount, language)
                         )
@@ -438,6 +466,12 @@ fun DiagnosticsScreen(
                             label = strings.diagRoutingTimeMs,
                             value = "${BilingualFormatter.formatNumber(routeDiag.routingTimeMs.toInt(), language)} ms"
                         )
+                        if (!routeDiag.sanityWarning.isNullOrBlank()) {
+                            DiagKeyValueRow(
+                                label = strings.diagRoutingSanityWarningLabel,
+                                value = routeDiag.sanityWarning
+                            )
+                        }
                     }
                     DiagKeyValueRow(
                         label = strings.diagSpeedLimitSourceLabel,
@@ -776,7 +810,9 @@ fun formatDiagnosticsReport(
     exitGoreCues: List<com.example.navigation.GoreCueTimingRecord> = emptyList(),
     wrongLaneReports: List<com.example.data.local.WrongLaneReportEntity> = emptyList(),
     wrongExitReports: List<com.example.data.local.WrongExitReportEntity> = emptyList(),
-    carScreenDiag: com.example.car.CarScreenDiagnosticsSnapshot = com.example.car.CarScreenDiagnosticsSnapshot()
+    carScreenDiag: com.example.car.CarScreenDiagnosticsSnapshot = com.example.car.CarScreenDiagnosticsSnapshot(),
+    routingSelfTests: Map<String, com.example.navigation.RoutingPackSelfTestResult> = emptyMap(),
+    distanceUnit: com.example.i18n.DistanceUnit = com.example.i18n.DistanceUnit.IMPERIAL
 ): String = buildString {
     appendLine("=== ${strings.appName} — ${strings.diagnosticsTitle} ===")
     appendLine()
@@ -798,6 +834,8 @@ fun formatDiagnosticsReport(
     }
     appendLine("${strings.diagLastUpdateCheckTime}: ${formatCheckTimestamp(lastMapUpdateCheckEpochMs, strings, language)}")
     appendLine("${strings.diagLastUpdateCheckResult}: ${lastMapUpdateCheckResult.ifBlank { strings.diagNeverChecked }}")
+    appendLine()
+    appendLine(formatRoutingSectionForReport(installedPacks, routingSelfTests, distanceUnit, strings, language))
     appendLine()
     appendLine("[${strings.diagSectionGpsCompass}]")
     if (gpsFix == null) {
@@ -824,10 +862,14 @@ fun formatDiagnosticsReport(
     if (lastRoute == null) {
         appendLine(strings.diagNoRouteYet)
     } else {
+        appendLine("${strings.diagRoutingPackLabel}: ${lastRoute.routingPackCode?.uppercase(Locale.US) ?: "—"}")
         appendLine("${strings.diagManeuversCount}: ${lastRoute.maneuverCount}")
         appendLine("${strings.diagManeuversWithLanes}: ${lastRoute.maneuversWithLaneDataCount}/${lastRoute.maneuverCount}")
         appendLine("${strings.diagShapeSpeedLimits}: ${lastRoute.shapePointsWithSpeedLimitCount}/${lastRoute.totalShapePoints}")
         appendLine("${strings.diagRoutingTimeMs}: ${lastRoute.routingTimeMs} ms")
+        if (!lastRoute.sanityWarning.isNullOrBlank()) {
+            appendLine("${strings.diagRoutingSanityWarningLabel}: ${lastRoute.sanityWarning}")
+        }
     }
     appendLine("${strings.diagSpeedLimitSourceLabel}: $speedLimitSource")
     appendLine("${strings.diagLaneSourceLabel}: $currentManeuverLaneSource")

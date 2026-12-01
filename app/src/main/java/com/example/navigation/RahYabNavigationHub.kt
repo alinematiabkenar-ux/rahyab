@@ -138,7 +138,8 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
                 destination = LatLon(place.lat, place.lon),
                 options = buildHeadlessRouteOptions(s),
                 headingDegrees = heading,
-                allowDevOnlineFallback = s.devOnlineOregonMode
+                allowDevOnlineFallback = s.devOnlineOregonMode,
+                language = s.language
             )
             stateStore._isCalculatingRoute.value = false
             result.onSuccess { routes ->

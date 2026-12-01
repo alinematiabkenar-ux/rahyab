@@ -379,13 +379,16 @@ internal fun RahYabViewModel.triggerAutomaticRerouteImpl(fix: GpsFix) {
         laneSideHint = null
     )
     voiceManager.speakRerouting(s.language)
+    val activePackCode = _navigationState.value.route?.routingPackCode
     viewModelScope.launch {
         val res = routingEngine.calculateRoutes(
             origin = LatLon(fix.lat, fix.lon),
             destination = LatLon(dest.lat, dest.lon),
             options = buildCurrentRouteOptionsImpl(s, activeMode),
             headingDegrees = routingHeading,
-            allowDevOnlineFallback = s.devOnlineOregonMode
+            allowDevOnlineFallback = s.devOnlineOregonMode,
+            preferredPackCode = activePackCode,
+            language = s.language
         )
         res.onSuccess { routes ->
             val newRoute = routes.firstOrNull() ?: return@onSuccess

@@ -8,6 +8,7 @@ import com.example.data.local.InstalledPackEntity
 import com.example.data.local.PackInstallStatus
 import com.example.data.model.UsStatesCatalog
 import com.example.data.online.OnlineHttpConfig
+import com.example.util.CrashLogManager
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CoroutineScope
@@ -80,11 +81,10 @@ class StatePackManager(
         count
     }
 
+    private val legacyMigrationLock = Any()
+
     val packsRootDir: File
         get() = File(context.filesDir, "packs").apply { mkdirs() }
-
-    val unifiedValhallaTileDir: File
-        get() = File(context.filesDir, "valhalla_tiles").apply { mkdirs() }
 
     fun stateDir(stateCode: String): File =
         File(packsRootDir, stateCode.lowercase()).apply { mkdirs() }
@@ -94,6 +94,24 @@ class StatePackManager(
 
     fun valhallaTarFile(stateCode: String): File =
         File(stateDir(stateCode), "${stateCode.lowercase()}_valhalla.tar")
+
+    fun valhallaTilesDirForState(stateCode: String): File =
+        ValhallaPerStateStorage.valhallaStateTilesDir(context.filesDir, stateCode)
+
+    fun extractStateTarToOwnDir(stateCode: String): File =
+        ValhallaPerStateStorage.extractStateTarToOwnDir(context.filesDir, stateCode, valhallaTarFile(stateCode))
+
+    fun clearStateExtractedTiles(stateCode: String) {
+        ValhallaPerStateStorage.clearStateExtractedTiles(context.filesDir, stateCode)
+    }
+
+    fun cleanupLegacyUnifiedValhallaTilesOnce(): ValhallaPerStateStorage.LegacyCleanupResult {
+        synchronized(legacyMigrationLock) {
+            return ValhallaPerStateStorage.migrateLegacyUnifiedTileDirOnce(context.filesDir) { message ->
+                CrashLogManager.logError(context, "RoutingMigration", message)
+            }
+        }
+    }
 
     fun placesDbFile(stateCode: String): File = File(stateDir(stateCode), "${stateCode.lowercase()}_places.db")
     fun extrasDbFile(stateCode: String): File = File(stateDir(stateCode), "${stateCode.lowercase()}_extras.db")
@@ -106,10 +124,11 @@ class StatePackManager(
 
     fun getTotalMapStorageUsedBytes(): Long =
         PackArchiveAndValidation.folderSizeBytes(packsRootDir) +
-            PackArchiveAndValidation.folderSizeBytes(unifiedValhallaTileDir)
+            PackArchiveAndValidation.folderSizeBytes(ValhallaPerStateStorage.valhallaTilesRootDir(context.filesDir))
 
     fun getStateDiskBytes(stateCode: String): Long =
-        PackArchiveAndValidation.folderSizeBytes(stateDir(stateCode))
+        PackArchiveAndValidation.folderSizeBytes(stateDir(stateCode)) +
+            PackArchiveAndValidation.folderSizeBytes(valhallaTilesDirForState(stateCode))
 
     fun isLowStorageForPack(packSizeBytes: Long): Boolean {
         val required = (packSizeBytes * 1.5).toLong() + 250L * 1024L * 1024L
@@ -131,20 +150,18 @@ class StatePackManager(
 
     fun getInstalledRoutingPackCodes(): Set<String> =
         UsStatesCatalog.allPackEntries.mapNotNull { state ->
-            val tar = valhallaTarFile(state.code)
-            if (tar.exists() && tar.length() > 512L) state.code else null
+            if (hasUsableRoutingForState(state.code)) state.code else null
         }.toSet()
 
-    fun hasAnyValidValhallaTiles(): Boolean {
-        val dir = unifiedValhallaTileDir
-        if (!dir.exists()) return false
-        return dir.walkTopDown().any { it.isFile && it.name.endsWith(".gph") && it.length() > 0L }
-    }
+    fun hasExtractedValhallaTilesForState(stateCode: String): Boolean =
+        ValhallaPerStateStorage.hasValidExtractedTilesInDir(valhallaTilesDirForState(stateCode))
 
-    fun hasUsableRoutingForState(stateCode: String): Boolean {
-        val tar = valhallaTarFile(stateCode)
-        return tar.exists() && tar.length() > 512L && hasAnyValidValhallaTiles()
-    }
+    fun hasAnyValidValhallaTiles(): Boolean =
+        UsStatesCatalog.allPackEntries.any { hasUsableRoutingForState(it.code) }
+
+    fun hasUsableRoutingForState(stateCode: String): Boolean =
+        ValhallaPerStateStorage.isValidValhallaTar(valhallaTarFile(stateCode)) ||
+            hasExtractedValhallaTilesForState(stateCode)
 
     fun hasUsableAddressIndex(stateCode: String): Boolean {
         val places = placesDbFile(stateCode)
@@ -155,8 +172,23 @@ class StatePackManager(
     fun getInstalledValhallaTarFiles(): List<File> =
         UsStatesCatalog.allPackEntries.mapNotNull { state ->
             val tar = valhallaTarFile(state.code)
-            if (tar.exists() && tar.length() > 512L) tar else null
+            if (ValhallaPerStateStorage.isValidValhallaTar(tar)) tar else null
         }
+
+    suspend fun getRoutingPackVersion(stateCode: String): String = withContext(Dispatchers.IO) {
+        val code = stateCode.lowercase()
+        val record = runCatching { installedPackDao.getByState(code) }.getOrNull()
+        val dbVer = record?.buildVersion?.ifBlank { record.installedVersion }.orEmpty()
+        val sha = record?.valhallaSha256.orEmpty().take(12)
+        val tar = valhallaTarFile(code)
+        val fileSig = if (ValhallaPerStateStorage.isValidValhallaTar(tar)) {
+            "tar:${tar.length()}:${tar.lastModified()}"
+        } else {
+            val dir = valhallaTilesDirForState(code)
+            if (dir.exists()) "dir:${dir.lastModified()}" else "missing"
+        }
+        "$dbVer|$sha|$fileSig"
+    }
 
     suspend fun getMismatchedBuildVersions(): List<String> = withContext(Dispatchers.IO) {
         val installed = installedPackDao.getAllOnce().filter {
@@ -321,8 +353,8 @@ class StatePackManager(
         activeJobs[code]?.cancel()
         activeJobs.remove(code)
         stateDir(code).deleteRecursively()
+        clearStateExtractedTiles(code)
         installedPackDao.delete(code)
-        rebuildUnifiedValhallaDirectory()
         notifyPacksChanged()
     }
 
@@ -330,14 +362,6 @@ class StatePackManager(
         withContext(Dispatchers.IO) {
             PackAuditAndImportHelper.importLocalUri(context, this@StatePackManager, stateCode, uri, displayName)
         }
-
-    private suspend fun rebuildUnifiedValhallaDirectory() {
-        unifiedValhallaTileDir.deleteRecursively()
-        unifiedValhallaTileDir.mkdirs()
-        for (tar in getInstalledValhallaTarFiles()) {
-            runCatching { extractTarIntoDirectory(tar, unifiedValhallaTileDir) }
-        }
-    }
 
     fun extractTarIntoDirectory(tarFile: File, destDir: File) =
         PackArchiveAndValidation.extractTarIntoDirectory(tarFile, destDir)

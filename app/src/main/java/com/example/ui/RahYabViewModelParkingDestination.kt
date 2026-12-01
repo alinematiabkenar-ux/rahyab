@@ -128,7 +128,9 @@ internal fun RahYabViewModel.selectDestinationParkingImpl(option: DestinationPar
                 destination = LatLon(option.lat, option.lon),
                 options = buildCurrentRouteOptionsImpl(s, TravelMode.DRIVE),
                 headingDegrees = heading,
-                allowDevOnlineFallback = s.devOnlineOregonMode
+                allowDevOnlineFallback = s.devOnlineOregonMode,
+                preferredPackCode = activeNav.route?.routingPackCode,
+                language = s.language
             )
             res.onSuccess { routes ->
                 if (routes.isNotEmpty()) {
@@ -190,7 +192,9 @@ internal fun RahYabViewModel.startWalkFromParkingToOriginalDestinationImpl() {
                 walkingSpeedKmh = s.walkingSpeedPreset.speedKmh
             ),
             headingDegrees = null,
-            allowDevOnlineFallback = s.devOnlineOregonMode
+            allowDevOnlineFallback = s.devOnlineOregonMode,
+            preferredPackCode = _navigationState.value.route?.routingPackCode,
+            language = s.language
         )
         _isCalculatingRoute.value = false
         res.onSuccess { routes ->

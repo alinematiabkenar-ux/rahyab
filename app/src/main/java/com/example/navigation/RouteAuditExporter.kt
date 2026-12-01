@@ -131,9 +131,10 @@ object RouteAuditExporter {
         sb.appendLine(
             String.format(
                 Locale.US,
-                "route=%s | id=%s | distance=%.0fm | maneuvers=%d",
+                "route=%s | id=%s | routingPack=%s | distance=%.0fm | maneuvers=%d",
                 route.summaryLabel.ifBlank { "—" },
                 route.id,
+                route.routingPackCode?.uppercase(Locale.US) ?: "unknown",
                 route.distanceMeters,
                 route.maneuvers.size
             )

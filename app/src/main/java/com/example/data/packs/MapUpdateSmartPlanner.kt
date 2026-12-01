@@ -224,7 +224,7 @@ object MapUpdateSmartPlanner {
 
             val swappedVh = if (meta.hasStagedValhalla && stagedVh.exists() && stagedVh.length() > 512L) {
                 moveAtomic(stagedVh, packManager.valhallaTarFile(code))
-                packManager.extractTarIntoDirectory(packManager.valhallaTarFile(code), packManager.unifiedValhallaTileDir)
+                packManager.clearStateExtractedTiles(code)
                 true
             } else false
 

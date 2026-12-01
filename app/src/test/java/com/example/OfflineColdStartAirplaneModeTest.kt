@@ -86,12 +86,15 @@ class OfflineColdStartAirplaneModeTest {
         val manager = StatePackManager(app, fakePackDao)
         installRealisticOregonPack(manager)
 
-        // Simulate an app upgrade or cache cleanup that cleared extracted valhalla_tiles while
-        // Android preserved app filesDir/packs/or/.
-        manager.unifiedValhallaTileDir.deleteRecursively()
-        assertFalse(manager.hasAnyValidValhallaTiles())
+        // Simulate a legacy mixed valhalla_tiles directory left over from an older app version
+        val legacyDir = java.io.File(app.filesDir, "valhalla_tiles").apply { mkdirs() }
+        java.io.File(legacyDir, "0/000/001.gph").apply {
+            parentFile?.mkdirs()
+            writeBytes(ByteArray(128) { 0x55 })
+        }
 
-        // Cold-start pack audit in airplane mode must auto-extract Oregon's Valhalla tar and report Offline Ready.
+        // Cold-start pack audit in airplane mode must clean up the legacy unified folder once
+        // and keep Oregon's isolated tar routing ready offline.
         manager.auditInstalledPacks()
 
         val orRecord = fakePackDao.getByState("or")
@@ -100,7 +103,8 @@ class OfflineColdStartAirplaneModeTest {
         assertTrue("PMTiles header valid", orRecord.hasPmtiles)
         assertTrue("Valhalla tar valid", orRecord.hasValhalla)
         assertTrue("Places DB valid", orRecord.hasPlacesDb)
-        assertTrue("Cold-start audit must re-extract .gph routing tiles offline", manager.hasAnyValidValhallaTiles())
+        assertFalse("Legacy unified valhalla_tiles directory must be deleted on first start", legacyDir.exists())
+        assertTrue("Oregon tar must report valid Valhalla routing offline", manager.hasAnyValidValhallaTiles())
         assertTrue("Oregon routing must be usable offline", manager.hasUsableRoutingForState("or"))
         assertTrue("Oregon address index must be usable offline", manager.hasUsableAddressIndex("or"))
 

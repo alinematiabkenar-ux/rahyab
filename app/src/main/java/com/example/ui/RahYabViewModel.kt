@@ -98,6 +98,8 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     val isPersianTtsAvailable: StateFlow<Boolean> = voiceManager.isPersianVoiceAvailable
     val ttsDiagnostics: StateFlow<VoiceGuidanceManager.TtsDiagnosticsInfo> = voiceManager.ttsDiagnostics
     val lastRouteDiagnostics: StateFlow<LastRouteDiagnostics?> = routingEngine.lastRouteDiagnostics
+    internal val _routingSelfTests = MutableStateFlow<Map<String, com.example.navigation.RoutingPackSelfTestResult>>(emptyMap())
+    val routingSelfTests: StateFlow<Map<String, com.example.navigation.RoutingPackSelfTestResult>> = _routingSelfTests.asStateFlow()
     val networkState: StateFlow<NetworkState> = networkStatusMonitor.networkState
 
     internal val _rawOnlineSources = MutableStateFlow(OnlineSourcesSummary())
@@ -527,6 +529,44 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     fun clearWrongExitReports() = clearWrongExitReportsImpl()
     fun computeCurrentRouteCoverage() = computeCurrentRouteCoverageImpl()
     fun buildCurrentRouteAuditText() = buildCurrentRouteAuditTextImpl()
+
+    fun probeInstalledRoutingPacks(stateCodes: List<String>) {
+        if (stateCodes.isEmpty()) return
+        viewModelScope.launch {
+            for (rawCode in stateCodes) {
+                val code = rawCode.trim().lowercase()
+                val existing = _routingSelfTests.value[code]
+                _routingSelfTests.value = _routingSelfTests.value + (
+                    code to (existing ?: com.example.navigation.RoutingPackSelfTestResult(stateCode = code))
+                        .copy(isCheckingOpen = true)
+                    )
+                val check = routingEngine.checkPackOpens(code)
+                val latest = _routingSelfTests.value[code]
+                    ?: com.example.navigation.RoutingPackSelfTestResult(stateCode = code)
+                _routingSelfTests.value = _routingSelfTests.value + (
+                    code to latest.copy(
+                        isCheckingOpen = false,
+                        openedOk = check.isSuccess,
+                        openError = check.exceptionOrNull()?.message
+                    )
+                    )
+            }
+        }
+    }
+
+    fun runRoutingPackSelfTest(stateCode: String) {
+        val code = stateCode.trim().lowercase()
+        viewModelScope.launch {
+            val prev = _routingSelfTests.value[code]
+                ?: com.example.navigation.RoutingPackSelfTestResult(stateCode = code)
+            _routingSelfTests.value = _routingSelfTests.value + (
+                code to prev.copy(isRunningSelfTest = true, routeError = null)
+                )
+            val result = routingEngine.runPackSelfTest(code)
+            _routingSelfTests.value = _routingSelfTests.value + (code to result)
+        }
+    }
+
     fun showSnackbar(message: String) { _snackbarMessage.value = message }
     fun consumeSnackbar() { _snackbarMessage.value = null }
 

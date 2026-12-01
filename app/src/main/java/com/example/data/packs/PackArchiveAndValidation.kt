@@ -92,7 +92,7 @@ internal object PackArchiveAndValidation {
                             }
                         }
                         if (destination.name.endsWith(".tar")) {
-                            extractTarIntoDirectory(destination, manager.unifiedValhallaTileDir)
+                            manager.clearStateExtractedTiles(stateCode)
                         }
                     }
                 }
