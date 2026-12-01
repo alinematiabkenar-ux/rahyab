@@ -203,7 +203,8 @@ data class LaneGuidanceDecision(
                 isReportedWrongByUser = isReportedWrongByUser,
                 hasAddedExitLaneWithin700m = hasAddedExitLaneWithin700m,
                 osmApproachWay = osmApproachWay,
-                approachBearingDeg = approachBearingDeg
+                approachBearingDeg = approachBearingDeg,
+                hasImplausibleOsmRestrictions = maneuver.hasImplausibleOsmRestrictions
             )
 
             val actionable = validation.hasAdvice && validation.confidence != LaneConfidence.LOW

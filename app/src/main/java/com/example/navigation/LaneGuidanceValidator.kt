@@ -86,11 +86,17 @@ object LaneGuidanceValidator {
         isReportedWrongByUser: Boolean = false,
         hasAddedExitLaneWithin700m: Boolean = false,
         osmApproachWay: com.example.data.packs.OsmLaneWayRecord? = null,
-        approachBearingDeg: Double? = null
+        approachBearingDeg: Double? = null,
+        hasImplausibleOsmRestrictions: Boolean = false
     ): LaneValidationResult {
         val reasons = mutableListOf<String>()
         if (lanes.any { it.isRestrictedForCars }) {
             reasons.add("restricted_lane_removed")
+        }
+        if (hasImplausibleOsmRestrictions ||
+            OsmLaneTagParser.isRestrictionDataImplausible(osmApproachWay, approachBearingDeg, lanes.size)
+        ) {
+            reasons.add("restriction_data_implausible")
         }
         var targetIndices = resolveTargetIndices(lanes)
         var usedUnmarkedOuterFallback = false

@@ -19,3 +19,9 @@
 
 ## Final
 - [x] FINAL — DONE: `python3 -m py_compile data-pipeline/*.py` & 26/26 Python tests pass, all 16 JVM + SDK-35 Robolectric Kotlin test suites (including 12-scenario validator, Room MIGRATION_6_7, gore timing, missed-exit, heading-aware snap, OSM lanes/exits, and `ArchitectureLineCountTest`) pass, every new `.kt`/`.py` file is under 400 lines, and APK compiles cleanly with zero errors
+
+## Fix F1-F3
+- [x] F1 — DONE: Fixed `OsmLaneTagParser.kt` restricted-lane rules (`SPECIAL_MODE_BASES` = `hov/bus/psv/taxi` only, `SPECIAL_RESTRICTED_TOKENS` = `"designated"` only, removed `"hgv"` from `GENERAL_RESTRICTED_TOKENS`, `;`-separated slots require EVERY token restricted, bearing-aware motorway `:forward`/`:backward` selection)
+- [x] F2 — DONE: Added plausibility guard (`OsmLaneTagParser.applyOsmRestrictionsWithStatus` / `isRestrictionDataImplausible`, `RouteManeuver.hasImplausibleOsmRestrictions`, `LaneGuidanceValidator` reason `"restriction_data_implausible"` when all lanes would be restricted, while keeping sole-target removal intact)
+- [x] F3 — DONE: Audited tests and updated `PrecisionOsmAndLaneTest` with all required cases (`bus:lanes=yes|yes|designated`, `bus:lanes=yes|yes|yes`, `hgv:lanes=yes|yes|no`, `hov:lanes=|designated` & `||designated`, `access:lanes=yes|yes|no`, `taxi:lanes=designated||`, semicolon multi-token slots, all-slots-restricted plausibility guard + sole-target removal, and motorway oneway `hov:lanes:forward` vs `hov:lanes:backward` by route bearing)
+- [x] FINAL (Fix F1-F3) — DONE: All 16 JVM + SDK-35 Robolectric unit test suites (including `PrecisionOsmAndLaneTest`, `PrecisionValidatorScenariosTest`, and `ArchitectureLineCountTest`) pass, and APK compiles cleanly with zero errors

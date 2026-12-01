@@ -118,28 +118,14 @@ class PrecisionOsmAndLaneTest {
             shape = listOf(LatLon(44.0400, -123.0200), LatLon(44.0500, -123.0200)),
             maneuvers = listOf(
                 RouteManeuver(
-                    index = 0,
-                    type = ManeuverType.DEPART,
-                    instructionEn = "Drive north on I-5",
-                    streetNames = listOf("I 5"),
-                    lengthMeters = 1100.0,
-                    timeSeconds = 40.0,
-                    beginShapeIndex = 0,
-                    endShapeIndex = 1,
-                    lat = 44.0400,
-                    lon = -123.0200
+                    index = 0, type = ManeuverType.DEPART, instructionEn = "Drive north on I-5",
+                    streetNames = listOf("I 5"), lengthMeters = 1100.0, timeSeconds = 40.0,
+                    beginShapeIndex = 0, endShapeIndex = 1, lat = 44.0400, lon = -123.0200
                 ),
                 RouteManeuver(
-                    index = 1,
-                    type = ManeuverType.EXIT_RIGHT,
-                    instructionEn = "Take exit right",
-                    streetNames = listOf("Beltline Rd"),
-                    lengthMeters = 400.0,
-                    timeSeconds = 20.0,
-                    beginShapeIndex = 1,
-                    endShapeIndex = 1,
-                    lat = 44.0500,
-                    lon = -123.0200,
+                    index = 1, type = ManeuverType.EXIT_RIGHT, instructionEn = "Take exit right",
+                    streetNames = listOf("Beltline Rd"), lengthMeters = 400.0, timeSeconds = 20.0,
+                    beginShapeIndex = 1, endShapeIndex = 1, lat = 44.0500, lon = -123.0200,
                     isHighwayExitOrSplit = true
                 )
             ),
@@ -183,16 +169,9 @@ class PrecisionOsmAndLaneTest {
     @Test
     fun a2_restrictedHovAndBusLanesRemovedByBearingAndValidator() {
         val northWay = com.example.data.packs.OsmLaneWayRecord(
-            wayId = 2001L,
-            highway = "primary",
-            oneway = "no",
-            lanesFwd = 3,
-            lanesBwd = 2,
+            wayId = 2001L, highway = "primary", oneway = "no", lanesFwd = 3, lanesBwd = 2,
             restrictedLanes = """{"bus:lanes:forward":"||designated","hov:lanes:backward":"designated|"}""",
-            firstLat = 44.0400,
-            firstLon = -123.0200,
-            lastLat = 44.0500,
-            lastLon = -123.0200
+            firstLat = 44.0400, firstLon = -123.0200, lastLat = 44.0500, lastLon = -123.0200
         )
 
         // Driving north (0 deg) matches way forward direction -> right lane (index 2) is bus lane
@@ -208,9 +187,7 @@ class PrecisionOsmAndLaneTest {
         assertEquals(false, filteredFwd[1].isRestrictedForCars)
 
         val validation = com.example.navigation.LaneGuidanceValidator.validate(
-            maneuverType = ManeuverType.RIGHT,
-            lanes = filteredFwd,
-            laneSource = com.example.navigation.LaneSource.DIRECT
+            maneuverType = ManeuverType.RIGHT, lanes = filteredFwd, laneSource = com.example.navigation.LaneSource.DIRECT
         )
         assertEquals(listOf(1), validation.targetIndices)
         assertEquals(com.example.navigation.LaneConfidence.HIGH, validation.confidence)
@@ -225,9 +202,7 @@ class PrecisionOsmAndLaneTest {
         assertTrue(filteredBwd[0].isRestrictedForCars)
         assertEquals(false, filteredBwd[1].isRestrictedForCars)
         val bwdValidation = com.example.navigation.LaneGuidanceValidator.validate(
-            maneuverType = ManeuverType.LEFT,
-            lanes = filteredBwd,
-            laneSource = com.example.navigation.LaneSource.DIRECT
+            maneuverType = ManeuverType.LEFT, lanes = filteredBwd, laneSource = com.example.navigation.LaneSource.DIRECT
         )
         assertEquals(listOf(1), bwdValidation.targetIndices)
         assertTrue("restricted_lane_removed" in bwdValidation.reasons)
@@ -239,16 +214,9 @@ class PrecisionOsmAndLaneTest {
         val shape = (0..10).map { i -> LatLon(44.0400 + i * 0.0008, -123.0200) } // ~89m per step
         val edgeCounts = (0..6).associateWith { 3 } + (7..9).associateWith { 4 }
         val exitManeuver = RouteManeuver(
-            index = 1,
-            type = ManeuverType.EXIT_RIGHT,
-            instructionEn = "Exit right",
-            streetNames = listOf("Beltline Rd"),
-            lengthMeters = 300.0,
-            timeSeconds = 15.0,
-            beginShapeIndex = 10,
-            endShapeIndex = 10,
-            lat = shape.last().lat,
-            lon = shape.last().lon,
+            index = 1, type = ManeuverType.EXIT_RIGHT, instructionEn = "Exit right",
+            streetNames = listOf("Beltline Rd"), lengthMeters = 300.0, timeSeconds = 15.0,
+            beginShapeIndex = 10, endShapeIndex = 10, lat = shape.last().lat, lon = shape.last().lon,
             isHighwayExitOrSplit = true,
             lanes = listOf(
                 com.example.navigation.LaneInfo(listOf(com.example.navigation.LaneDirection.THROUGH), emptyList(), false),
@@ -331,5 +299,88 @@ class PrecisionOsmAndLaneTest {
         )
         assertEquals(com.example.navigation.LaneConfidence.MEDIUM, osmTurnRes.confidence)
         assertTrue("osm_turn_lanes_mismatch" in osmTurnRes.reasons)
+    }
+
+    private fun simpleLanes(count: Int, targetIndex: Int = count - 1): List<com.example.navigation.LaneInfo> =
+        (0 until count).map { i ->
+            val isTarget = i == targetIndex
+            val dir = if (isTarget) com.example.navigation.LaneDirection.RIGHT else com.example.navigation.LaneDirection.THROUGH
+            com.example.navigation.LaneInfo(listOf(dir), if (isTarget) listOf(dir) else emptyList(), isTarget)
+        }
+
+    private fun wayWithRestrictions(
+        json: String,
+        highway: String = "primary",
+        oneway: String = "yes"
+    ) = com.example.data.packs.OsmLaneWayRecord(
+        wayId = 4001L, highway = highway, oneway = oneway, restrictedLanes = json,
+        firstLat = 44.0400, firstLon = -123.0200, lastLat = 44.0500, lastLon = -123.0200
+    )
+
+    @Test
+    fun f1_restrictedLaneTokenRulesHgvIgnoredEmptySlotsAndSemicolonTokens() {
+        val parser = com.example.navigation.OsmLaneTagParser
+        // bus:lanes=yes|yes|designated -> only lane 3 (index 2) restricted
+        assertEquals(listOf(false, false, true), parser.applyOsmRestrictions(simpleLanes(3), wayWithRestrictions("""{"bus:lanes":"yes|yes|designated"}"""), 0.0).map { it.isRestrictedForCars })
+        // bus:lanes=yes|yes|yes -> none restricted
+        assertEquals(listOf(false, false, false), parser.applyOsmRestrictions(simpleLanes(3), wayWithRestrictions("""{"bus:lanes":"yes|yes|yes"}"""), 0.0).map { it.isRestrictedForCars })
+        // hgv:lanes=yes|yes|no -> none restricted; access:lanes=hgv|yes|yes -> none restricted
+        assertEquals(listOf(false, false, false), parser.applyOsmRestrictions(simpleLanes(3), wayWithRestrictions("""{"hgv:lanes":"yes|yes|no"}"""), 0.0).map { it.isRestrictedForCars })
+        assertEquals(listOf(false, false, false), parser.applyOsmRestrictions(simpleLanes(3), wayWithRestrictions("""{"access:lanes":"hgv|yes|yes"}"""), 0.0).map { it.isRestrictedForCars })
+        // hov:lanes=|designated -> only lane 2 restricted; 3-lane ||designated -> only lane 3 restricted
+        assertEquals(listOf(false, true), parser.applyOsmRestrictions(simpleLanes(2), wayWithRestrictions("""{"hov:lanes":"|designated"}"""), 0.0).map { it.isRestrictedForCars })
+        assertEquals(listOf(false, false, true), parser.applyOsmRestrictions(simpleLanes(3), wayWithRestrictions("""{"hov:lanes":"||designated"}"""), 0.0).map { it.isRestrictedForCars })
+        // access:lanes=yes|yes|no -> only lane 3 restricted
+        assertEquals(listOf(false, false, true), parser.applyOsmRestrictions(simpleLanes(3), wayWithRestrictions("""{"access:lanes":"yes|yes|no"}"""), 0.0).map { it.isRestrictedForCars })
+        // taxi:lanes=designated|| -> only lane 1 restricted
+        assertEquals(listOf(true, false, false), parser.applyOsmRestrictions(simpleLanes(3), wayWithRestrictions("""{"taxi:lanes":"designated||"}"""), 0.0).map { it.isRestrictedForCars })
+        // Multi-token ";" restricted ONLY if EVERY token is restricted
+        assertEquals(listOf(false, false, false), parser.applyOsmRestrictions(simpleLanes(3), wayWithRestrictions("""{"bus:lanes":"yes;designated||"}"""), 0.0).map { it.isRestrictedForCars })
+        assertEquals(listOf(true, false, false), parser.applyOsmRestrictions(simpleLanes(3), wayWithRestrictions("""{"access:lanes":"no;private|yes;no|yes"}"""), 0.0).map { it.isRestrictedForCars })
+    }
+
+    @Test
+    fun f2_allSlotsRestrictedIgnoredWithImplausibleReasonAndSoleTargetStillRemoved() {
+        val parser = com.example.navigation.OsmLaneTagParser
+        val original = simpleLanes(3, targetIndex = 2)
+        val allBadWay = wayWithRestrictions("""{"bus:lanes":"designated|designated|designated"}""")
+
+        // All slots restricted -> lanes completely unchanged + restriction_data_implausible reason
+        val result = parser.applyOsmRestrictionsWithStatus(original, allBadWay, 0.0)
+        assertTrue(result.isImplausible)
+        assertEquals(original, result.lanes)
+        assertTrue(result.lanes.none { it.isRestrictedForCars })
+        val validation = com.example.navigation.LaneGuidanceValidator.validate(
+            maneuverType = ManeuverType.RIGHT, lanes = result.lanes,
+            laneSource = com.example.navigation.LaneSource.DIRECT,
+            osmApproachWay = allBadWay, approachBearingDeg = 0.0
+        )
+        assertTrue("restriction_data_implausible" in validation.reasons)
+        assertEquals(listOf(2), validation.targetIndices)
+
+        // Sole target lane restricted (not all lanes) -> still removed (existing behavior)
+        val soleTargetRestricted = parser.applyOsmRestrictions(original, wayWithRestrictions("""{"bus:lanes":"yes|yes|designated"}"""), 0.0)
+        assertTrue(soleTargetRestricted[2].isRestrictedForCars)
+        assertEquals(false, soleTargetRestricted[2].isActive)
+        val soleVal = com.example.navigation.LaneGuidanceValidator.validate(
+            maneuverType = ManeuverType.RIGHT, lanes = soleTargetRestricted,
+            laneSource = com.example.navigation.LaneSource.DIRECT
+        )
+        assertTrue("restricted_lane_removed" in soleVal.reasons)
+        assertTrue("no_target_lanes" in soleVal.reasons)
+        assertEquals(com.example.navigation.LaneConfidence.LOW, soleVal.confidence)
+    }
+
+    @Test
+    fun f3_motorwayOnewayDirectionalHovLanesPicksByRouteBearing() {
+        val parser = com.example.navigation.OsmLaneTagParser
+        val motorway = wayWithRestrictions(
+            json = """{"hov:lanes:forward":"designated||","hov:lanes:backward":"||designated"}""",
+            highway = "motorway", oneway = "yes"
+        )
+        val northFlags = parser.applyOsmRestrictions(simpleLanes(3), motorway, routeBearingDeg = 0.0).map { it.isRestrictedForCars }
+        val southFlags = parser.applyOsmRestrictions(simpleLanes(3), motorway, routeBearingDeg = 180.0).map { it.isRestrictedForCars }
+        assertEquals(listOf(true, false, false), northFlags)
+        assertEquals(listOf(false, false, true), southFlags)
     }
 }

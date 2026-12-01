@@ -18,9 +18,9 @@ object OsmLaneTagParser {
     }
 
     private val GENERAL_ACCESS_BASES = listOf("access:lanes", "vehicle:lanes", "motor_vehicle:lanes")
-    private val SPECIAL_MODE_BASES = listOf("hov:lanes", "bus:lanes", "psv:lanes", "taxi:lanes", "hgv:lanes")
-    private val GENERAL_RESTRICTED_TOKENS = setOf("no", "designated", "private", "bus", "psv", "hov", "taxi", "hgv")
-    private val SPECIAL_RESTRICTED_TOKENS = setOf("designated", "yes")
+    private val SPECIAL_MODE_BASES = listOf("hov:lanes", "bus:lanes", "psv:lanes", "taxi:lanes")
+    private val GENERAL_RESTRICTED_TOKENS = setOf("no", "private", "designated", "hov", "bus", "psv", "taxi")
+    private val SPECIAL_RESTRICTED_TOKENS = setOf("designated")
 
     /**
      * Resolves whether the vehicle is traveling in the OSM way's forward or backward direction
@@ -135,11 +135,12 @@ object OsmLaneTagParser {
         if (rawJson.isEmpty() || expectedLaneCount <= 0) return null
         val json = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
         val dir = resolveWayDirection(way, routeBearingDeg)
+        val bearingForward = isRouteBearingForwardOnWay(way, routeBearingDeg)
         val flags = BooleanArray(expectedLaneCount)
         var anyMatchedTag = false
 
         for (base in GENERAL_ACCESS_BASES) {
-            val tagValue = selectDirectionalJsonTag(json, base, dir) ?: continue
+            val tagValue = selectDirectionalJsonTag(json, base, dir, bearingForward) ?: continue
             val slots = tagValue.split('|')
             if (slots.size != expectedLaneCount) continue
             anyMatchedTag = true
@@ -148,7 +149,7 @@ object OsmLaneTagParser {
             }
         }
         for (base in SPECIAL_MODE_BASES) {
-            val tagValue = selectDirectionalJsonTag(json, base, dir) ?: continue
+            val tagValue = selectDirectionalJsonTag(json, base, dir, bearingForward) ?: continue
             val slots = tagValue.split('|')
             if (slots.size != expectedLaneCount) continue
             anyMatchedTag = true
@@ -159,19 +160,39 @@ object OsmLaneTagParser {
         return if (anyMatchedTag) flags.toList() else null
     }
 
+    data class OsmRestrictionResult(
+        val lanes: List<LaneInfo>,
+        val isImplausible: Boolean
+    )
+
     /**
-     * Marks lanes restricted for normal cars based on OSM `restricted_lanes` tags and strips
-     * their active/valid/recommended flags so they can never be recommended to a normal car.
+     * F2: Returns true when directional OSM restriction tags would mark EVERY lane slot as restricted.
      */
-    fun applyOsmRestrictions(
+    fun isRestrictionDataImplausible(
+        way: OsmLaneWayRecord?,
+        routeBearingDeg: Double?,
+        expectedLaneCount: Int
+    ): Boolean {
+        if (way == null || expectedLaneCount <= 0) return false
+        val flags = resolveRestrictedLaneFlags(way, routeBearingDeg, expectedLaneCount) ?: return false
+        return flags.isNotEmpty() && flags.all { it }
+    }
+
+    /**
+     * Evaluates OSM `restricted_lanes` with the F2 plausibility guard: if ALL lanes would be
+     * marked restricted, ignores restrictions (lanes unchanged) and returns `isImplausible = true`.
+     */
+    fun applyOsmRestrictionsWithStatus(
         lanes: List<LaneInfo>,
         way: OsmLaneWayRecord?,
         routeBearingDeg: Double?
-    ): List<LaneInfo> {
-        if (lanes.isEmpty() || way == null) return lanes
-        val flags = resolveRestrictedLaneFlags(way, routeBearingDeg, lanes.size) ?: return lanes
-        if (flags.none { it }) return lanes
-        return lanes.mapIndexed { idx, lane ->
+    ): OsmRestrictionResult {
+        if (lanes.isEmpty() || way == null) return OsmRestrictionResult(lanes, isImplausible = false)
+        val flags = resolveRestrictedLaneFlags(way, routeBearingDeg, lanes.size)
+            ?: return OsmRestrictionResult(lanes, isImplausible = false)
+        if (flags.none { it }) return OsmRestrictionResult(lanes, isImplausible = false)
+        if (flags.all { it }) return OsmRestrictionResult(lanes, isImplausible = true)
+        val updated = lanes.mapIndexed { idx, lane ->
             if (flags[idx]) {
                 lane.copy(
                     isRestrictedForCars = true,
@@ -185,7 +206,18 @@ object OsmLaneTagParser {
                 lane
             }
         }
+        return OsmRestrictionResult(updated, isImplausible = false)
     }
+
+    /**
+     * Marks lanes restricted for normal cars based on OSM `restricted_lanes` tags and strips
+     * their active/valid/recommended flags so they can never be recommended to a normal car.
+     */
+    fun applyOsmRestrictions(
+        lanes: List<LaneInfo>,
+        way: OsmLaneWayRecord?,
+        routeBearingDeg: Double?
+    ): List<LaneInfo> = applyOsmRestrictionsWithStatus(lanes, way, routeBearingDeg).lanes
 
     /**
      * Applies OSM restricted-lane flags from [osmData] onto all maneuvers of [route].
@@ -201,10 +233,13 @@ object OsmLaneTagParser {
             val wayId = LaneGuidanceValidator.findApproachEdgeWayId(route, maneuver) ?: return@map maneuver
             val way = osmData.waysById[wayId] ?: return@map maneuver
             val bearing = computeApproachBearingDegrees(route, maneuver)
-            val updatedLanes = applyOsmRestrictions(maneuver.lanes, way, bearing)
-            if (updatedLanes != maneuver.lanes) {
+            val result = applyOsmRestrictionsWithStatus(maneuver.lanes, way, bearing)
+            if (result.lanes != maneuver.lanes || result.isImplausible != maneuver.hasImplausibleOsmRestrictions) {
                 changed = true
-                maneuver.copy(lanes = updatedLanes)
+                maneuver.copy(
+                    lanes = result.lanes,
+                    hasImplausibleOsmRestrictions = result.isImplausible
+                )
             } else {
                 maneuver
             }
@@ -280,13 +315,27 @@ object OsmLaneTagParser {
         return raw.split(';').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     }
 
+    private fun isRouteBearingForwardOnWay(way: OsmLaneWayRecord, routeBearingDeg: Double?): Boolean? {
+        val fLat = way.firstLat ?: return null
+        val fLon = way.firstLon ?: return null
+        val lLat = way.lastLat ?: return null
+        val lLon = way.lastLon ?: return null
+        if (routeBearingDeg == null || !routeBearingDeg.isFinite()) return null
+        val wayBearing = ValhallaResponseParser.bearingDegrees(LatLon(fLat, fLon), LatLon(lLat, lLon))
+        return ValhallaResponseParser.angleDiffDegrees(routeBearingDeg, wayBearing) <= 90.0
+    }
+
     private fun selectDirectionalJsonTag(
         json: JSONObject,
         base: String,
-        dir: WayDirection
+        dir: WayDirection,
+        bearingForward: Boolean?
     ): String? {
         val candidates = when (dir) {
-            WayDirection.ONEWAY_FORWARD -> listOf(base, "$base:forward")
+            WayDirection.ONEWAY_FORWARD -> when (bearingForward) {
+                false -> listOf(base, "$base:backward")
+                else -> listOf(base, "$base:forward")
+            }
             WayDirection.FORWARD -> listOf("$base:forward", base)
             WayDirection.BACKWARD -> listOf("$base:backward", base)
         }
@@ -302,13 +351,13 @@ object OsmLaneTagParser {
     private fun isGeneralAccessRestricted(rawSlot: String): Boolean {
         val tokens = rawSlot.trim().lowercase().split(';').map { it.trim() }.filter { it.isNotEmpty() }
         if (tokens.isEmpty()) return false
-        return tokens.any { it in GENERAL_RESTRICTED_TOKENS }
+        return tokens.all { it in GENERAL_RESTRICTED_TOKENS }
     }
 
     private fun isSpecialModeRestricted(rawSlot: String): Boolean {
         val tokens = rawSlot.trim().lowercase().split(';').map { it.trim() }.filter { it.isNotEmpty() }
         if (tokens.isEmpty()) return false
-        return tokens.any { it in SPECIAL_RESTRICTED_TOKENS }
+        return tokens.all { it in SPECIAL_RESTRICTED_TOKENS }
     }
 
     private fun isImplicitOneWay(way: OsmLaneWayRecord): Boolean {

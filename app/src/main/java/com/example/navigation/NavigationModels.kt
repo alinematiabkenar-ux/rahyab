@@ -134,7 +134,8 @@ data class RouteManeuver(
     val hasRoadLaneGeometry: Boolean = true,
     val exitInfoSource: ExitInfoSource = if (signpost?.hasContent == true) ExitInfoSource.VALHALLA else ExitInfoSource.NONE,
     val osmExitNodeId: Long? = null,
-    val goreShapeIndex: Int = beginShapeIndex
+    val goreShapeIndex: Int = beginShapeIndex,
+    val hasImplausibleOsmRestrictions: Boolean = false
 )
 
 enum class RoadAlertKind {
