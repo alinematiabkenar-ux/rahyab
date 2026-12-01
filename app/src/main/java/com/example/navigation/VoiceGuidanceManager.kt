@@ -176,7 +176,8 @@ class VoiceGuidanceManager(
         maneuver: RouteManeuver, distanceMeters: Double, unit: DistanceUnit, language: AppLanguage,
         announcementStage: String, includeLaneGuidance: Boolean = true, nextManeuver: RouteManeuver? = null,
         laneDecision: LaneGuidanceDecision? = null, routeId: String? = null,
-        useShortCloseTurn: Boolean = false, isStillValid: () -> Boolean = { true }
+        useShortCloseTurn: Boolean = false, isStillValid: () -> Boolean = { true },
+        mergedLaneSentence: String? = null
     ): String {
         val effectiveLanguage = resolveEffectiveLanguage(language)
         val effectiveNext = if (useShortCloseTurn) null else nextManeuver
@@ -184,7 +185,7 @@ class VoiceGuidanceManager(
             maneuver = maneuver, distanceMeters = distanceMeters, unit = unit, language = effectiveLanguage,
             includeLaneGuidance = includeLaneGuidance && !useShortCloseTurn, announcementStage = announcementStage,
             nextManeuver = effectiveNext, laneDecision = if (useShortCloseTurn) null else laneDecision,
-            useShortCloseTurn = useShortCloseTurn
+            useShortCloseTurn = useShortCloseTurn, mergedLaneSentence = if (useShortCloseTurn) null else mergedLaneSentence
         )
         _lastSpokenText.value = utterance
         val ctx = SpeechContextTag(routeId = routeId, maneuverIndex = maneuver.index, stage = announcementStage)
@@ -354,7 +355,8 @@ class VoiceGuidanceManager(
 
     fun playLaneChangeCue(
         event: LaneChangeCueEvent, maneuver: RouteManeuver, distanceMeters: Double, unit: DistanceUnit,
-        language: AppLanguage, routeId: String? = null, isStillValid: () -> Boolean = { true }
+        language: AppLanguage, routeId: String? = null, isStillValid: () -> Boolean = { true },
+        laneDecision: LaneGuidanceDecision? = null, verb: LaneVoiceVerb = LaneVoiceVerb.USE
     ): String {
         val effectiveLang = resolveEffectiveLanguage(language)
         val ctx = SpeechContextTag(routeId = routeId, maneuverIndex = maneuver.index, stage = "lane_cue")
@@ -365,11 +367,12 @@ class VoiceGuidanceManager(
             }
             return ""
         }
+        val decision = laneDecision ?: if (maneuver.lanes.isNotEmpty()) LaneGuidanceDecision.evaluate(maneuver) else null
         val phrase = if (event.mergeWithHalfMile) {
             LaneChangeTonePlayer.appendNowToPrompt(
-                formatSpokenInstruction(maneuver, distanceMeters, unit, effectiveLang, true, NavigationSessionController.STAGE_HW_HALF_MI), effectiveLang
+                formatSpokenInstruction(maneuver, distanceMeters, unit, effectiveLang, true, NavigationSessionController.STAGE_HW_HALF_MI, laneDecision = decision), effectiveLang
             )
-        } else LaneChangeTonePlayer.formatCuePhrase(event.targetSide, effectiveLang)
+        } else LaneVoiceCueBuilder.buildStandaloneCue(decision, maneuver.type, effectiveLang, verb).orEmpty()
         val dispatch: () -> Unit = {
             if (voiceEnabled && isStillValid()) {
                 if (event.mergeWithHalfMile && engineSelector.isReadyForLanguage(effectiveLang) && phrase.isNotBlank()) {
@@ -407,6 +410,16 @@ class VoiceGuidanceManager(
         }
     }
 
+    fun speakScheduledLaneCue(
+        phrase: String, language: AppLanguage, context: SpeechContextTag = SpeechContextTag(), isStillValid: () -> Boolean = { true }
+    ): Boolean {
+        if (phrase.isBlank() || !voiceEnabled || !isStillValid()) return false
+        val effectiveLang = resolveEffectiveLanguage(language)
+        if (!engineSelector.isReadyForLanguage(effectiveLang)) return false
+        _lastSpokenText.value = phrase
+        return speechQueue.speakRaw(phrase, effectiveLang, SpeechPriority.LANE_CUE, context, isStillValid)
+    }
+
     fun cancelTurnFocusBeeps() = turnFocusAudioPlayer.cancelPending()
     fun resetDeduplication() {
         lastSpokenKey = ""; lastSpokenTimeMs = 0L; lastSpokenRouteId = null
@@ -425,11 +438,10 @@ class VoiceGuidanceManager(
         fun isEarlyPrepareStage(stage: String): Boolean = VoicePhraseBuilder.isEarlyPrepareStage(stage)
         fun formatSpokenInstruction(
             maneuver: RouteManeuver, distanceMeters: Double, unit: DistanceUnit, language: AppLanguage,
-            includeLaneGuidance: Boolean = true, announcementStage: String = "",
-            nextManeuver: RouteManeuver? = null, laneDecision: LaneGuidanceDecision? = null,
-            useShortCloseTurn: Boolean = false
+            includeLaneGuidance: Boolean = true, announcementStage: String = "", nextManeuver: RouteManeuver? = null,
+            laneDecision: LaneGuidanceDecision? = null, useShortCloseTurn: Boolean = false, mergedLaneSentence: String? = null
         ): String = VoicePhraseBuilder.formatSpokenInstruction(
-            maneuver, distanceMeters, unit, language, includeLaneGuidance, announcementStage, nextManeuver, laneDecision, useShortCloseTurn
+            maneuver, distanceMeters, unit, language, includeLaneGuidance, announcementStage, nextManeuver, laneDecision, useShortCloseTurn, mergedLaneSentence
         )
         fun buildLaneVoiceClause(lanes: List<LaneInfo>, language: AppLanguage): String? = VoicePhraseBuilder.buildLaneVoiceClause(lanes, language)
         internal fun formatSpokenDistance(meters: Double, unit: DistanceUnit, language: AppLanguage): String = VoicePhraseBuilder.formatSpokenDistance(meters, unit, language)

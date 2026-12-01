@@ -1,0 +1,336 @@
+package com.example.navigation
+
+import com.example.i18n.AppLanguage
+import kotlin.math.abs
+
+enum class ScheduledLaneCueKind {
+    MERGE_WITH_ANNOUNCEMENT,
+    SEPARATE_MAIN,
+    REMINDER
+}
+
+data class ScheduledLaneCueAction(
+    val kind: ScheduledLaneCueKind,
+    val maneuverIndex: Int,
+    val phrase: String,
+    val confidence: LaneConfidence?,
+    val assumedLane: AssumedLane,
+    val lanesToCross: Int,
+    val mainWindowMeters: Double,
+    val effectiveTriggerMeters: Double
+)
+
+data class LaneVoiceStepInput(
+    val routeId: String?,
+    val maneuver: RouteManeuver,
+    val distanceToManeuverMeters: Double,
+    val speedMps: Float,
+    val isHighway: Boolean,
+    val decision: LaneGuidanceDecision?,
+    val assumedLane: AssumedLane,
+    val language: AppLanguage,
+    val spokenLaneEnabled: Boolean,
+    val useShortCloseTurn: Boolean = false,
+    val hasAddedExitLane: Boolean = false,
+    val stagedAnnouncementStage: String? = null,
+    val intermediateIntersectionDistancesBeforeManeuverMeters: List<Double> = emptyList(),
+    val nowMs: Long
+)
+
+/**
+ * S4: Pure-Kotlin spoken lane timing scheduler shared by Phone and Android Auto.
+ *
+ * Timing rules:
+ * - Highway MAIN window: `clamp(speed * (8 + 6 * lanesToCross), 400..1300 m)`.
+ * - City MAIN window: `clamp(speed * (6 + 4 * lanesToCross), 120..400 m)`.
+ * - City intermediate intersection rule: if one or more intermediate intersections fall inside
+ *   `(0, mainWindow]`, speak 10 m past the last one (`dInt - 10 m`) unless that leaves `< 80 m`
+ *   to the maneuver (in which case keep the window start `mainWindow`).
+ * - Merge rule: if a staged distance announcement fires within 150 m OR 6 s of the effective
+ *   MAIN trigger distance, merge the MAIN lane sentence onto that announcement instead of
+ *   speaking MAIN separately.
+ * - REMINDER rule: HIGH confidence ONLY, and only when the maneuver has an added exit lane,
+ *   narrow target (`targets.size <= totalLanes / 2`), or `lanesToCross >= 2`. Fires at
+ *   `max(speed * 8 s, 120 m highway / 50 m city)` using the short reminder form (`"Right lane."`).
+ *   Allowed even during the final turn stage.
+ * - Caps & dedupe: at most 1 MAIN + 1 REMINDER per maneuver; never repeat the exact same phrase
+ *   within 10 s.
+ */
+class LaneVoiceCueScheduler {
+
+    private var activeRouteId: String? = null
+    private val mainSpokenManeuvers = mutableSetOf<Int>()
+    private val reminderSpokenManeuvers = mutableSetOf<Int>()
+    private var lastPhraseNormalized: String = ""
+    private var lastPhraseTimeMs: Long = Long.MIN_VALUE
+
+    fun reset() {
+        activeRouteId = null
+        mainSpokenManeuvers.clear()
+        reminderSpokenManeuvers.clear()
+        lastPhraseNormalized = ""
+        lastPhraseTimeMs = Long.MIN_VALUE
+    }
+
+    fun hasMainSpoken(maneuverIndex: Int): Boolean = maneuverIndex in mainSpokenManeuvers
+
+    fun hasReminderSpoken(maneuverIndex: Int): Boolean = maneuverIndex in reminderSpokenManeuvers
+
+    fun isMainWindowReached(
+        maneuverIndex: Int,
+        distanceToManeuverMeters: Double,
+        speedMps: Float,
+        isHighway: Boolean,
+        decision: LaneGuidanceDecision?,
+        assumedLane: AssumedLane,
+        intermediateIntersectionDistancesBeforeManeuverMeters: List<Double> = emptyList()
+    ): Boolean {
+        if (maneuverIndex in mainSpokenManeuvers) return false
+        if (distanceToManeuverMeters <= MIN_ACTIVE_DISTANCE_METERS) return false
+        val targets = decision?.let { LaneVoiceCueBuilder.resolveUsableTargetIndices(it) }.orEmpty()
+        val totalLanes = decision?.slots?.size ?: 0
+        val lanesToCross = computeLanesToCross(targets, totalLanes, assumedLane)
+        val effectiveTrigger = computeEffectiveMainTriggerDistanceMeters(
+            isHighway = isHighway,
+            speedMps = speedMps,
+            lanesToCross = lanesToCross,
+            intermediateIntersectionDistancesBeforeManeuverMeters = intermediateIntersectionDistancesBeforeManeuverMeters
+        )
+        return distanceToManeuverMeters <= effectiveTrigger
+    }
+
+    fun markMainSpokenExternally(maneuverIndex: Int, phrase: String, nowMs: Long) {
+        mainSpokenManeuvers.add(maneuverIndex)
+        recordSpokenPhrase(phrase, nowMs)
+    }
+
+    fun isDuplicateWithinWindow(phrase: String, nowMs: Long): Boolean {
+        val norm = normalizePhrase(phrase)
+        if (norm.isEmpty()) return false
+        return norm == lastPhraseNormalized &&
+            lastPhraseTimeMs != Long.MIN_VALUE &&
+            (nowMs - lastPhraseTimeMs) in 0L until DEDUPE_WINDOW_MS
+    }
+
+    fun recordSpokenPhrase(phrase: String, nowMs: Long) {
+        val norm = normalizePhrase(phrase)
+        if (norm.isNotEmpty()) {
+            lastPhraseNormalized = norm
+            lastPhraseTimeMs = nowMs
+        }
+    }
+
+    fun evaluateStep(input: LaneVoiceStepInput): ScheduledLaneCueAction? {
+        if (!input.spokenLaneEnabled || input.useShortCloseTurn) return null
+
+        if (input.routeId != null && input.routeId != activeRouteId) {
+            mainSpokenManeuvers.clear()
+            reminderSpokenManeuvers.clear()
+            activeRouteId = input.routeId
+        }
+
+        val maneuver = input.maneuver
+        val decision = input.decision
+        val targets = decision?.let { LaneVoiceCueBuilder.resolveUsableTargetIndices(it) }.orEmpty()
+        val totalLanes = decision?.slots?.size ?: 0
+        val lanesToCross = computeLanesToCross(targets, totalLanes, input.assumedLane)
+        val mainWindow = computeMainCueDistanceMeters(input.isHighway, input.speedMps, lanesToCross)
+        val effectiveTrigger = computeEffectiveMainTriggerDistanceMeters(
+            isHighway = input.isHighway,
+            speedMps = input.speedMps,
+            lanesToCross = lanesToCross,
+            intermediateIntersectionDistancesBeforeManeuverMeters = input.intermediateIntersectionDistancesBeforeManeuverMeters
+        )
+
+        val stage = input.stagedAnnouncementStage
+        val isFinalStage = stage != null && VoicePhraseBuilder.isFinalTurnStage(stage)
+
+        // 1. Merge MAIN into a nearby non-final staged distance announcement (within 150 m or 6 s).
+        if (stage != null && !isFinalStage && maneuver.index !in mainSpokenManeuvers) {
+            if (shouldMergeWithStagedAnnouncement(input.distanceToManeuverMeters, effectiveTrigger, input.speedMps)) {
+                val phrase = LaneVoiceCueBuilder.buildStandaloneCue(
+                    decision = decision,
+                    maneuverType = maneuver.type,
+                    language = input.language,
+                    assumedLane = input.assumedLane
+                )
+                if (!phrase.isNullOrBlank() && !isDuplicateWithinWindow(phrase, input.nowMs)) {
+                    mainSpokenManeuvers.add(maneuver.index)
+                    recordSpokenPhrase(phrase, input.nowMs)
+                    return ScheduledLaneCueAction(
+                        kind = ScheduledLaneCueKind.MERGE_WITH_ANNOUNCEMENT,
+                        maneuverIndex = maneuver.index,
+                        phrase = phrase,
+                        confidence = decision?.confidence,
+                        assumedLane = input.assumedLane,
+                        lanesToCross = lanesToCross,
+                        mainWindowMeters = mainWindow,
+                        effectiveTriggerMeters = effectiveTrigger
+                    )
+                }
+            }
+        }
+
+        // 2. Short HIGH-confidence REMINDER (~8 s before maneuver; allowed in final stage).
+        val reminderDist = computeReminderDistanceMeters(input.isHighway, input.speedMps)
+        if (maneuver.index !in reminderSpokenManeuvers &&
+            input.distanceToManeuverMeters <= reminderDist &&
+            input.distanceToManeuverMeters > MIN_ACTIVE_DISTANCE_METERS &&
+            isReminderEligible(decision, targets, lanesToCross, input.hasAddedExitLane)
+        ) {
+            val shortPhrase = LaneVoiceCueBuilder.buildShortReminder(decision, input.language)
+            if (!shortPhrase.isNullOrBlank() && !isDuplicateWithinWindow(shortPhrase, input.nowMs)) {
+                reminderSpokenManeuvers.add(maneuver.index)
+                mainSpokenManeuvers.add(maneuver.index)
+                recordSpokenPhrase(shortPhrase, input.nowMs)
+                return ScheduledLaneCueAction(
+                    kind = ScheduledLaneCueKind.REMINDER,
+                    maneuverIndex = maneuver.index,
+                    phrase = shortPhrase,
+                    confidence = decision?.confidence,
+                    assumedLane = input.assumedLane,
+                    lanesToCross = lanesToCross,
+                    mainWindowMeters = mainWindow,
+                    effectiveTriggerMeters = reminderDist
+                )
+            }
+        }
+
+        // 3. Separate MAIN cue when inside the effective MAIN window (never during final stage).
+        if (!isFinalStage &&
+            maneuver.index !in mainSpokenManeuvers &&
+            input.distanceToManeuverMeters <= effectiveTrigger &&
+            input.distanceToManeuverMeters > MIN_SEPARATE_MAIN_DISTANCE_METERS
+        ) {
+            val phrase = LaneVoiceCueBuilder.buildStandaloneCue(
+                decision = decision,
+                maneuverType = maneuver.type,
+                language = input.language,
+                assumedLane = input.assumedLane
+            )
+            if (!phrase.isNullOrBlank() && !isDuplicateWithinWindow(phrase, input.nowMs)) {
+                mainSpokenManeuvers.add(maneuver.index)
+                recordSpokenPhrase(phrase, input.nowMs)
+                return ScheduledLaneCueAction(
+                    kind = ScheduledLaneCueKind.SEPARATE_MAIN,
+                    maneuverIndex = maneuver.index,
+                    phrase = phrase,
+                    confidence = decision?.confidence,
+                    assumedLane = input.assumedLane,
+                    lanesToCross = lanesToCross,
+                    mainWindowMeters = mainWindow,
+                    effectiveTriggerMeters = effectiveTrigger
+                )
+            }
+        }
+
+        return null
+    }
+
+    private fun normalizePhrase(phrase: String): String =
+        phrase.trim().lowercase().trimEnd('.', '۔')
+
+    companion object {
+        const val HIGHWAY_MAIN_MIN_METERS = 400.0
+        const val HIGHWAY_MAIN_MAX_METERS = 1300.0
+        const val CITY_MAIN_MIN_METERS = 120.0
+        const val CITY_MAIN_MAX_METERS = 400.0
+        const val CITY_POST_INTERSECTION_OFFSET_METERS = 10.0
+        const val CITY_MIN_REMAINING_FOR_POST_INTERSECTION_METERS = 80.0
+        const val MERGE_DISTANCE_TOLERANCE_METERS = 150.0
+        const val MERGE_TIME_TOLERANCE_SECONDS = 6.0
+        const val REMINDER_LEAD_SECONDS = 8.0
+        const val HIGHWAY_REMINDER_MIN_METERS = 120.0
+        const val CITY_REMINDER_MIN_METERS = 50.0
+        const val DEDUPE_WINDOW_MS = 10_000L
+        const val MIN_ACTIVE_DISTANCE_METERS = 8.0
+        const val MIN_SEPARATE_MAIN_DISTANCE_METERS = 25.0
+
+        fun computeLanesToCross(
+            targets: List<Int>,
+            totalLanes: Int,
+            assumedLane: AssumedLane
+        ): Int {
+            if (targets.isEmpty() || totalLanes < 2) return 0
+            val assumedIdx = assumedLane.laneIndexFor(totalLanes)
+            if (assumedIdx != null) {
+                return targets.minOf { targetIdx -> abs(assumedIdx - targetIdx) }
+            }
+            return (0 until totalLanes).maxOf { laneIdx ->
+                targets.minOf { targetIdx -> abs(laneIdx - targetIdx) }
+            }
+        }
+
+        fun computeMainCueDistanceMeters(
+            isHighway: Boolean,
+            speedMps: Float,
+            lanesToCross: Int
+        ): Double {
+            val v = speedMps.coerceAtLeast(0f).toDouble()
+            val k = lanesToCross.coerceAtLeast(0)
+            return if (isHighway) {
+                (v * (8.0 + 6.0 * k)).coerceIn(HIGHWAY_MAIN_MIN_METERS, HIGHWAY_MAIN_MAX_METERS)
+            } else {
+                (v * (6.0 + 4.0 * k)).coerceIn(CITY_MAIN_MIN_METERS, CITY_MAIN_MAX_METERS)
+            }
+        }
+
+        fun computeEffectiveMainTriggerDistanceMeters(
+            isHighway: Boolean,
+            speedMps: Float,
+            lanesToCross: Int,
+            intermediateIntersectionDistancesBeforeManeuverMeters: List<Double> = emptyList()
+        ): Double {
+            val windowDist = computeMainCueDistanceMeters(isHighway, speedMps, lanesToCross)
+            if (!isHighway && intermediateIntersectionDistancesBeforeManeuverMeters.isNotEmpty()) {
+                val inWindow = intermediateIntersectionDistancesBeforeManeuverMeters.filter {
+                    it > 0.0 && it <= windowDist
+                }
+                if (inWindow.isNotEmpty()) {
+                    val lastIntersectionDist = inWindow.min()
+                    val postIntersectionDist = lastIntersectionDist - CITY_POST_INTERSECTION_OFFSET_METERS
+                    if (postIntersectionDist >= CITY_MIN_REMAINING_FOR_POST_INTERSECTION_METERS) {
+                        return postIntersectionDist
+                    }
+                }
+            }
+            return windowDist
+        }
+
+        fun shouldMergeWithStagedAnnouncement(
+            distanceMeters: Double,
+            mainCueDistanceMeters: Double,
+            speedMps: Float
+        ): Boolean {
+            val diff = abs(distanceMeters - mainCueDistanceMeters)
+            if (diff <= MERGE_DISTANCE_TOLERANCE_METERS) return true
+            return speedMps > 0.5f && (diff / speedMps.toDouble()) <= MERGE_TIME_TOLERANCE_SECONDS
+        }
+
+        fun computeReminderDistanceMeters(
+            isHighway: Boolean,
+            speedMps: Float
+        ): Double {
+            val minDist = if (isHighway) HIGHWAY_REMINDER_MIN_METERS else CITY_REMINDER_MIN_METERS
+            return maxOf(speedMps.coerceAtLeast(0f).toDouble() * REMINDER_LEAD_SECONDS, minDist)
+        }
+
+        fun isReminderEligible(
+            decision: LaneGuidanceDecision?,
+            targets: List<Int>,
+            lanesToCross: Int,
+            hasAddedExitLane: Boolean
+        ): Boolean {
+            if (decision == null ||
+                decision.confidence != LaneConfidence.HIGH ||
+                !decision.hasActionableLaneGuidance ||
+                decision.shouldSkipLaneChangeInstruction
+            ) {
+                return false
+            }
+            val totalLanes = decision.slots.size
+            if (totalLanes < 2 || targets.isEmpty() || targets.size >= totalLanes) return false
+            return hasAddedExitLane || targets.size <= totalLanes / 2 || lanesToCross >= 2
+        }
+    }
+}

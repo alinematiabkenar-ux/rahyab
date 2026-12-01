@@ -155,7 +155,7 @@ internal fun RahYabViewModel.evaluateTurnFocusImpl(
                 val cur = _navigationState.value
                 val curSettings = settings.value
                 val maneuver = cur.activeTurnFocusManeuver ?: cur.currentManeuver
-                if (!isStillValid() || maneuver == null ||
+                if (!curSettings.turnFocusShortPhraseEnabled || !isStillValid() || maneuver == null ||
                     com.example.navigation.CloseTurnVoicePolicy.shouldUseShortTurnCue(cur.route, maneuver, cur.currentManeuverIndex)
                 ) {
                     null
@@ -163,20 +163,34 @@ internal fun RahYabViewModel.evaluateTurnFocusImpl(
                     val activeDecision = cur.laneDecision
                         ?.takeIf { it.maneuverIndex == maneuver.index }
                         ?: com.example.navigation.LaneGuidanceDecision.evaluate(maneuver)
-                    val surface = navigationHub.resolveActiveLaneDisplaySurface()
-                    val isDiagramVisibleOnPhone = surface == com.example.navigation.LaneDisplaySurface.PHONE_SCREEN &&
-                        cur.showLaneStrip &&
-                        activeDecision.hasActionableLaneGuidance &&
-                        activeDecision.slots.size >= 2
-                    com.example.navigation.LaneVoicePhraseResolver.resolveTurnFocusShortPhrase(
+                    val isHwyNow = cur.turnFocusIsHighway || maneuver.isHighwayRoad || maneuver.isHighwayExitOrSplit || cur.currentSpeedMps >= 20f
+                    val interSignals = cur.turnFocusFinalSignalDistanceBeforeManeuverMeters
+                        ?.takeIf { it > com.example.navigation.RouteTrafficSignalMatcher.AT_TARGET_INTERSECTION_RADIUS_METERS }
+                        ?.let { listOf(it) }
+                        .orEmpty()
+                    val mainReached = laneVoiceCueScheduler.isMainWindowReached(
+                        maneuverIndex = maneuver.index,
+                        distanceToManeuverMeters = cur.distanceToNextManeuverMeters,
+                        speedMps = cur.currentSpeedMps,
+                        isHighway = isHwyNow,
                         decision = activeDecision,
-                        surface = surface,
-                        isDiagramVisibleOnActiveDisplay = isDiagramVisibleOnPhone,
-                        highlightColor = curSettings.laneHighlightColor,
-                        isCarHostColorControlled = navigationHub.isCarSessionActive,
-                        shortPhraseEnabled = curSettings.turnFocusShortPhraseEnabled,
-                        language = curSettings.language
+                        assumedLane = currentAssumedLane,
+                        intermediateIntersectionDistancesBeforeManeuverMeters = interSignals
                     )
+                    if (!mainReached) {
+                        null
+                    } else {
+                        val phrase = com.example.navigation.LaneVoiceCueBuilder.buildStandaloneCue(
+                            decision = activeDecision,
+                            maneuverType = maneuver.type,
+                            language = curSettings.language,
+                            assumedLane = currentAssumedLane
+                        )
+                        if (!phrase.isNullOrBlank()) {
+                            laneVoiceCueScheduler.markMainSpokenExternally(maneuver.index, phrase, System.currentTimeMillis())
+                        }
+                        phrase
+                    }
                 }
             }
             voiceManager.playTurnFocusBeeps(

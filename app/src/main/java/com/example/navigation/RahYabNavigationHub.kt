@@ -51,7 +51,7 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
     @Volatile
     private var phoneDelegate: PhoneNavigationDelegate? = null
     private val headlessController = NavigationSessionController()
-    private val headlessTurnFocusTracker = TurnFocusSessionTracker()
+    private val headlessLaneVoice = HeadlessLaneVoiceCoordinator()
     private var headlessGpsJob: Job? = null
     private var headlessSimJob: Job? = null
     private var headlessArrivalJob: Job? = null
@@ -179,7 +179,7 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
             val s = currentSettings()
             val shouldSim = forceSimulate ?: s.simulateDriveEnabled
             stopHeadlessLoops()
-            headlessController.reset(); headlessTurnFocusTracker.reset()
+            headlessController.reset(); headlessLaneVoice.reset()
             headlessHpmsFallbackCache.reset()
             app.voiceGuidanceManager.setPersianVoiceMode(s.persianVoiceMode)
             app.voiceGuidanceManager.setLanguage(s.language)
@@ -254,7 +254,7 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
             return
         }
         app.locationTracker.setNavigationMode(false)
-        headlessController.reset(); headlessTurnFocusTracker.reset()
+        headlessController.reset(); headlessLaneVoice.reset()
         stateStore.clearSession()
         NavigationForegroundService.stop(app)
         hubScope.launch { app.packManager.applyPendingSwapsIfIdle() }
@@ -371,21 +371,8 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
     ) {
         val prev = navigationState.value
         val wasArrived = prev.hasArrived
-        val focused = headlessTurnFocusTracker.applyToState(
-            state, speedMps = state.currentSpeedMps, settings = s, trafficSignals = headlessCachedHazards
-        )
-        val displayM = focused.displayedManeuver
-        val decision = if (focused.isNavigating && focused.effectiveTravelMode == TravelMode.DRIVE && displayM != null && displayM.lanes.isNotEmpty()) {
-            val edgeLanes = focused.route?.let { LaneGuidanceValidator.findApproachEdgeLaneCount(it, displayM) }
-            LaneGuidanceDecision.evaluate(displayM, edgeLaneCountBeforeManeuver = edgeLanes)
-        } else null
-        val enriched = focused.copy(
-            showLaneStrip = focused.showLaneStrip || LanePanelVisibilityPolicy.shouldForceLaneStripDuringFocus(focused.turnFocusActive, displayM, decision),
-            laneConfidence = decision?.confidence ?: LaneConfidence.HIGH,
-            laneConfidenceReasons = decision?.reasons.orEmpty(),
-            laneSideHint = decision?.suggestedSide,
-            laneDecision = decision
-        )
+        val focusRes = headlessLaneVoice.evaluateFocusAndLanes(state, s, headlessCachedHazards)
+        val enriched = focusRes.enrichedState
         if (prev.route?.id != enriched.route?.id || prev.currentManeuverIndex != enriched.currentManeuverIndex) {
             app.voiceGuidanceManager.cancelStaleForManeuverOrReroute(enriched.route?.id, enriched.currentManeuver?.index ?: enriched.currentManeuverIndex)
         }
@@ -406,17 +393,14 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
                 if (navigationState.value.hasArrived) stopNavigation()
             }
         } else {
-            maneuverToSpeak?.let { (m, stage) ->
-                val shortTurn = CloseTurnVoicePolicy.shouldUseShortTurnCue(enriched.route, m, enriched.currentManeuverIndex)
-                val nextFollowUp = CloseTurnVoicePolicy.filterSpokenFollowUpManeuver(enriched.route, m, enriched.currentManeuverIndex, ManeuverTimingPlanner.findBackToBackFollowUp(enriched.route, enriched.currentManeuverIndex, enriched.currentSpeedMps))
-                val rId = enriched.route?.id
-                app.voiceGuidanceManager.speakManeuver(
-                    maneuver = m, distanceMeters = enriched.distanceToNextManeuverMeters, unit = s.distanceUnit,
-                    language = s.language, announcementStage = stage, includeLaneGuidance = !shortTurn && (decision?.hasActionableLaneGuidance == true),
-                    nextManeuver = nextFollowUp, laneDecision = if (shortTurn) null else decision, routeId = rId, useShortCloseTurn = shortTurn,
-                    isStillValid = { val cur = navigationState.value; cur.isNavigating && !cur.isRerouting && cur.route?.id == rId && cur.currentManeuver?.index == m.index }
-                )
-            }
+            headlessLaneVoice.dispatchVoiceForStep(
+                enriched = enriched,
+                tfDecision = focusRes.turnFocusDecision,
+                maneuverToSpeak = maneuverToSpeak,
+                settings = s,
+                voiceManager = app.voiceGuidanceManager,
+                currentStateProvider = { navigationState.value }
+            )
             alertToSpeak?.let { alert ->
                 if (alert.kind == RoadAlertKind.SPEED_CAMERA || alert.kind == RoadAlertKind.RED_LIGHT_CAMERA) app.voiceGuidanceManager.playCameraAlertSound()
                 app.voiceGuidanceManager.speakAlert(alert, s.language, s.distanceUnit)

@@ -172,14 +172,14 @@ fun TurnFocusSettingsSection(
                     onCheckedChange = { viewModel.setTurnFocusWideHighwayEarlierEnabled(it) },
                     testTag = "switch_turn_focus_wide_highway"
                 )
-
-                FocusToggleRow(
-                    label = strings.turnFocusShortPhraseToggle,
-                    checked = settings.turnFocusShortPhraseEnabled,
-                    onCheckedChange = { viewModel.setTurnFocusShortPhraseEnabled(it) },
-                    testTag = "switch_turn_focus_short_phrase"
-                )
             }
+
+            FocusToggleRow(
+                label = strings.turnFocusShortPhraseToggle,
+                checked = settings.turnFocusShortPhraseEnabled,
+                onCheckedChange = { viewModel.setTurnFocusShortPhraseEnabled(it) },
+                testTag = "switch_turn_focus_short_phrase"
+            )
         }
     }
 }

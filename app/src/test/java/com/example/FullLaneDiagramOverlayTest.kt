@@ -58,7 +58,7 @@ class FullLaneDiagramOverlayTest {
         assertEquals(listOf(2), decision.preferredIndices)
         assertEquals("Second lane from the right.", decision.positionTextEn)
         assertEquals(
-            "Get in the blue lane.",
+            "Use the second lane from the right.",
             decision.resolveVoiceCue(
                 surface = LaneDisplaySurface.PHONE_SCREEN,
                 isDiagramVisibleOnActiveDisplay = true,

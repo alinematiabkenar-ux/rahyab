@@ -81,29 +81,12 @@ data class LaneGuidanceDecision(
         language: AppLanguage
     ): String? {
         if (shouldSkipLaneChangeInstruction) return null
-        if (!hasActionableLaneGuidance || confidence == LaneConfidence.LOW) {
-            return fallbackManeuverCue(language)
-        }
-        val targets = primaryTargetIndices
-        if (targets.isEmpty()) return fallbackManeuverCue(language)
-
-        // Two or more equally recommended lanes: always state the multi-lane choice explicitly.
-        if (targets.size >= 2) {
-            return positionText(language) ?: fallbackManeuverCue(language)
-        }
-
-        val canReferenceBlueTarget = surface == LaneDisplaySurface.PHONE_SCREEN &&
-            isDiagramVisibleOnActiveDisplay &&
-            highlightColor == LaneHighlightColor.BLUE &&
-            !isCarHostColorControlled
-
-        if (canReferenceBlueTarget) {
-            val blueCount = LaneTierPalette.countHighlightedSlots(slots, confidence)
-            return LaneVoicePhraseResolver.formatBlueLanePhrase(blueCount, language)
-        }
-
-        return formatImperativePositionCue(targets, slots.size, language)
-            ?: fallbackManeuverCue(language)
+        return LaneVoiceCueBuilder.buildStandaloneCue(
+            decision = this,
+            maneuverType = maneuverType,
+            language = language,
+            verb = LaneVoiceVerb.USE
+        )
     }
 
     companion object {
@@ -389,7 +372,7 @@ data class LaneGuidanceDecision(
             }
         }
 
-        private fun englishOrdinalCap(n: Int): String = when (n) {
+        internal fun englishOrdinalCap(n: Int): String = when (n) {
             1 -> "First"
             2 -> "Second"
             3 -> "Third"
@@ -401,14 +384,14 @@ data class LaneGuidanceDecision(
             else -> "${n}th"
         }
 
-        private fun englishCount(n: Int): String = when (n) {
+        internal fun englishCount(n: Int): String = when (n) {
             2 -> "two"
             3 -> "three"
             4 -> "four"
             else -> n.toString()
         }
 
-        private fun persianOrdinal(n: Int): String = when (n) {
+        internal fun persianOrdinal(n: Int): String = when (n) {
             1 -> "اول"
             2 -> "دوم"
             3 -> "سوم"
@@ -420,7 +403,7 @@ data class LaneGuidanceDecision(
             else -> persianNum(n)
         }
 
-        private fun persianCount(n: Int): String = when (n) {
+        internal fun persianCount(n: Int): String = when (n) {
             2 -> "دو"; 3 -> "سه"; 4 -> "چهار"; else -> persianNum(n)
         }
 

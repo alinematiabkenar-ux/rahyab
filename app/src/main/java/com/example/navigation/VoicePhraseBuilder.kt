@@ -177,18 +177,24 @@ internal object VoicePhraseBuilder {
         announcementStage: String = "",
         nextManeuver: RouteManeuver? = null,
         laneDecision: LaneGuidanceDecision? = null,
-        useShortCloseTurn: Boolean = false
+        useShortCloseTurn: Boolean = false,
+        mergedLaneSentence: String? = null
     ): String {
         if (useShortCloseTurn) {
             CloseTurnVoicePolicy.formatShortTurnPhrase(maneuver.type, language)?.let { return it }
         }
         val isFinalStage = isFinalTurnStage(announcementStage)
-        val allowLanes = includeLaneGuidance &&
-            !isFinalStage &&
-            (laneDecision == null || (laneDecision.hasActionableLaneGuidance &&
-                !laneDecision.shouldSkipLaneChangeInstruction &&
-                laneDecision.confidence != LaneConfidence.LOW))
-        val lanePhrase = if (allowLanes) buildLaneVoiceClause(maneuver.lanes, language) else null
+        val effectiveDecision = laneDecision ?: if (maneuver.lanes.isNotEmpty()) {
+            LaneGuidanceDecision.evaluate(maneuver)
+        } else null
+        val hasHighOrMedLanes = effectiveDecision != null &&
+            effectiveDecision.hasActionableLaneGuidance &&
+            !effectiveDecision.shouldSkipLaneChangeInstruction &&
+            effectiveDecision.confidence != LaneConfidence.LOW
+        val allowEmbeddedClause = includeLaneGuidance && !isFinalStage && mergedLaneSentence.isNullOrBlank() && hasHighOrMedLanes
+        val lanePhrase = if (allowEmbeddedClause) {
+            LaneVoiceCueBuilder.buildEmbeddedClause(effectiveDecision, language)
+        } else null
 
         val scheduledPrimary = if (announcementStage.isNotEmpty()) {
             ApproachVoicePhraseFormatter.formatStagePhrase(
@@ -217,12 +223,25 @@ internal object VoicePhraseBuilder {
                 )
             }
         }
+        val withMergedOrLowHint = when {
+            !mergedLaneSentence.isNullOrBlank() ->
+                LaneVoiceCueBuilder.appendLaneCueToInstruction(primary, mergedLaneSentence, language)
+            includeLaneGuidance && !isFinalStage && lanePhrase == null &&
+                effectiveDecision != null &&
+                !effectiveDecision.shouldSkipLaneChangeInstruction &&
+                (effectiveDecision.confidence == LaneConfidence.LOW ||
+                    (hasHighOrMedLanes && LaneVoiceCueBuilder.resolveUsableTargetIndices(effectiveDecision).size >= 3)) -> {
+                val sideHint = LaneVoiceCueBuilder.buildLowConfidenceSideHint(effectiveDecision, maneuver.type, language)
+                LaneVoiceCueBuilder.appendLaneCueToInstruction(primary, sideHint, language)
+            }
+            else -> primary
+        }
         val followUpClause = nextManeuver?.let { buildBackToBackClause(it, language) }
         return if (!followUpClause.isNullOrBlank()) {
-            val base = primary.trimEnd('.', '۔')
+            val base = withMergedOrLowHint.trimEnd('.', '۔')
             if (language == AppLanguage.PERSIAN) "$base، $followUpClause." else "$base, $followUpClause."
         } else {
-            primary
+            withMergedOrLowHint
         }
     }
 
@@ -368,69 +387,27 @@ internal object VoicePhraseBuilder {
         else -> "${n}th"
     }
 
-    fun buildLaneVoiceClause(lanes: List<LaneInfo>, language: AppLanguage): String? {
+    fun buildLaneVoiceClause(
+        lanes: List<LaneInfo>,
+        language: AppLanguage,
+        maneuverType: ManeuverType = ManeuverType.STRAIGHT
+    ): String? {
         if (lanes.size < 2) return null
-        val activeIndices = lanes.mapIndexedNotNull { idx, lane ->
-            if (lane.highlightTier == LaneHighlightTier.ACTIVE) idx else null
-        }.ifEmpty {
-            lanes.mapIndexedNotNull { idx, lane -> if (lane.isRecommended) idx else null }
-        }
-        if (activeIndices.isEmpty() || activeIndices.size == lanes.size) return null
-
-        val count = activeIndices.size
-        val fromRight = activeIndices.last() == lanes.lastIndex
-        val fromLeft = activeIndices.first() == 0
-
-        if (count == 1 && !fromRight && !fromLeft && lanes.size >= 4) {
-            val idx = activeIndices.first()
-            val posFromLeft = idx + 1
-            val posFromRight = lanes.size - idx
-            return if (posFromRight <= posFromLeft) {
-                if (language == AppLanguage.PERSIAN) "خط ${persianLaneOrdinal(posFromRight)} از سمت راست"
-                else "the ${englishOrdinal(posFromRight)} lane from the right"
-            } else {
-                if (language == AppLanguage.PERSIAN) "خط ${persianLaneOrdinal(posFromLeft)} از سمت چپ"
-                else "the ${englishOrdinal(posFromLeft)} lane from the left"
-            }
-        }
-
-        return if (language == AppLanguage.PERSIAN) {
-            val countWord = when (count) {
-                1 -> "خط"
-                2 -> "دو خط"
-                3 -> "سه خط"
-                else -> "$count خط"
-            }
-            when {
-                fromRight -> "$countWord سمت راست"
-                fromLeft -> "$countWord سمت چپ"
-                else -> "$countWord میانی"
-            }
-        } else {
-            val countWord = when (count) {
-                1 -> "lane"
-                2 -> "two lanes"
-                3 -> "three lanes"
-                else -> "$count lanes"
-            }
-            when {
-                fromRight && count == 1 -> "the right lane"
-                fromRight -> "the right $countWord"
-                fromLeft && count == 1 -> "the left lane"
-                fromLeft -> "the left $countWord"
-                count == 1 -> "the middle lane"
-                else -> "the middle $countWord"
-            }
-        }
-    }
-
-    private fun persianLaneOrdinal(n: Int): String = when (n) {
-        1 -> "اول"
-        2 -> "دوم"
-        3 -> "سوم"
-        4 -> "چهارم"
-        5 -> "پنجم"
-        else -> "${n}م"
+        val synthetic = RouteManeuver(
+            index = 0,
+            type = maneuverType,
+            instructionEn = "",
+            streetNames = emptyList(),
+            lengthMeters = 300.0,
+            timeSeconds = 20.0,
+            beginShapeIndex = 0,
+            endShapeIndex = 1,
+            lat = 0.0,
+            lon = 0.0,
+            lanes = lanes,
+            laneSource = LaneSource.DIRECT
+        )
+        return LaneVoiceCueBuilder.buildEmbeddedClause(LaneGuidanceDecision.evaluate(synthetic), language)
     }
 
     fun formatSpokenDistance(meters: Double, unit: DistanceUnit, language: AppLanguage): String =

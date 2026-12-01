@@ -82,6 +82,9 @@ private fun RahYabViewModel.switchActiveNavigationRouteImpl(newRoute: OfflineRou
     val s = settings.value
     navController.reset()
     hpmsFallbackCache.reset()
+    assumedLaneTracker.reset()
+    currentAssumedLane = com.example.navigation.AssumedLane.UNKNOWN
+    laneVoiceCueScheduler.reset()
     resetTurnFocusImpl()
     invalidatePendingCameraCommandsImpl()
     speedLimitDropTracker.reset()
@@ -148,6 +151,9 @@ internal fun RahYabViewModel.startNavigationImpl(forceSimulate: Boolean? = null)
     speedBumpEvaluator.reset()
     trafficLightVoiceEvaluator.reset()
     laneChangeCueTracker.reset()
+    assumedLaneTracker.reset()
+    currentAssumedLane = com.example.navigation.AssumedLane.UNKNOWN
+    laneVoiceCueScheduler.reset()
     resetTurnFocusImpl()
     invalidatePendingCameraCommandsImpl()
     speedLimitDropTracker.reset()
@@ -318,6 +324,9 @@ internal fun RahYabViewModel.stopNavigationImpl() {
     }
     locationTracker.setNavigationMode(false)
     compassTracker.setNavigationMode(false)
+    assumedLaneTracker.reset()
+    currentAssumedLane = com.example.navigation.AssumedLane.UNKNOWN
+    laneVoiceCueScheduler.reset()
     _navigationState.value = ActiveNavigationState()
     navController.reset()
     hpmsFallbackCache.reset()

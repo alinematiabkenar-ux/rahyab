@@ -585,7 +585,8 @@ fun RahYabAppRoot(viewModel: RahYabViewModel) {
                                             navController.navigate(RahYabRoutes.ROUTE_DIAGNOSTICS) {
                                                 launchSingleTop = true
                                             }
-                                        }
+                                        },
+                                        onNavigateToDrive = { navigateTab(RahYabRoutes.ROUTE_DRIVE) }
                                     )
                                 }
                                 composable(RahYabRoutes.ROUTE_DIAGNOSTICS) {

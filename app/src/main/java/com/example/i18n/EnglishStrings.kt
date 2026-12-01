@@ -485,8 +485,8 @@ object EnglishStrings : AppStrings {
     override val turnFocusCityDistanceLabel = "City distance"
     override val turnFocusHighwayDistanceLabel = "Highway distance"
     override val turnFocusWideHighwayToggle = "Start earlier on wide highways"
-    override val turnFocusShortPhraseToggle = "Short phrase after beeps"
-    override val turnFocusShortPhraseSpoken = "Get in the blue lane"
+    override val turnFocusShortPhraseToggle = "Spoken lane instructions"
+    override val turnFocusShortPhraseSpoken = "Use the right lane"
     // S1: Simulator speed buttons
     override val simSpeedDecreaseDesc = "Decrease simulation speed"
     override val simSpeedIncreaseDesc = "Increase simulation speed"
@@ -552,4 +552,11 @@ object EnglishStrings : AppStrings {
     override val googleMapsLiveTimeoutError = "Live Google Maps request timed out. Please try again."
     override val googleMapsLiveEmptyError = "No live Google Maps information was returned."
     override val googleMapsLiveRouteAction = "Route"
+    // V6: 4-Lane Demo (2 Blue + HOV)
+    override val simFourLaneTwoBlueHovTitle = "4-Lane Demo (2 Blue + HOV)"
+    override val simFourLaneTwoBlueHovButton = "Run 4-Lane Demo"
+    // S7: Lane voice log diagnostics
+    override val diagSectionLaneVoiceLog = "Lane voice log"
+    override val diagNoLaneVoiceLogs = "No spoken lane instructions logged yet"
+    override val diagLaneVoiceLogCopied = "Lane voice log copied"
 }

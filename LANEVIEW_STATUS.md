@@ -7,9 +7,9 @@
 - [x] V3 — DONE: Top lane panel (`LanePanelVisibilityPolicy`, `FullLaneDiagramOverlay`, `FullLaneDiagramParts`, `TurnByTurnTopHud`, `DriveTopOverlay`, `RahYabViewModelTurnFocus`, `RahYabViewModelNavigationStep`, `TurnFocusSessionTracker`, `RahYabNavigationHub`): full Turn Focus window & lane-strip-only 600 m window for >= 2 lanes including LOW confidence (all lanes/arrows rendered with zero blue fill + side-hint footer), ~26% portrait height (114 dp boxes) / ~38% landscape width cap, distance countdown + exit badge + street label header, replaces small lane banner, keeps compact mode with Junction View using V1 tiers, keeps wrong-lane & wrong-exit buttons reachable
 - [x] V4 — DONE: Android Auto (`CarLaneBitmapRenderer` V1 tiers w/ `STRONG`/`LIGHT`/`ASPHALT`/`RESTRICTED` diamond, new `CarLanePanelBitmapRenderer` 500x260 px bitmap wired in `CarNavigationScreen` via `RoutingInfo.setJunctionImage` during Turn Focus when no highway Junction View is active, and car map overlay V2 design via `CarMapStyleHelper` + `RouteOverlaySplitter`)
 - [x] V5 — SUPERSEDED by LANEVOICE (blue-lane phrase superseded by spoken lane position instructions in LANEVOICE S1–S5)
-- [ ] V6 — TODO: Simulation (I-5 & Eugene city show panel + new overlay; add 4-lane demo scenario with 2 adjacent blue lanes ACTIVE + VALID and 1 HOV restricted lane)
-- [ ] V7 — TODO: Unit tests for V1–V5 (tiers, 1.5x width scaling & arrows in every lane, route split/hidden in overlay segment, panel visibility for city 3-lane turn, highway exit & LOW confidence, car lanes bitmap tiers, V5 phrase choice)
-- [ ] FINAL — TODO: All unit tests pass, APK builds with zero errors, mark all DONE
+- [x] V6 — DONE: Simulation (`LaneDemoScenarios.buildFourLaneTwoBlueWithHovRoute`, `RahYabViewModelSimulation.startFourLaneTwoBlueHovDemoImpl`, `SettingsAndAboutScreen` 1-tap launch button + EN/FA strings; I-5 & Eugene city simulation lane enrichment verified intact)
+- [x] V7 — DONE: `LaneViewRedesignTest.kt` (Robolectric native graphics) covering V1 tiers, V2 1.5x width scaling & arrows in every lane & route split/hide & LOW confidence & 250 m/500 m uncertain draw cap, V3 top panel visibility & landscape/portrait sizing, V4 CarLaneBitmapRenderer & CarLanePanelBitmapRenderer pixel-level tier verification, and V6 4-lane 2-blue + HOV demo
+- [x] FINAL — DONE: All 21 unit test suites pass (`BUILD SUCCESSFUL`) and APK builds with zero errors (V5 superseded by LANEVOICE)
 
 ---
 

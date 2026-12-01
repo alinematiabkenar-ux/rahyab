@@ -88,6 +88,7 @@ import com.example.ui.theme.AlertRed
 fun SettingsScreen(
     viewModel: RahYabViewModel,
     onOpenDiagnostics: () -> Unit = {},
+    onNavigateToDrive: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -1014,6 +1015,29 @@ fun SettingsScreen(
                             onCheckedChange = { viewModel.setSimulateDriveEnabled(it) },
                             modifier = Modifier.testTag("switch_simulate_drive")
                         )
+                    }
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = strings.simFourLaneTwoBlueHovTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f).padding(end = 12.dp)
+                        )
+                        Button(
+                            onClick = {
+                                viewModel.startFourLaneTwoBlueHovDemo()
+                                onNavigateToDrive()
+                            },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("run_four_lane_two_blue_hov_demo_button")
+                        ) {
+                            Text(strings.simFourLaneTwoBlueHovButton)
+                        }
                     }
                 }
             }

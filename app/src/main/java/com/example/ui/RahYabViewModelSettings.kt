@@ -85,7 +85,8 @@ internal fun RahYabViewModel.evaluateLaneChangeCueImpl(
     maneuverToSpeak: Pair<com.example.navigation.RouteManeuver, String>?
 ): Boolean {
     val s = settings.value
-    // F3: Single beep source — suppress old lane-change beeps, "Change lanes now", and last-chance beep when Turn Focus is ON
+    // S5: When Turn Focus is ON, suppress ONLY legacy lane-change beeps (Turn Focus 3 beeps are the
+    // single beep source). Spoken lane voice is NOT suppressed — it runs via evaluateScheduledLaneVoiceImpl.
     if (s.turnFocusModeEnabled) return false
     val maneuver = state.currentManeuver ?: return false
     if (state.laneDecision?.hasActionableLaneGuidance != true) return false
@@ -99,6 +100,22 @@ internal fun RahYabViewModel.evaluateLaneChangeCueImpl(
         lastChanceEnabled = s.lastChanceBeepEnabled
     ) ?: return false
 
+    // When "Spoken lane instructions" is OFF, do not speak any lane words (beeps only).
+    if (!s.turnFocusShortPhraseEnabled) {
+        if (event.kind == com.example.navigation.LaneChangeCueKind.LAST_CHANCE) {
+            voiceManager.playLaneChangeCue(
+                event = event,
+                maneuver = maneuver,
+                distanceMeters = state.distanceToNextManeuverMeters,
+                unit = s.distanceUnit,
+                language = s.language,
+                routeId = state.route?.id,
+                laneDecision = null
+            )
+        }
+        return false
+    }
+
     val isHalfMileStage = maneuverToSpeak != null && (
         maneuverToSpeak.second == com.example.navigation.NavigationSessionController.STAGE_HW_500M ||
             maneuverToSpeak.second == com.example.navigation.NavigationSessionController.STAGE_HW_HALF_MI ||
@@ -111,6 +128,13 @@ internal fun RahYabViewModel.evaluateLaneChangeCueImpl(
     }
     val expectedRouteId = state.route?.id
     val expectedManeuverIdx = maneuver.index
+    val verb = state.laneDecision?.let { dec ->
+        com.example.navigation.AssumedLaneTracker.resolveVerb(
+            assumedLane = currentAssumedLane,
+            targetIndices = com.example.navigation.LaneVoiceCueBuilder.resolveUsableTargetIndices(dec),
+            totalLanes = dec.slots.size
+        )
+    } ?: com.example.navigation.LaneVoiceVerb.USE
     val spoken = voiceManager.playLaneChangeCue(
         event = effectiveEvent,
         maneuver = maneuver,
@@ -123,8 +147,13 @@ internal fun RahYabViewModel.evaluateLaneChangeCueImpl(
             cur.isNavigating && !cur.isRerouting && !cur.isOffRoute &&
                 cur.route?.id == expectedRouteId &&
                 cur.currentManeuver?.index == expectedManeuverIdx
-        }
+        },
+        laneDecision = state.laneDecision,
+        verb = verb
     )
+    if (spoken.isNotBlank() && effectiveEvent.kind == com.example.navigation.LaneChangeCueKind.PRIMARY) {
+        laneVoiceCueScheduler.markMainSpokenExternally(maneuver.index, spoken, System.currentTimeMillis())
+    }
     _navigationState.value = _navigationState.value.copy(
         laneChangeCueManeuverIndex = effectiveEvent.maneuverIndex,
         laneChangeCuePulseAtMs = System.currentTimeMillis(),

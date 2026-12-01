@@ -270,6 +270,26 @@ internal fun RahYabViewModel.setSimulateDriveEnabledImpl(enabled: Boolean) {
     }
 }
 
+internal fun RahYabViewModel.startFourLaneTwoBlueHovDemoImpl() {
+    val route = com.example.navigation.LaneDemoScenarios.buildFourLaneTwoBlueWithHovRoute()
+    _selectedTravelMode.value = com.example.navigation.TravelMode.DRIVE
+    _candidateRoutes.value = listOf(route)
+    _selectedRouteIndex.value = 0
+    _simulationSpeedMultiplier.value = 1
+    viewModelScope.launch { prefs.setSimulateDriveEnabled(true) }
+    val startLoc = route.shape.first()
+    _navigationState.value = com.example.navigation.ActiveNavigationState(
+        isNavigating = true,
+        isSimulatingDrive = true,
+        route = route,
+        destinationName = "I-105 W / Eugene (4-Lane Demo)",
+        destinationAddress = "I-5 North Exit 194B",
+        snappedLocation = startLoc,
+        travelMode = com.example.navigation.TravelMode.DRIVE
+    )
+    startSimulationOnActiveRouteImpl()
+}
+
 /**
  * L6 & F9: Simulation-only lane enrichment for BOTH highway exits/ramps (e.g., I-5 Eugene/Springfield)
  * AND city left/right turns (e.g., Eugene city streets) when a maneuver lacks OSM turn:lanes metadata,

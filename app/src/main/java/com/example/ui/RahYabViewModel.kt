@@ -81,6 +81,9 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     )
     internal val navController = NavigationSessionController()
     internal val cameraFollowController = CameraFollowController()
+    internal val assumedLaneTracker = com.example.navigation.AssumedLaneTracker()
+    internal var currentAssumedLane: com.example.navigation.AssumedLane = com.example.navigation.AssumedLane.UNKNOWN
+    internal val laneVoiceCueScheduler = com.example.navigation.LaneVoiceCueScheduler()
 
     val settings: StateFlow<UserSettings> = prefs.settingsFlow.stateIn(
         scope = viewModelScope,
@@ -398,6 +401,7 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
 
     // --- PARKED CAR & WALK TO CAR (F4) ---
     fun parkCarHereManually() = parkCarHereManuallyImpl()
+    fun startFourLaneTwoBlueHovDemo() = startFourLaneTwoBlueHovDemoImpl()
     fun updateParkedCarNote(note: String) = updateParkedCarNoteImpl(note)
     fun clearParkedCar() = clearParkedCarImpl()
     fun startWalkToCar() = startWalkToCarImpl()

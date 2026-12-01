@@ -485,8 +485,8 @@ object PersianStrings : AppStrings {
     override val turnFocusCityDistanceLabel = "فاصله در شهر"
     override val turnFocusHighwayDistanceLabel = "فاصله در بزرگراه"
     override val turnFocusWideHighwayToggle = "شروع زودتر در بزرگراههای عریض"
-    override val turnFocusShortPhraseToggle = "جملهٔ کوتاه بعد از بوق"
-    override val turnFocusShortPhraseSpoken = "به خط آبی بروید"
+    override val turnFocusShortPhraseToggle = "اعلام صوتی خطوط"
+    override val turnFocusShortPhraseSpoken = "از خط سمت راست بروید"
     // S1: Simulator speed buttons
     override val simSpeedDecreaseDesc = "کاهش سرعت شبیه‌سازی"
     override val simSpeedIncreaseDesc = "افزایش سرعت شبیه‌سازی"
@@ -552,4 +552,11 @@ object PersianStrings : AppStrings {
     override val googleMapsLiveTimeoutError = "زمان پاسخ‌دهی گوگل مپ زنده به پایان رسید. دوباره تلاش کنید."
     override val googleMapsLiveEmptyError = "اطلاعات زنده‌ای از گوگل مپ دریافت نشد."
     override val googleMapsLiveRouteAction = "مسیریابی"
+    // V6: 4-Lane Demo (2 Blue + HOV)
+    override val simFourLaneTwoBlueHovTitle = "دموی ۴ خط (۲ خط آبی + HOV)"
+    override val simFourLaneTwoBlueHovButton = "اجرای دموی ۴ خط"
+    // S7: Lane voice log diagnostics
+    override val diagSectionLaneVoiceLog = "گزارش اعلام صوتی خطوط"
+    override val diagNoLaneVoiceLogs = "هنوز اعلام صوتی خطی ثبت نشده است"
+    override val diagLaneVoiceLogCopied = "گزارش اعلام صوتی خطوط کپی شد"
 }

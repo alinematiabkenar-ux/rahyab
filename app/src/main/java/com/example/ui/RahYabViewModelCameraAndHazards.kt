@@ -35,6 +35,7 @@ internal fun RahYabViewModel.initializeViewModel() {
         prefs.runOneTimeBuiltInVoiceMigrationIfNeeded()
         prefs.runOneTimeLaneColorMigrationIfNeeded()
         prefs.runOneTimeTurnFocusDistanceMigrationIfNeeded()
+        prefs.runOneTimeSpokenLaneMigrationIfNeeded()
         packManager.applyPendingSwapsIfIdle()
         packManager.auditInstalledPacks()
     }

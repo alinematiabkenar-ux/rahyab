@@ -105,6 +105,8 @@ class UserPreferencesRepository(private val context: Context) {
         val KEY_TURN_FOCUS_HIGHWAY_DIST = intPreferencesKey("turn_focus_highway_distance_m")
         val KEY_TURN_FOCUS_WIDE_HIGHWAY = booleanPreferencesKey("turn_focus_wide_highway_earlier")
         val KEY_TURN_FOCUS_SHORT_PHRASE = booleanPreferencesKey("turn_focus_short_phrase_enabled")
+        val KEY_SPOKEN_LANE_MIGRATED_V54 = booleanPreferencesKey("spoken_lane_migrated_v54")
+        val KEY_SPOKEN_LANE_USER_MODIFIED = booleanPreferencesKey("spoken_lane_instructions_user_modified")
 
         /**
          * Preserves any existing supported city Turn Focus distance (including legacy 500 m saved
@@ -135,6 +137,19 @@ class UserPreferencesRepository(private val context: Context) {
             return LaneHighlightColor.fromCode(storedCode)
         }
 
+        /**
+         * S5: One-time migration turning "Spoken lane instructions" ON by default while preserving
+         * any explicit user choice made after the migration (or explicit OFF toggle).
+         */
+        fun resolveMigratedSpokenLaneInstructions(
+            storedValue: Boolean?,
+            migratedToV54: Boolean,
+            userModified: Boolean
+        ): Boolean {
+            if (!migratedToV54 && !userModified) return true
+            return storedValue ?: true
+        }
+
         fun mapPreferencesToSettings(prefs: Preferences): UserSettings {
             val defaultMode = TravelMode.fromCode(prefs[Keys.DEFAULT_TRAVEL_MODE])
             return UserSettings(
@@ -161,7 +176,11 @@ class UserPreferencesRepository(private val context: Context) {
                 ),
                 turnFocusHighwayDistanceMeters = (prefs[KEY_TURN_FOCUS_HIGHWAY_DIST] ?: 1000).coerceIn(500, 1500),
                 turnFocusWideHighwayEarlierEnabled = prefs[KEY_TURN_FOCUS_WIDE_HIGHWAY] ?: true,
-                turnFocusShortPhraseEnabled = prefs[KEY_TURN_FOCUS_SHORT_PHRASE] ?: false,
+                turnFocusShortPhraseEnabled = resolveMigratedSpokenLaneInstructions(
+                    storedValue = prefs[KEY_TURN_FOCUS_SHORT_PHRASE],
+                    migratedToV54 = prefs[KEY_SPOKEN_LANE_MIGRATED_V54] ?: false,
+                    userModified = prefs[KEY_SPOKEN_LANE_USER_MODIFIED] ?: false
+                ),
                 laneChangeBeepsEnabled = prefs[KEY_LANE_CHANGE_BEEPS] ?: true,
                 laneChangeTiming = LaneChangeTiming.fromCode(prefs[KEY_LANE_CHANGE_TIMING]),
                 lastChanceBeepEnabled = prefs[KEY_LAST_CHANCE_BEEP] ?: true,
@@ -261,6 +280,17 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun runOneTimeSpokenLaneMigrationIfNeeded() {
+        context.rahYabDataStore.edit { prefs ->
+            if (prefs[KEY_SPOKEN_LANE_MIGRATED_V54] == true) return@edit
+            val userModified = prefs[KEY_SPOKEN_LANE_USER_MODIFIED] == true
+            if (!userModified) {
+                prefs[KEY_TURN_FOCUS_SHORT_PHRASE] = true
+            }
+            prefs[KEY_SPOKEN_LANE_MIGRATED_V54] = true
+        }
+    }
+
     /**
      * Migrates any legacy saved `builtin_offline` Persian voice selection to `system_tts`
      * while preserving the user's selected app language and any explicit `english_voice` choice.
@@ -292,7 +322,13 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
     suspend fun setTurnFocusWideHighwayEarlierEnabled(enabled: Boolean) { context.rahYabDataStore.edit { it[KEY_TURN_FOCUS_WIDE_HIGHWAY] = enabled } }
-    suspend fun setTurnFocusShortPhraseEnabled(enabled: Boolean) { context.rahYabDataStore.edit { it[KEY_TURN_FOCUS_SHORT_PHRASE] = enabled } }
+    suspend fun setTurnFocusShortPhraseEnabled(enabled: Boolean) {
+        context.rahYabDataStore.edit {
+            it[KEY_TURN_FOCUS_SHORT_PHRASE] = enabled
+            it[KEY_SPOKEN_LANE_USER_MODIFIED] = true
+            it[KEY_SPOKEN_LANE_MIGRATED_V54] = true
+        }
+    }
     suspend fun setLaneChangeBeepsEnabled(enabled: Boolean) { context.rahYabDataStore.edit { it[KEY_LANE_CHANGE_BEEPS] = enabled } }
     suspend fun setLaneChangeTiming(timing: LaneChangeTiming) { context.rahYabDataStore.edit { it[KEY_LANE_CHANGE_TIMING] = timing.code } }
     suspend fun setLastChanceBeepEnabled(enabled: Boolean) { context.rahYabDataStore.edit { it[KEY_LAST_CHANCE_BEEP] = enabled } }

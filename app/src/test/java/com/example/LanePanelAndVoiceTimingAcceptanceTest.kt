@@ -273,7 +273,8 @@ class LanePanelAndVoiceTimingAcceptanceTest {
             onAllBeepsFinished = {}
         )
         shadowOf(Looper.getMainLooper()).idleFor(TurnFocusAudioPlayer.TOTAL_DURATION_MS + 400L, TimeUnit.MILLISECONDS)
-        assertEquals("Get in the blue lane.", capturedCue)
+        assertEquals("Use the second lane from the right.", capturedCue)
+        assertFalse("Voice must never say blue", capturedCue.orEmpty().contains("blue", ignoreCase = true))
         assertTrue("Dedicated lane panel must already be visible when speech starts", panelShownBeforeSpeech)
         voice.shutdown()
 
@@ -395,7 +396,7 @@ class LanePanelAndVoiceTimingAcceptanceTest {
         val decision = LaneGuidanceDecision.evaluate(maneuver, edgeLaneCountBeforeManeuver = 4)
 
         assertEquals(
-            "به خط آبی بروید.",
+            "از خط دوم از راست بروید.",
             decision.resolveVoiceCue(
                 surface = LaneDisplaySurface.PHONE_SCREEN,
                 isDiagramVisibleOnActiveDisplay = true,
@@ -405,7 +406,7 @@ class LanePanelAndVoiceTimingAcceptanceTest {
             )
         )
         assertEquals(
-            "از خط دوم از سمت راست استفاده کنید.",
+            "از خط دوم از راست بروید.",
             decision.resolveVoiceCue(
                 surface = LaneDisplaySurface.ANDROID_AUTO,
                 isDiagramVisibleOnActiveDisplay = true,
@@ -681,7 +682,7 @@ class LanePanelAndVoiceTimingAcceptanceTest {
             isCarHostColorControlled = false,
             language = AppLanguage.ENGLISH
         )
-        assertEquals("Turn right on Oak Street.", missingCue)
+        assertEquals("Keep right.", missingCue)
         assertFalse(missingCue.orEmpty().contains("lane", ignoreCase = true))
 
         // 2. Two equally recommended lanes -> both highlighted + matching voice guidance
@@ -714,7 +715,7 @@ class LanePanelAndVoiceTimingAcceptanceTest {
             isCarHostColorControlled = false,
             language = AppLanguage.ENGLISH
         )
-        assertEquals("Use either of the two right lanes.", twoTargetCue)
+        assertEquals("Use the right two lanes.", twoTargetCue)
 
         composeRule.setContent {
             RahYabTheme(darkTheme = true) {

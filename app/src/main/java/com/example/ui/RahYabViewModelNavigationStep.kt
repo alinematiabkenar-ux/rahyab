@@ -101,6 +101,22 @@ internal fun RahYabViewModel.applyNavigationStepResultImpl(
         validatedState
     }
     _navigationState.value = effectiveState
+    val curMForLane = effectiveState.currentManeuver
+    val isHighwayNow = isDriveMode && (curMForLane?.isHighwayRoad == true || curMForLane?.isHighwayExitOrSplit == true || speedMps >= 20f)
+    currentAssumedLane = if (isDriveMode) {
+        assumedLaneTracker.updateFromNavigationStep(
+            route = effectiveState.route,
+            currentManeuverIndex = effectiveState.currentManeuverIndex,
+            snappedShapeIndex = effectiveState.snappedShapeIndex,
+            snappedLocation = effectiveState.snappedLocation,
+            currentDecision = effectiveState.laneDecision,
+            isHighway = isHighwayNow,
+            isOffRoute = effectiveState.isOffRoute,
+            isRerouting = effectiveState.isRerouting
+        )
+    } else {
+        com.example.navigation.AssumedLane.UNKNOWN
+    }
     if (prevNav.route?.id != effectiveState.route?.id ||
         prevNav.currentManeuverIndex != effectiveState.currentManeuverIndex ||
         (effectiveState.isOffRoute && !prevNav.isOffRoute)
@@ -189,6 +205,9 @@ internal fun RahYabViewModel.applyNavigationStepResultImpl(
         } else {
             false
         }
+        val mergedLaneSentence = if (isDriveMode && !mergedWithLaneCue) {
+            evaluateScheduledLaneVoiceImpl(effectiveState, speedMps, maneuverToSpeak)
+        } else null
         if (!mergedWithLaneCue) {
             maneuverToSpeak?.let { (maneuver, stage) ->
                 val useShortCloseTurn = com.example.navigation.CloseTurnVoicePolicy.shouldUseShortTurnCue(
@@ -216,7 +235,7 @@ internal fun RahYabViewModel.applyNavigationStepResultImpl(
                     unit = s.distanceUnit,
                     language = s.language,
                     announcementStage = stage,
-                    includeLaneGuidance = !useShortCloseTurn && isDriveMode && (activeDecision?.hasActionableLaneGuidance == true),
+                    includeLaneGuidance = !useShortCloseTurn && isDriveMode && s.turnFocusShortPhraseEnabled,
                     nextManeuver = backToBackNext,
                     laneDecision = activeDecision,
                     routeId = expectedRouteId,
@@ -226,7 +245,8 @@ internal fun RahYabViewModel.applyNavigationStepResultImpl(
                         cur.isNavigating && !cur.isRerouting && !cur.hasArrived &&
                             cur.route?.id == expectedRouteId &&
                             cur.currentManeuver?.index == maneuver.index
-                    }
+                    },
+                    mergedLaneSentence = mergedLaneSentence
                 )
                 _navigationState.value = _navigationState.value.copy(lastSpokenInstruction = spoken)
             }
@@ -372,6 +392,9 @@ internal fun RahYabViewModel.triggerAutomaticRerouteImpl(fix: GpsFix) {
             navController.reset()
             trafficLightVoiceEvaluator.reset()
             laneChangeCueTracker.reset()
+            laneVoiceCueScheduler.reset()
+            assumedLaneTracker.onReroute()
+            currentAssumedLane = com.example.navigation.AssumedLane.UNKNOWN
             resetTurnFocusImpl()
             invalidatePendingCameraCommandsImpl()
             speedLimitDropTracker.reset()

@@ -242,7 +242,7 @@ class FocusAndAutoUnitTest {
         val defaults = UserSettings()
         assertTrue(defaults.turnFocusModeEnabled)
         assertTrue(defaults.turnFocusBeepsEnabled)
-        assertFalse(defaults.turnFocusShortPhraseEnabled)
+        assertTrue(defaults.turnFocusShortPhraseEnabled)
         assertEquals(1000, defaults.turnFocusCityDistanceMeters)
         assertEquals(1000, defaults.turnFocusHighwayDistanceMeters)
         assertTrue(defaults.turnFocusWideHighwayEarlierEnabled)

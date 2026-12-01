@@ -601,6 +601,13 @@ interface AppStrings {
     val googleMapsLiveTimeoutError: String
     val googleMapsLiveEmptyError: String
     val googleMapsLiveRouteAction: String
+    // V6: 4-Lane Demo (2 Blue + HOV)
+    val simFourLaneTwoBlueHovTitle: String
+    val simFourLaneTwoBlueHovButton: String
+    // S7: Lane voice log diagnostics
+    val diagSectionLaneVoiceLog: String
+    val diagNoLaneVoiceLogs: String
+    val diagLaneVoiceLogCopied: String
 }
 
 val LocalAppStrings = compositionLocalOf<AppStrings> { EnglishStrings }

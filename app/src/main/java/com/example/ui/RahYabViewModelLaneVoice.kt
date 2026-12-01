@@ -1,0 +1,92 @@
+package com.example.ui
+
+import com.example.navigation.ActiveNavigationState
+import com.example.navigation.CloseTurnVoicePolicy
+import com.example.navigation.LaneGuidancePrecisionHelper
+import com.example.navigation.LaneVoiceCueScheduler
+import com.example.navigation.LaneVoiceStepInput
+import com.example.navigation.RouteManeuver
+import com.example.navigation.RouteTrafficSignalMatcher
+import com.example.navigation.ScheduledLaneCueKind
+import com.example.navigation.SpeechContextTag
+
+/**
+ * S4: Evaluates [LaneVoiceCueScheduler] for the phone ViewModel navigation loop.
+ * Returns a merged lane sentence if MAIN should be merged into [maneuverToSpeak],
+ * or speaks a separate MAIN / HIGH-only REMINDER cue via [VoiceGuidanceManager.speakScheduledLaneCue].
+ */
+internal fun RahYabViewModel.evaluateScheduledLaneVoiceImpl(
+    state: ActiveNavigationState,
+    speedMps: Float,
+    maneuverToSpeak: Pair<RouteManeuver, String>?
+): String? {
+    val maneuver = maneuverToSpeak?.first ?: state.currentManeuver ?: return null
+    val route = state.route ?: return null
+    val s = settings.value
+    val useShortCloseTurn = CloseTurnVoicePolicy.shouldUseShortTurnCue(
+        route = route,
+        maneuver = maneuver,
+        hintIdx = state.currentManeuverIndex
+    )
+    val decision = state.laneDecision?.takeIf { it.maneuverIndex == maneuver.index }
+    val isHighway = maneuver.isHighwayRoad || maneuver.isHighwayExitOrSplit || speedMps >= 20f
+    val hasAddedExitLane = LaneGuidancePrecisionHelper.detectAddedExitLaneWithin700m(
+        route = route,
+        maneuver = maneuver
+    )
+    val intermediateSignals = state.turnFocusFinalSignalDistanceBeforeManeuverMeters
+        ?.takeIf { it > RouteTrafficSignalMatcher.AT_TARGET_INTERSECTION_RADIUS_METERS }
+        ?.let { listOf(it) }
+        .orEmpty()
+
+    val action = laneVoiceCueScheduler.evaluateStep(
+        LaneVoiceStepInput(
+            routeId = route.id,
+            maneuver = maneuver,
+            distanceToManeuverMeters = state.distanceToNextManeuverMeters,
+            speedMps = speedMps,
+            isHighway = isHighway,
+            decision = decision,
+            assumedLane = currentAssumedLane,
+            language = s.language,
+            spokenLaneEnabled = s.turnFocusShortPhraseEnabled,
+            useShortCloseTurn = useShortCloseTurn,
+            hasAddedExitLane = hasAddedExitLane,
+            stagedAnnouncementStage = maneuverToSpeak?.second,
+            intermediateIntersectionDistancesBeforeManeuverMeters = intermediateSignals,
+            nowMs = System.currentTimeMillis()
+        )
+    ) ?: return null
+
+    if (action.kind == ScheduledLaneCueKind.MERGE_WITH_ANNOUNCEMENT) {
+        return action.phrase
+    }
+
+    val expectedRouteId = route.id
+    val expectedManeuverIdx = maneuver.index
+    val stageTag = if (action.kind == ScheduledLaneCueKind.REMINDER) "lane_reminder" else "lane_main"
+    val spoken = voiceManager.speakScheduledLaneCue(
+        phrase = action.phrase,
+        language = s.language,
+        context = SpeechContextTag(
+            routeId = expectedRouteId,
+            maneuverIndex = expectedManeuverIdx,
+            stage = stageTag
+        ),
+        isStillValid = {
+            val cur = _navigationState.value
+            cur.isNavigating &&
+                !cur.isRerouting &&
+                !cur.isOffRoute &&
+                !cur.hasArrived &&
+                cur.route?.id == expectedRouteId &&
+                cur.currentManeuver?.index == expectedManeuverIdx
+        }
+    )
+    if (spoken) {
+        _navigationState.value = _navigationState.value.copy(
+            lastSpokenInstruction = action.phrase
+        )
+    }
+    return null
+}

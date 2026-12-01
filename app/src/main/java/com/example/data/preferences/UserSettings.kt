@@ -30,7 +30,7 @@ data class UserSettings(
     val turnFocusCityDistanceMeters: Int = 1000,
     val turnFocusHighwayDistanceMeters: Int = 1000,
     val turnFocusWideHighwayEarlierEnabled: Boolean = true,
-    val turnFocusShortPhraseEnabled: Boolean = false,
+    val turnFocusShortPhraseEnabled: Boolean = true,
     // L4: Lane change beeps & timing
     val laneChangeBeepsEnabled: Boolean = true,
     val laneChangeTiming: LaneChangeTiming = LaneChangeTiming.NORMAL,

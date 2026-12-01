@@ -415,11 +415,12 @@ class IntegratedGuidanceReplayAcceptanceTest {
             isCarHostColorControlled = true,
             language = AppLanguage.ENGLISH
         )
-        assertEquals("Get in the blue lane.", phoneCue)
+        assertEquals("Use the right lane.", phoneCue)
+        assertFalse("Voice must NEVER say 'blue'", phoneCue!!.contains("blue", ignoreCase = true))
         assertFalse("Android Auto must NOT say 'blue lane'", autoCue!!.contains("blue", ignoreCase = true))
         assertTrue("Android Auto must use physical lane description: $autoCue", autoCue.contains("right lane", ignoreCase = true))
 
-        // Equally suitable lanes -> "Any lane." / "هر خطی." and NO map overlay
+        // Equally suitable lanes -> say nothing about lanes (null) and NO map overlay
         val equalTurn = enrichedRoute.maneuvers[1].copy(
             lanes = listOf(
                 LaneInfo(listOf(LaneDirection.RIGHT), listOf(LaneDirection.RIGHT), isRecommended = true, isActive = true, isValid = true, level = LaneHighlightTier.ACTIVE),
@@ -427,8 +428,8 @@ class IntegratedGuidanceReplayAcceptanceTest {
             )
         )
         val equalDec = LaneGuidanceDecision.evaluate(equalTurn)
-        assertEquals("Any lane.", equalDec.resolveVoiceCue(LaneDisplaySurface.PHONE_SCREEN, true, LaneHighlightColor.BLUE, false, AppLanguage.ENGLISH))
-        assertEquals("هر خطی.", equalDec.resolveVoiceCue(LaneDisplaySurface.PHONE_SCREEN, true, LaneHighlightColor.BLUE, false, AppLanguage.PERSIAN))
+        assertNull(equalDec.resolveVoiceCue(LaneDisplaySurface.PHONE_SCREEN, true, LaneHighlightColor.BLUE, false, AppLanguage.ENGLISH))
+        assertNull(equalDec.resolveVoiceCue(LaneDisplaySurface.PHONE_SCREEN, true, LaneHighlightColor.BLUE, false, AppLanguage.PERSIAN))
         val equalRoute = enrichedRoute.copy(maneuvers = listOf(enrichedRoute.maneuvers[0], equalTurn))
         assertNull("All equally preferred lanes must suppress map overlay", LaneOverlayBuilder.build(equalRoute, 1, pivotIdx - 10, 200.0, TravelMode.DRIVE))
     }
