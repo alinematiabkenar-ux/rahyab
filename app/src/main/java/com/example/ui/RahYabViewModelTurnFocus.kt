@@ -188,6 +188,18 @@ internal fun RahYabViewModel.evaluateTurnFocusImpl(
                         )
                         if (!phrase.isNullOrBlank()) {
                             laneVoiceCueScheduler.markMainSpokenExternally(maneuver.index, phrase, System.currentTimeMillis())
+                            val targets = com.example.navigation.LaneVoiceCueBuilder.resolveUsableTargetIndices(activeDecision)
+                            val cross = com.example.navigation.LaneVoiceCueScheduler.computeLanesToCross(targets, activeDecision.slots.size, currentAssumedLane)
+                            com.example.navigation.LaneVoiceLogStore.record(
+                                maneuverIndex = maneuver.index,
+                                distanceMeters = cur.distanceToNextManeuverMeters,
+                                speedMps = cur.currentSpeedMps,
+                                phrase = phrase,
+                                confidence = activeDecision.confidence,
+                                assumedLane = currentAssumedLane,
+                                lanesToCross = cross,
+                                mode = com.example.navigation.LaneVoiceLogStore.MODE_TURN_FOCUS
+                            )
                         }
                         phrase
                     }

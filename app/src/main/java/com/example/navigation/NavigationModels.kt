@@ -199,7 +199,8 @@ data class OfflineRoute(
     val travelMode: TravelMode = TravelMode.DRIVE,
     val hasRoadLaneGeometry: Boolean = true,
     val routingPackCode: String? = null,
-    val roadClassByShapeIndex: Map<Int, String> = emptyMap()
+    val roadClassByShapeIndex: Map<Int, String> = emptyMap(),
+    val laneSectionProfilesByManeuverIndex: Map<Int, LaneSectionProfile> = emptyMap()
 )
 
 data class RouteOptions(

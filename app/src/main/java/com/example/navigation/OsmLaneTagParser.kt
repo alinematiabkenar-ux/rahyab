@@ -255,7 +255,8 @@ object OsmLaneTagParser {
         osmData: RouteOsmLaneData
     ): OfflineRoute {
         val withRestrictions = enrichRouteWithOsmRestrictions(route, osmData)
-        return enrichRouteWithOsmExits(withRestrictions, osmData)
+        val withExits = enrichRouteWithOsmExits(withRestrictions, osmData)
+        return LaneSectionProfiler.enrichRouteWithProfiles(withExits, osmData.waysById)
     }
 
     /**

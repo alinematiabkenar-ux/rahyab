@@ -159,7 +159,11 @@ class HeadlessLaneVoiceCoordinator(
                             null
                         } else {
                             LaneVoiceCueBuilder.buildStandaloneCue(dec, m.type, settings.language, currentAssumedLane)?.also { phrase ->
-                                scheduler.markMainSpokenExternally(m.index, phrase, clockMs())
+                                val now = clockMs()
+                                scheduler.markMainSpokenExternally(m.index, phrase, now)
+                                val targets = LaneVoiceCueBuilder.resolveUsableTargetIndices(dec)
+                                val cross = LaneVoiceCueScheduler.computeLanesToCross(targets, dec.slots.size, currentAssumedLane)
+                                LaneVoiceLogStore.record(m.index, cur.distanceToNextManeuverMeters, cur.currentSpeedMps, phrase, dec.confidence, currentAssumedLane, cross, LaneVoiceLogStore.MODE_TURN_FOCUS, now)
                             }
                         }
                     }
@@ -196,10 +200,17 @@ class HeadlessLaneVoiceCoordinator(
                 )
             )
             when (action?.kind) {
-                ScheduledLaneCueKind.MERGE_WITH_ANNOUNCEMENT -> action.phrase
+                ScheduledLaneCueKind.MERGE_WITH_ANNOUNCEMENT -> {
+                    LaneVoiceLogStore.record(
+                        targetM.index, enriched.distanceToNextManeuverMeters, enriched.currentSpeedMps,
+                        action.phrase, action.confidence, action.assumedLane, action.lanesToCross,
+                        LaneVoiceLogStore.MODE_MERGED, clockMs()
+                    )
+                    action.phrase
+                }
                 ScheduledLaneCueKind.SEPARATE_MAIN, ScheduledLaneCueKind.REMINDER -> {
                     val stageTag = if (action.kind == ScheduledLaneCueKind.REMINDER) "lane_reminder" else "lane_main"
-                    voiceManager.speakScheduledLaneCue(
+                    val spoken = voiceManager.speakScheduledLaneCue(
                         phrase = action.phrase,
                         language = settings.language,
                         context = SpeechContextTag(route.id, targetM.index, stageTag),
@@ -209,6 +220,14 @@ class HeadlessLaneVoiceCoordinator(
                                 cur.route?.id == route.id && cur.currentManeuver?.index == targetM.index
                         }
                     )
+                    if (spoken) {
+                        LaneVoiceLogStore.record(
+                            targetM.index, enriched.distanceToNextManeuverMeters, enriched.currentSpeedMps,
+                            action.phrase, action.confidence, action.assumedLane, action.lanesToCross,
+                            if (action.kind == ScheduledLaneCueKind.REMINDER) LaneVoiceLogStore.MODE_REMINDER else LaneVoiceLogStore.MODE_SEPARATE_MAIN,
+                            clockMs()
+                        )
+                    }
                     null
                 }
                 null -> null

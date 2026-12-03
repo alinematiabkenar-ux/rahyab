@@ -120,7 +120,8 @@ object RouteAuditExporter {
         mapVersion: String,
         extrasSchemaVersion: String?,
         dateIso: String,
-        hpmsThroughLanesLookup: ((RouteManeuver) -> Int?)? = null
+        hpmsThroughLanesLookup: ((RouteManeuver) -> Int?)? = null,
+        laneVoiceLogs: List<LaneVoiceLogEntry> = LaneVoiceLogStore.snapshot()
     ): String {
         val coverage = computeCoverageSummary(route, osmData, hpmsThroughLanesLookup)
         val waysById = osmData?.waysById.orEmpty()
@@ -169,6 +170,22 @@ object RouteAuditExporter {
                 break
             }
             sb.append(block)
+        }
+        val voiceHeader = "\n[Lane voice log (${laneVoiceLogs.size})]\n"
+        if (sb.toString().toByteArray(Charsets.UTF_8).size + voiceHeader.toByteArray(Charsets.UTF_8).size <= maxBodyBytes) {
+            sb.append(voiceHeader)
+            if (laneVoiceLogs.isEmpty()) {
+                sb.appendLine("No spoken lane instructions logged yet.")
+            } else {
+                for (entry in laneVoiceLogs) {
+                    val line = "${entry.formatCompact()}\n"
+                    if (sb.toString().toByteArray(Charsets.UTF_8).size + line.toByteArray(Charsets.UTF_8).size > maxBodyBytes) {
+                        sb.append(truncationMarker)
+                        break
+                    }
+                    sb.append(line)
+                }
+            }
         }
         return sb.toString().trimEnd()
     }

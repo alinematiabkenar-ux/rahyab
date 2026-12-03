@@ -59,6 +59,16 @@ internal fun RahYabViewModel.evaluateScheduledLaneVoiceImpl(
     ) ?: return null
 
     if (action.kind == ScheduledLaneCueKind.MERGE_WITH_ANNOUNCEMENT) {
+        com.example.navigation.LaneVoiceLogStore.record(
+            maneuverIndex = maneuver.index,
+            distanceMeters = state.distanceToNextManeuverMeters,
+            speedMps = speedMps,
+            phrase = action.phrase,
+            confidence = action.confidence,
+            assumedLane = action.assumedLane,
+            lanesToCross = action.lanesToCross,
+            mode = com.example.navigation.LaneVoiceLogStore.MODE_MERGED
+        )
         return action.phrase
     }
 
@@ -84,6 +94,20 @@ internal fun RahYabViewModel.evaluateScheduledLaneVoiceImpl(
         }
     )
     if (spoken) {
+        com.example.navigation.LaneVoiceLogStore.record(
+            maneuverIndex = maneuver.index,
+            distanceMeters = state.distanceToNextManeuverMeters,
+            speedMps = speedMps,
+            phrase = action.phrase,
+            confidence = action.confidence,
+            assumedLane = action.assumedLane,
+            lanesToCross = action.lanesToCross,
+            mode = if (action.kind == ScheduledLaneCueKind.REMINDER) {
+                com.example.navigation.LaneVoiceLogStore.MODE_REMINDER
+            } else {
+                com.example.navigation.LaneVoiceLogStore.MODE_SEPARATE_MAIN
+            }
+        )
         _navigationState.value = _navigationState.value.copy(
             lastSpokenInstruction = action.phrase
         )

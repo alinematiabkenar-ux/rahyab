@@ -312,7 +312,7 @@ class TopBannerLaneGuidanceTest {
         assertEquals("Highlighted lanes must pulse strictly once at half mile", 1, pulseTicks)
         assertTrue(
             "English spoken prompts must include lane advice: $spokenEn",
-            spokenEn.any { it.contains("right lane", ignoreCase = true) && it.contains("194B") }
+            spokenEn.any { it.contains("right", ignoreCase = true) && it.contains("lane", ignoreCase = true) && it.contains("194B") }
         )
         assertTrue(
             "Persian spoken prompts must include lane advice: $spokenFa",

@@ -116,6 +116,7 @@ fun DiagnosticsScreen(
     val wrongExitReports by viewModel.wrongExitReports.collectAsStateWithLifecycle()
     val carScreenDiag by com.example.car.CarScreenDiagnosticsStore.state.collectAsStateWithLifecycle()
     val exitGoreCues by com.example.navigation.ExitGoreCueDiagnosticsStore.records.collectAsStateWithLifecycle()
+    val laneVoiceLogs by com.example.navigation.LaneVoiceLogStore.entries.collectAsStateWithLifecycle()
     val candidateRoutes by viewModel.candidateRoutes.collectAsStateWithLifecycle()
     val routeCoverage = remember(navState.route, candidateRoutes, lastRouteDiag) {
         viewModel.computeCurrentRouteCoverage()
@@ -176,6 +177,7 @@ fun DiagnosticsScreen(
         wrongExitReports,
         carScreenDiag,
         exitGoreCues,
+        laneVoiceLogs,
         routingSelfTests,
         settings.distanceUnit
     ) {
@@ -203,7 +205,8 @@ fun DiagnosticsScreen(
             wrongExitReports = wrongExitReports,
             carScreenDiag = carScreenDiag,
             routingSelfTests = routingSelfTests,
-            distanceUnit = settings.distanceUnit
+            distanceUnit = settings.distanceUnit,
+            laneVoiceLogs = laneVoiceLogs
         )
     }
 
@@ -660,6 +663,22 @@ fun DiagnosticsScreen(
                 }
             }
 
+            // 5a. Lane voice log (S7)
+            item {
+                DiagnosticsLaneVoiceLogCard(
+                    entries = laneVoiceLogs,
+                    strings = strings,
+                    onCopyAll = {
+                        val logText = com.example.navigation.LaneVoiceLogStore.formatLogText(laneVoiceLogs)
+                        runCatching {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("RahYab Lane Voice Log", logText))
+                        }
+                        viewModel.showSnackbar(strings.diagLaneVoiceLogCopied)
+                    }
+                )
+            }
+
             // 5b. Lane reports (L6)
             item {
                 DiagnosticsLaneReportsCard(
@@ -812,7 +831,8 @@ fun formatDiagnosticsReport(
     wrongExitReports: List<com.example.data.local.WrongExitReportEntity> = emptyList(),
     carScreenDiag: com.example.car.CarScreenDiagnosticsSnapshot = com.example.car.CarScreenDiagnosticsSnapshot(),
     routingSelfTests: Map<String, com.example.navigation.RoutingPackSelfTestResult> = emptyMap(),
-    distanceUnit: com.example.i18n.DistanceUnit = com.example.i18n.DistanceUnit.IMPERIAL
+    distanceUnit: com.example.i18n.DistanceUnit = com.example.i18n.DistanceUnit.IMPERIAL,
+    laneVoiceLogs: List<com.example.navigation.LaneVoiceLogEntry> = emptyList()
 ): String = buildString {
     appendLine("=== ${strings.appName} — ${strings.diagnosticsTitle} ===")
     appendLine()
@@ -887,6 +907,9 @@ fun formatDiagnosticsReport(
     appendLine("${strings.diagEnglishVoiceStatus}: ${strings.diagAvailableLabel}=${yesNo(ttsInfo.isEnglishUsAvailable, strings)}, ${strings.diagInstalledLabel}=${yesNo(ttsInfo.isEnglishUsInstalled, strings)}")
     appendLine()
     appendLine(formatLaneReportsForCopyAll(wrongLaneReports, strings))
+    appendLine()
+    appendLine("[${strings.diagSectionLaneVoiceLog}]")
+    appendLine(com.example.navigation.LaneVoiceLogStore.formatLogText(laneVoiceLogs))
     appendLine()
     appendLine(formatExitReportsForCopyAll(wrongExitReports, strings))
     appendLine()
