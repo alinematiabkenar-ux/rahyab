@@ -25,6 +25,9 @@ class SharedNavigationStateStore {
     val _isCalculatingRoute = MutableStateFlow(false)
     val isCalculatingRoute: StateFlow<Boolean> = _isCalculatingRoute.asStateFlow()
 
+    val _isWaitingForGpsForRoute = MutableStateFlow(false)
+    val isWaitingForGpsForRoute: StateFlow<Boolean> = _isWaitingForGpsForRoute.asStateFlow()
+
     val _routeError = MutableStateFlow<String?>(null)
     val routeError: StateFlow<String?> = _routeError.asStateFlow()
 
@@ -94,6 +97,7 @@ class SharedNavigationStateStore {
         _navigationState.value = ActiveNavigationState()
         _freeDriveAheadAlert.value = null
         _aheadTrafficLightMeters.value = null
+        _isWaitingForGpsForRoute.value = false
     }
 }
 
@@ -102,7 +106,7 @@ class SharedNavigationStateStore {
  * seamlessly run through the full phone pipeline whenever MainActivity is alive.
  */
 interface PhoneNavigationDelegate {
-    fun onCalculateRoutesForPlace(place: PlaceSearchResult)
+    fun onCalculateRoutesForPlace(place: PlaceSearchResult, explicitOrigin: LatLon? = null)
     fun onSelectCandidateRoute(index: Int)
     fun onStartNavigation(forceSimulate: Boolean?)
     fun onStopNavigation()

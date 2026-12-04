@@ -17,19 +17,31 @@ data class LaneVoiceLogEntry(
     val confidence: LaneConfidence?,
     val assumedLane: AssumedLane,
     val lanesToCross: Int,
-    val mode: String
+    val mode: String,
+    val isWideningCue: Boolean = false,
+    val wideningStatus: LaneWideningStatus? = null,
+    val wideningDistanceBeforeManeuverMeters: Double? = null,
+    val addedSide: AddedLaneSide? = null
 ) {
     fun formatCompact(): String {
         val timeText = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(timestampMs))
         val confText = confidence?.name ?: "NONE"
         val speedText = String.format(Locale.US, "%.1fm/s", speedMps)
-        return "$timeText | #$maneuverIndex | ${distanceMeters.roundToInt()}m | $speedText | $mode | $confText | assumed=${assumedLane.name} | cross=$lanesToCross | \"$phrase\""
+        val wideningPart = if (isWideningCue || wideningStatus != null) {
+            val wDist = wideningDistanceBeforeManeuverMeters?.roundToInt()?.let { "${it}m" } ?: "-"
+            val wStatus = wideningStatus?.name ?: "-"
+            val wSide = addedSide?.name ?: "-"
+            " | widening=${if (isWideningCue) "YES" else "NO"}($wStatus,wDist=$wDist,added=$wSide)"
+        } else {
+            ""
+        }
+        return "$timeText | #$maneuverIndex | ${distanceMeters.roundToInt()}m | $speedText | $mode | $confText | assumed=${assumedLane.name} | cross=$lanesToCross$wideningPart | \"$phrase\""
     }
 }
 
 /**
- * S7: Thread-safe 200-entry ring buffer recording every spoken lane instruction across Phone
- * and Android Auto for Diagnostics display, "Copy all", and "Copy route audit" export.
+ * S7 & W5: Thread-safe 200-entry ring buffer recording every spoken lane instruction across Phone
+ * and Android Auto (including road-widening metadata) for Diagnostics display and route audit export.
  */
 object LaneVoiceLogStore {
 
@@ -54,7 +66,11 @@ object LaneVoiceLogStore {
         assumedLane: AssumedLane,
         lanesToCross: Int,
         mode: String,
-        timestampMs: Long = System.currentTimeMillis()
+        timestampMs: Long = System.currentTimeMillis(),
+        isWideningCue: Boolean = false,
+        wideningStatus: LaneWideningStatus? = null,
+        wideningDistanceBeforeManeuverMeters: Double? = null,
+        addedSide: AddedLaneSide? = null
     ) {
         val trimmed = phrase.trim()
         if (trimmed.isEmpty()) return
@@ -67,7 +83,11 @@ object LaneVoiceLogStore {
             confidence = confidence,
             assumedLane = assumedLane,
             lanesToCross = lanesToCross.coerceAtLeast(0),
-            mode = mode
+            mode = mode,
+            isWideningCue = isWideningCue,
+            wideningStatus = wideningStatus,
+            wideningDistanceBeforeManeuverMeters = wideningDistanceBeforeManeuverMeters,
+            addedSide = addedSide
         )
         synchronized(lock) {
             if (buffer.size >= MAX_ENTRIES) {

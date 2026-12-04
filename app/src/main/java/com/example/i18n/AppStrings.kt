@@ -604,6 +604,11 @@ interface AppStrings {
     // V6: 4-Lane Demo (2 Blue + HOV)
     val simFourLaneTwoBlueHovTitle: String
     val simFourLaneTwoBlueHovButton: String
+    // W6: Road-widening simulation scenarios
+    val simCityWideningTitle: String
+    val simCityWideningButton: String
+    val simHighwayExitWideningTitle: String
+    val simHighwayExitWideningButton: String
     // S7: Lane voice log diagnostics
     val diagSectionLaneVoiceLog: String
     val diagNoLaneVoiceLogs: String
@@ -620,6 +625,13 @@ interface AppStrings {
     val diagRoutingSelfTestRunning: String
     val diagRoutingUsesMotorwayLabel: String
     val diagRoutingSanityWarningLabel: String
+    // Offline AA startup, Waiting for GPS & local pack file diagnostics
+    val waitingForGps: String
+    val waitingForGpsRouteDetail: String
+    val offlineFileMissingMap: String
+    val offlineFileMissingSearch: String
+    val offlineFileMissingRouting: String
+    val offlineFileUnreadableFormat: String
 }
 
 val LocalAppStrings = compositionLocalOf<AppStrings> { EnglishStrings }

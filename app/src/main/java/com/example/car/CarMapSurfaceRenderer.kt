@@ -300,16 +300,19 @@ class CarMapSurfaceRenderer(
             styleProfile = MapStyleBuilder.StyleProfile.CAR
         )
         if (!force && styleJson == lastLoadedStyleJson) return
-        lastLoadedStyleJson = styleJson; loadedStyle = null
+        lastLoadedStyleJson = styleJson; loadedStyle = null; laneLayersReady = false
         map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
-            CarMapStyleHelper.registerAllCarStyleImages(carContext, style, isDarkMode)
+            laneLayersReady = CarMapStyleHelper.registerAllCarStyleImages(carContext, style, isDarkMode)
             loadedStyle = style
             updatePositionAndRoutes(updatePuck = true); updateExtraLayers(); followCurrentLocation(forceImmediate = true)
         }
     }
 
+    private var laneLayersReady: Boolean = false
+
     private fun updatePositionAndRoutes(updatePuck: Boolean = true) = CarMapStyleHelper.updatePositionAndRoutes(
-        app, loadedStyle, currentSettings.laneHighlightOnMapEnabled, currentSettings.laneHighlightColor.hex, updatePuck = updatePuck, isNightMode = isDarkMode
+        app, loadedStyle, currentSettings.laneHighlightOnMapEnabled, currentSettings.laneHighlightColor.hex,
+        updatePuck = updatePuck, isNightMode = isDarkMode, laneLayersReady = laneLayersReady
     )
 
     private fun updateExtraLayers() = CarMapStyleHelper.updateExtraLayers(
@@ -404,11 +407,15 @@ class CarMapSurfaceRenderer(
         val overlay = speedOverlay ?: return
         val hasPacks = app.packManager.getInstalledPmtilesFiles().isNotEmpty() || currentSettings.devOnlineOregonMode
         val str = stringsFor(currentSettings.language)
+        val noPackMsg = if (!hasPacks) {
+            com.example.data.packs.LocalPackHealthHelper.describeMissingMapMessage(app.packManager, currentSettings.language)
+                ?: str.carNoOfflineMapMessage
+        } else null
         val nav = app.navigationHub.navigationState.value
         val fix = app.locationTracker.currentFix.value
         val speedMps = if (nav.isNavigating) nav.currentSpeedMps else (fix?.speedMps ?: 0f)
         overlay.updateState(
-            noPackMsg = if (!hasPacks) str.carNoOfflineMapMessage else null, showSpeed = hasPacks && (nav.isNavigating || fix != null),
+            noPackMsg = noPackMsg, showSpeed = hasPacks && (nav.isNavigating || fix != null),
             currentSpeedMps = speedMps, currentLimitMph = nav.currentSpeedLimitMph, overspeed = nav.isOverspeed,
             unit = currentSettings.distanceUnit, lang = currentSettings.language, darkMode = isDarkMode,
             toleranceMph = currentSettings.speedWarningThresholdMph, limitSource = nav.speedLimitSource,

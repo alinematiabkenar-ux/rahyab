@@ -8,7 +8,6 @@ import com.example.data.preferences.UserSettings
 import com.example.data.search.PlaceSearchResult
 import com.example.data.search.RoadHazardPoint
 import com.example.i18n.BilingualFormatter
-import com.example.i18n.stringsFor
 import com.example.service.NavigationForegroundService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,8 +24,8 @@ import kotlinx.coroutines.withContext
  * and `com.example.car.*` (Android Auto session).
  *
  * Guarantees single-source-of-truth StateFlows so starting, updating, rerouting, or stopping
- * navigation on either screen immediately reflects on the other — and supports headless operation
- * on Android Auto even when MainActivity is not open.
+ * navigation on either screen immediately reflects on the other — and supports fully offline
+ * cold-start operation on Android Auto even when MainActivity is not open and the phone is locked.
  */
 class RahYabNavigationHub(private val app: RahYabApplication) {
 
@@ -37,6 +36,7 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
     val candidateRoutes: StateFlow<List<OfflineRoute>> get() = stateStore.candidateRoutes
     val selectedRouteIndex: StateFlow<Int> get() = stateStore.selectedRouteIndex
     val isCalculatingRoute: StateFlow<Boolean> get() = stateStore.isCalculatingRoute
+    val isWaitingForGpsForRoute: StateFlow<Boolean> get() = stateStore.isWaitingForGpsForRoute
     val routeError: StateFlow<String?> get() = stateStore.routeError
     val missingStatesForRoute: StateFlow<List<UsStateInfo>> get() = stateStore.missingStatesForRoute
     val navigationState: StateFlow<ActiveNavigationState> get() = stateStore.navigationState
@@ -52,6 +52,7 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
     private var phoneDelegate: PhoneNavigationDelegate? = null
     private val headlessController = NavigationSessionController()
     private val headlessLaneVoice = HeadlessLaneVoiceCoordinator()
+    private val headlessAutoNavigator = HeadlessAutoNavigator(app, stateStore, hubScope)
     private var headlessGpsJob: Job? = null
     private var headlessSimJob: Job? = null
     private var headlessArrivalJob: Job? = null
@@ -85,6 +86,8 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
 
     fun attachPhoneDelegate(delegate: PhoneNavigationDelegate) {
         phoneDelegate = delegate
+        headlessAutoNavigator.cancelPendingRoute()
+        headlessAutoNavigator.cancelReroute()
         stopHeadlessLoops()
     }
 
@@ -100,58 +103,73 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
     fun setCarSessionConnected(connected: Boolean) {
         isCarSessionConnected = connected
         if (connected) {
+            // Cold-start offline pack discovery + GPS start independent of phone ViewModel
+            headlessAutoNavigator.triggerLocalPackBootstrapAsync()
             app.locationTracker.startTracking()
             app.locationTracker.setAppInForeground(true)
             if (phoneDelegate == null && navigationState.value.isNavigating) {
                 startHeadlessDriverIfNeeded()
             }
         } else if (phoneDelegate == null && !navigationState.value.isNavigating) {
+            headlessAutoNavigator.cancelPendingRoute()
+            headlessAutoNavigator.cancelReroute()
             stopHeadlessLoops()
             app.locationTracker.setAppInForeground(false)
         }
     }
 
-    fun getCurrentReferenceLocation(): LatLon {
-        val fix = app.locationTracker.currentFix.value
-        if (fix != null) return LatLon(fix.lat, fix.lon)
-        return navigationState.value.snappedLocation ?: LatLon(44.0521, -123.0868)
+    suspend fun ensureLocalPacksReadyOffline() {
+        headlessAutoNavigator.ensureLocalPacksReadyOffline()
     }
 
-    fun calculateRoutesForPlace(place: PlaceSearchResult) {
+    /**
+     * Visual map center & search proximity bias ONLY.
+     * NEVER use this as a vehicle route origin — use [getValidRouteOrigin] instead.
+     */
+    fun getCurrentReferenceLocation(): LatLon {
+        val nav = navigationState.value
+        val installed = runCatching { app.packManager.getInstalledRoutingPackCodes() }.getOrDefault(emptySet())
+        return NavigationOriginResolver.resolveVisualMapCenter(
+            currentFix = app.locationTracker.currentFix.value,
+            activeNavSnapped = if (nav.isNavigating) nav.snappedLocation else null,
+            installedPackCodes = installed
+        )
+    }
+
+    /**
+     * Resolves a real route origin from [explicitOrigin], active navigation snapped position,
+     * or a valid recent GPS fix. Returns `null` when GPS is not yet ready (never falls back to
+     * hardcoded Eugene or visual map center).
+     */
+    fun getValidRouteOrigin(
+        explicitOrigin: LatLon? = null,
+        nowMs: Long = System.currentTimeMillis()
+    ): LatLon? {
+        val nav = navigationState.value
+        return NavigationOriginResolver.resolveVehicleRouteOrigin(
+            currentFix = app.locationTracker.currentFix.value,
+            activeNavSnapped = nav.snappedLocation,
+            isActivelyNavigating = nav.isNavigating,
+            explicitOrigin = explicitOrigin,
+            nowMs = nowMs
+        )
+    }
+
+    fun cancelPendingRouteCalculation() {
+        headlessAutoNavigator.cancelPendingRoute()
+    }
+
+    fun calculateRoutesForPlace(place: PlaceSearchResult, explicitOrigin: LatLon? = null) {
         val delegate = phoneDelegate
         if (delegate != null) {
-            delegate.onCalculateRoutesForPlace(place)
+            delegate.onCalculateRoutesForPlace(place, explicitOrigin)
             return
         }
-        stateStore._selectedPlace.value = place
-        stateStore._candidateRoutes.value = emptyList()
-        stateStore._selectedRouteIndex.value = 0
-        stateStore._routeError.value = null
-        stateStore._missingStatesForRoute.value = emptyList()
-        hubScope.launch {
-            val s = currentSettings()
-            stateStore._isCalculatingRoute.value = true
-            val origin = getCurrentReferenceLocation()
-            val heading = LocationTracker.resolveRoutingHeadingDegrees(app.locationTracker.currentFix.value)
-            val result = app.routingEngine.calculateRoutes(
-                origin = origin,
-                destination = LatLon(place.lat, place.lon),
-                options = buildHeadlessRouteOptions(s),
-                headingDegrees = heading,
-                allowDevOnlineFallback = s.devOnlineOregonMode,
-                language = s.language
-            )
-            stateStore._isCalculatingRoute.value = false
-            result.onSuccess { routes ->
-                stateStore._candidateRoutes.value = routes
-                stateStore._selectedRouteIndex.value = 0
-            }.onFailure { err ->
-                if (err is MissingStatesException) {
-                    stateStore._missingStatesForRoute.value = err.missingStates
-                }
-                stateStore._routeError.value = err.message ?: stringsFor(s.language).missingRoutingTiles
-            }
-        }
+        headlessAutoNavigator.calculateRoutesOrWaitForGps(
+            place = place,
+            explicitOrigin = explicitOrigin,
+            isDelegatedToPhone = { phoneDelegate != null }
+        )
     }
 
     fun selectCandidateRoute(index: Int) {
@@ -179,6 +197,8 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
         hubScope.launch {
             val s = currentSettings()
             val shouldSim = forceSimulate ?: s.simulateDriveEnabled
+            headlessAutoNavigator.cancelPendingRoute()
+            headlessAutoNavigator.cancelReroute()
             stopHeadlessLoops()
             headlessController.reset(); headlessLaneVoice.reset()
             headlessHpmsFallbackCache.reset()
@@ -190,7 +210,7 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
             app.locationTracker.startTracking()
 
             val firstManeuver = route.maneuvers.firstOrNull()
-            val startLoc = route.shape.firstOrNull() ?: getCurrentReferenceLocation()
+            val startLoc = route.shape.firstOrNull() ?: getValidRouteOrigin() ?: getCurrentReferenceLocation()
             val bearing = if (route.shape.size >= 2) {
                 ValhallaResponseParser.bearingDegrees(route.shape[0], route.shape[1]).toFloat()
             } else 0f
@@ -213,23 +233,9 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
                     (firstManeuver.lengthMeters <= NavigationSessionController.laneStripWindowMeters(s.distanceUnit))
             )
 
-            if (route.shape.isNotEmpty()) {
-                val minLat = route.shape.minOf { it.lat } - 0.05
-                val maxLat = route.shape.maxOf { it.lat } + 0.05
-                val minLon = route.shape.minOf { it.lon } - 0.05
-                val maxLon = route.shape.maxOf { it.lon } + 0.05
-                val baseHazards = app.offlineSearchEngine.queryRoadHazardsInBounds(minLat, maxLat, minLon, maxLon)
-                val routeSignals = app.offlineSearchEngine.queryTrafficSignalsInBounds(minLat, maxLat, minLon, maxLon)
-                headlessCachedHazards = baseHazards + routeSignals
-                headlessCachedFraCrossings = withContext(Dispatchers.IO) { app.extrasDbReader.queryFraCrossingsInBounds(minLat, maxLat, minLon, maxLon) }
-                val fraOnly = com.example.data.packs.ExtrasMatchingHelper.buildFraOnlyRouteAlerts(route.shape, headlessCachedHazards, headlessCachedFraCrossings)
-                if (fraOnly.isNotEmpty()) {
-                    val curNav = stateStore._navigationState.value
-                    val curRoute = curNav.route
-                    if (curRoute != null && curRoute.id == route.id) {
-                        stateStore._navigationState.value = curNav.copy(route = curRoute.copy(roadAlerts = curRoute.roadAlerts + fraOnly))
-                    }
-                }
+            headlessAutoNavigator.refreshRouteHazardsOffline(route) { hazards, fra ->
+                headlessCachedHazards = hazards
+                headlessCachedFraCrossings = fra
             }
 
             val etaText = BilingualFormatter.formatDuration(route.durationSeconds, s.language)
@@ -248,6 +254,8 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
     }
 
     fun stopNavigation() {
+        headlessAutoNavigator.cancelPendingRoute()
+        headlessAutoNavigator.cancelReroute()
         stopHeadlessLoops()
         val delegate = phoneDelegate
         if (delegate != null) {
@@ -290,8 +298,8 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
             delegate.onReportRoadClosure()
             return
         }
+        val loc = getValidRouteOrigin() ?: return
         hubScope.launch(Dispatchers.IO) {
-            val loc = getCurrentReferenceLocation()
             val now = System.currentTimeMillis()
             app.database.userReportDao().insert(
                 UserReportEntity(
@@ -337,7 +345,7 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
                         )
                     }
                     simClockMs = batch.finalSimClockMs
-                    applyHeadlessStep(batch.state, batch.latestManeuverToSpeak, batch.latestAlertToSpeak, batch.triggerOverspeedChime, s)
+                    applyHeadlessStep(batch.state, batch.shouldReroute, null, batch.latestManeuverToSpeak, batch.latestAlertToSpeak, batch.triggerOverspeedChime, s)
                 }
             }
         } else {
@@ -357,7 +365,7 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
                         fraCrossings = headlessCachedFraCrossings,
                         hpmsFallbackSpeedMph = headlessHpmsFallbackCache.cachedSpeedMph
                     )
-                    applyHeadlessStep(res.state, res.maneuverToSpeak, res.alertToSpeak, res.triggerOverspeedChime, s)
+                    applyHeadlessStep(res.state, res.shouldReroute, fix, res.maneuverToSpeak, res.alertToSpeak, res.triggerOverspeedChime, s)
                 }
             }
         }
@@ -365,6 +373,8 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
 
     private fun applyHeadlessStep(
         state: ActiveNavigationState,
+        shouldReroute: Boolean,
+        sourceFix: GpsFix?,
         maneuverToSpeak: Pair<RouteManeuver, String>?,
         alertToSpeak: AheadAlert?,
         chime: Boolean,
@@ -374,7 +384,9 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
         val wasArrived = prev.hasArrived
         val focusRes = headlessLaneVoice.evaluateFocusAndLanes(state, s, headlessCachedHazards)
         val enriched = focusRes.enrichedState
-        if (prev.route?.id != enriched.route?.id || prev.currentManeuverIndex != enriched.currentManeuverIndex) {
+        if (prev.route?.id != enriched.route?.id || prev.currentManeuverIndex != enriched.currentManeuverIndex ||
+            (enriched.isOffRoute && !prev.isOffRoute)
+        ) {
             app.voiceGuidanceManager.cancelStaleForManeuverOrReroute(enriched.route?.id, enriched.currentManeuver?.index ?: enriched.currentManeuverIndex)
         }
         stateStore._navigationState.value = enriched
@@ -406,6 +418,19 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
                 if (alert.kind == RoadAlertKind.SPEED_CAMERA || alert.kind == RoadAlertKind.RED_LIGHT_CAMERA) app.voiceGuidanceManager.playCameraAlertSound()
                 app.voiceGuidanceManager.speakAlert(alert, s.language, s.distanceUnit)
             }
+            if (shouldReroute && sourceFix != null) {
+                headlessAutoNavigator.triggerHeadlessOfflineReroute(
+                    fix = sourceFix,
+                    headlessController = headlessController,
+                    headlessLaneVoice = headlessLaneVoice,
+                    headlessHpmsFallbackCache = headlessHpmsFallbackCache,
+                    onHazardsLoaded = { hazards, fra ->
+                        headlessCachedHazards = hazards
+                        headlessCachedFraCrossings = fra
+                    },
+                    isDelegatedToPhone = { phoneDelegate != null }
+                )
+            }
         }
     }
 
@@ -417,17 +442,4 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
 
     private suspend fun currentSettings(): UserSettings =
         runCatching { app.preferencesRepository.settingsFlow.first() }.getOrDefault(UserSettings())
-
-    private suspend fun buildHeadlessRouteOptions(s: UserSettings): RouteOptions {
-        val now = System.currentTimeMillis()
-        val closures = runCatching {
-            app.database.userReportDao().observeActive(now).first()
-                .filter { it.type == ReportType.ROAD_CLOSURE.name && it.expiresAt > now }
-                .map { LatLon(it.lat, it.lon) }
-        }.getOrDefault(emptyList())
-        return RouteOptions(
-            avoidTolls = s.avoidTolls, avoidHighways = s.avoidHighways, avoidFerries = s.avoidFerries,
-            preferShortest = s.routePreference == RoutePreference.SHORTEST, avoidLocations = closures, travelMode = TravelMode.DRIVE
-        )
-    }
 }

@@ -116,6 +116,9 @@ internal fun RahYabViewModel.startSimulationOnActiveRouteImpl() {
     speedBumpEvaluator.reset()
     trafficLightVoiceEvaluator.reset()
     laneChangeCueTracker.reset()
+    laneVoiceCueScheduler.reset()
+    assumedLaneTracker.reset()
+    currentAssumedLane = com.example.navigation.AssumedLane.UNKNOWN
     speedLimitDropTracker.reset()
     resetTurnFocusImpl()
     seedSimulationSpeedBumpsImpl(route.shape)
@@ -271,7 +274,34 @@ internal fun RahYabViewModel.setSimulateDriveEnabledImpl(enabled: Boolean) {
 }
 
 internal fun RahYabViewModel.startFourLaneTwoBlueHovDemoImpl() {
-    val route = com.example.navigation.LaneDemoScenarios.buildFourLaneTwoBlueWithHovRoute()
+    launchLaneDemoRouteImpl(
+        route = com.example.navigation.LaneDemoScenarios.buildFourLaneTwoBlueWithHovRoute(),
+        destinationName = "I-105 W / Eugene (4-Lane Demo)",
+        destinationAddress = "I-5 North Exit 194B"
+    )
+}
+
+internal fun RahYabViewModel.startCityWideningDemoImpl() {
+    launchLaneDemoRouteImpl(
+        route = com.example.navigation.LaneWideningDemoScenarios.buildCityLeftPocketWideningRoute(),
+        destinationName = "Willamette St (2->3 Widening)",
+        destinationAddress = "Eugene City Left Pocket 70 m"
+    )
+}
+
+internal fun RahYabViewModel.startHighwayExitWideningDemoImpl() {
+    launchLaneDemoRouteImpl(
+        route = com.example.navigation.LaneWideningDemoScenarios.buildHighwayAddedExitLaneRoute(),
+        destinationName = "I-105 W / Exit 194B (Added Exit)",
+        destinationAddress = "I-5 North Added Exit Lane 400 m"
+    )
+}
+
+private fun RahYabViewModel.launchLaneDemoRouteImpl(
+    route: com.example.navigation.OfflineRoute,
+    destinationName: String,
+    destinationAddress: String
+) {
     _selectedTravelMode.value = com.example.navigation.TravelMode.DRIVE
     _candidateRoutes.value = listOf(route)
     _selectedRouteIndex.value = 0
@@ -282,8 +312,8 @@ internal fun RahYabViewModel.startFourLaneTwoBlueHovDemoImpl() {
         isNavigating = true,
         isSimulatingDrive = true,
         route = route,
-        destinationName = "I-105 W / Eugene (4-Lane Demo)",
-        destinationAddress = "I-5 North Exit 194B",
+        destinationName = destinationName,
+        destinationAddress = destinationAddress,
         snappedLocation = startLoc,
         travelMode = com.example.navigation.TravelMode.DRIVE
     )

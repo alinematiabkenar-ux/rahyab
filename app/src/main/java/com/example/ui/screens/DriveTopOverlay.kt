@@ -125,6 +125,12 @@ internal fun DriveTopOverlay(
                 activeManeuver.lanes.size >= 2 &&
                 navState.displayedManeuverDistanceMeters <= com.example.navigation.LanePanelVisibilityPolicy.LANE_STRIP_ONLY_WINDOW_METERS
             val effectiveShowLaneStrip = isDriveMode && (navState.showLaneStrip || withinLaneStripWindow)
+            val wideningLabel = com.example.navigation.LaneWideningVoiceHelper.formatWideningPanelLabel(
+                profile = navState.route?.laneSectionProfilesByManeuverIndex?.get(activeManeuver.index),
+                distanceToManeuverMeters = navState.displayedManeuverDistanceMeters,
+                unit = settings.distanceUnit,
+                language = language
+            )
             TurnByTurnTopHud(
                 maneuver = activeManeuver,
                 thenManeuver = navState.displayedThenManeuver,
@@ -155,7 +161,8 @@ internal fun DriveTopOverlay(
                     com.example.navigation.WrongExitSuppressionHelper.isExitForkOrRampManeuver(activeManeuver.type),
                 onReportWrongExit = onReportWrongExit,
                 suppressExitInfo = navState.isCurrentExitSuppressed,
-                turnFocusActive = isDriveMode && navState.turnFocusActive
+                turnFocusActive = isDriveMode && navState.turnFocusActive,
+                wideningLabel = wideningLabel
             )
 
             Row(

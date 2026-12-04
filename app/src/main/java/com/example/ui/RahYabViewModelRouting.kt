@@ -59,8 +59,8 @@ internal fun RahYabViewModel.buildCurrentRouteOptionsImpl(
     )
 }
 
-internal fun RahYabViewModel.calculateRoutesToSelectedPlaceImpl() {
-    calculateAllTravelModePreviewsImpl()
+internal fun RahYabViewModel.calculateRoutesToSelectedPlaceImpl(explicitOrigin: LatLon? = null) {
+    calculateAllTravelModePreviewsImpl(explicitOrigin)
 }
 
 internal fun RahYabViewModel.selectCandidateRouteImpl(index: Int) {

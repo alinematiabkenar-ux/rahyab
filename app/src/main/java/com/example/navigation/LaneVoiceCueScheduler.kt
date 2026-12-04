@@ -1,6 +1,7 @@
 package com.example.navigation
 
 import com.example.i18n.AppLanguage
+import com.example.i18n.DistanceUnit
 import kotlin.math.abs
 
 enum class ScheduledLaneCueKind {
@@ -17,7 +18,9 @@ data class ScheduledLaneCueAction(
     val assumedLane: AssumedLane,
     val lanesToCross: Int,
     val mainWindowMeters: Double,
-    val effectiveTriggerMeters: Double
+    val effectiveTriggerMeters: Double,
+    val isWideningCue: Boolean = false,
+    val wideningDistanceBeforeManeuverMeters: Double? = null
 )
 
 data class LaneVoiceStepInput(
@@ -34,7 +37,10 @@ data class LaneVoiceStepInput(
     val hasAddedExitLane: Boolean = false,
     val stagedAnnouncementStage: String? = null,
     val intermediateIntersectionDistancesBeforeManeuverMeters: List<Double> = emptyList(),
-    val nowMs: Long
+    val nowMs: Long,
+    val sectionProfile: LaneSectionProfile? = null,
+    val distanceUnit: DistanceUnit = DistanceUnit.IMPERIAL,
+    val unknownBeforeApproachDrawMeters: Double? = null
 )
 
 /**
@@ -83,18 +89,22 @@ class LaneVoiceCueScheduler {
         isHighway: Boolean,
         decision: LaneGuidanceDecision?,
         assumedLane: AssumedLane,
-        intermediateIntersectionDistancesBeforeManeuverMeters: List<Double> = emptyList()
+        intermediateIntersectionDistancesBeforeManeuverMeters: List<Double> = emptyList(),
+        sectionProfile: LaneSectionProfile? = null,
+        unknownBeforeApproachDrawMeters: Double? = null
     ): Boolean {
         if (maneuverIndex in mainSpokenManeuvers) return false
         if (distanceToManeuverMeters <= MIN_ACTIVE_DISTANCE_METERS) return false
         val targets = decision?.let { LaneVoiceCueBuilder.resolveUsableTargetIndices(it) }.orEmpty()
         val totalLanes = decision?.slots?.size ?: 0
         val lanesToCross = computeLanesToCross(targets, totalLanes, assumedLane)
-        val effectiveTrigger = computeEffectiveMainTriggerDistanceMeters(
+        val effectiveTrigger = resolveEffectiveTriggerForProfile(
             isHighway = isHighway,
             speedMps = speedMps,
             lanesToCross = lanesToCross,
-            intermediateIntersectionDistancesBeforeManeuverMeters = intermediateIntersectionDistancesBeforeManeuverMeters
+            intermediateIntersectionDistancesBeforeManeuverMeters = intermediateIntersectionDistancesBeforeManeuverMeters,
+            sectionProfile = sectionProfile,
+            unknownBeforeApproachDrawMeters = unknownBeforeApproachDrawMeters
         )
         return distanceToManeuverMeters <= effectiveTrigger
     }
@@ -131,29 +141,61 @@ class LaneVoiceCueScheduler {
 
         val maneuver = input.maneuver
         val decision = input.decision
+        val profile = input.sectionProfile
+        val isWidens = profile?.status == LaneWideningStatus.WIDENS &&
+            profile.wideningDistanceBeforeManeuverMeters != null
+        val wideningDist = if (isWidens) profile!!.wideningDistanceBeforeManeuverMeters!! else null
         val targets = decision?.let { LaneVoiceCueBuilder.resolveUsableTargetIndices(it) }.orEmpty()
         val totalLanes = decision?.slots?.size ?: 0
         val lanesToCross = computeLanesToCross(targets, totalLanes, input.assumedLane)
         val mainWindow = computeMainCueDistanceMeters(input.isHighway, input.speedMps, lanesToCross)
-        val effectiveTrigger = computeEffectiveMainTriggerDistanceMeters(
+        val effectiveTrigger = resolveEffectiveTriggerForProfile(
             isHighway = input.isHighway,
             speedMps = input.speedMps,
             lanesToCross = lanesToCross,
-            intermediateIntersectionDistancesBeforeManeuverMeters = input.intermediateIntersectionDistancesBeforeManeuverMeters
+            intermediateIntersectionDistancesBeforeManeuverMeters = input.intermediateIntersectionDistancesBeforeManeuverMeters,
+            sectionProfile = profile,
+            unknownBeforeApproachDrawMeters = input.unknownBeforeApproachDrawMeters
         )
 
         val stage = input.stagedAnnouncementStage
         val isFinalStage = stage != null && VoicePhraseBuilder.isFinalTurnStage(stage)
 
-        // 1. Merge MAIN into a nearby non-final staged distance announcement (within 150 m or 6 s).
+        // 1. Merge MAIN into a nearby non-final staged distance announcement:
+        //    - WIDENS: within 60 m of widening trigger distance (never pulling cue far upstream)
+        //    - UNKNOWN_BEFORE: within cap + 60 m AND normal merge window
+        //    - NO_CHANGE: within 150 m or 6 s (unchanged)
         if (stage != null && !isFinalStage && maneuver.index !in mainSpokenManeuvers) {
-            if (shouldMergeWithStagedAnnouncement(input.distanceToManeuverMeters, effectiveTrigger, input.speedMps)) {
-                val phrase = LaneVoiceCueBuilder.buildStandaloneCue(
-                    decision = decision,
-                    maneuverType = maneuver.type,
-                    language = input.language,
-                    assumedLane = input.assumedLane
-                )
+            val canMerge = when {
+                isWidens -> abs(input.distanceToManeuverMeters - effectiveTrigger) <=
+                    LaneWideningVoiceHelper.WIDENING_MERGE_TOLERANCE_METERS
+                profile?.status == LaneWideningStatus.UNKNOWN_BEFORE ->
+                    input.distanceToManeuverMeters <= effectiveTrigger + LaneWideningVoiceHelper.WIDENING_MERGE_TOLERANCE_METERS &&
+                        shouldMergeWithStagedAnnouncement(input.distanceToManeuverMeters, effectiveTrigger, input.speedMps)
+                else -> shouldMergeWithStagedAnnouncement(input.distanceToManeuverMeters, effectiveTrigger, input.speedMps)
+            }
+            if (canMerge) {
+                val distToWidening = wideningDist?.let { input.distanceToManeuverMeters - it }
+                val useWideningPhrase = isWidens && distToWidening != null && distToWidening > 0.0
+                val phrase = if (useWideningPhrase) {
+                    LaneWideningVoiceHelper.buildWideningCue(
+                        profile = profile!!,
+                        decision = decision,
+                        maneuverType = maneuver.type,
+                        distanceToWideningMeters = distToWidening!!,
+                        isHighway = input.isHighway,
+                        hasAddedExitLane = input.hasAddedExitLane,
+                        unit = input.distanceUnit,
+                        language = input.language
+                    )
+                } else {
+                    LaneVoiceCueBuilder.buildStandaloneCue(
+                        decision = decision,
+                        maneuverType = maneuver.type,
+                        language = input.language,
+                        assumedLane = input.assumedLane
+                    )
+                }
                 if (!phrase.isNullOrBlank() && !isDuplicateWithinWindow(phrase, input.nowMs)) {
                     mainSpokenManeuvers.add(maneuver.index)
                     recordSpokenPhrase(phrase, input.nowMs)
@@ -165,15 +207,21 @@ class LaneVoiceCueScheduler {
                         assumedLane = input.assumedLane,
                         lanesToCross = lanesToCross,
                         mainWindowMeters = mainWindow,
-                        effectiveTriggerMeters = effectiveTrigger
+                        effectiveTriggerMeters = effectiveTrigger,
+                        isWideningCue = useWideningPhrase,
+                        wideningDistanceBeforeManeuverMeters = wideningDist
                     )
                 }
             }
         }
 
         // 2. Short HIGH-confidence REMINDER (~8 s before maneuver; allowed in final stage).
+        //    Skipped for short turn pockets (< 60 m) and never fires before the widening point.
         val reminderDist = computeReminderDistanceMeters(input.isHighway, input.speedMps)
-        if (maneuver.index !in reminderSpokenManeuvers &&
+        val allowReminderForWidening = !LaneWideningVoiceHelper.isShortTurnPocket(profile) &&
+            (wideningDist == null || input.distanceToManeuverMeters <= wideningDist)
+        if (allowReminderForWidening &&
+            maneuver.index !in reminderSpokenManeuvers &&
             input.distanceToManeuverMeters <= reminderDist &&
             input.distanceToManeuverMeters > MIN_ACTIVE_DISTANCE_METERS &&
             isReminderEligible(decision, targets, lanesToCross, input.hasAddedExitLane)
@@ -191,23 +239,40 @@ class LaneVoiceCueScheduler {
                     assumedLane = input.assumedLane,
                     lanesToCross = lanesToCross,
                     mainWindowMeters = mainWindow,
-                    effectiveTriggerMeters = reminderDist
+                    effectiveTriggerMeters = reminderDist,
+                    isWideningCue = false,
+                    wideningDistanceBeforeManeuverMeters = wideningDist
                 )
             }
         }
 
-        // 3. Separate MAIN cue when inside the effective MAIN window (never during final stage).
+        // 3. Separate MAIN (or widening) cue when inside the effective trigger window (never during final stage).
         if (!isFinalStage &&
             maneuver.index !in mainSpokenManeuvers &&
             input.distanceToManeuverMeters <= effectiveTrigger &&
             input.distanceToManeuverMeters > MIN_SEPARATE_MAIN_DISTANCE_METERS
         ) {
-            val phrase = LaneVoiceCueBuilder.buildStandaloneCue(
-                decision = decision,
-                maneuverType = maneuver.type,
-                language = input.language,
-                assumedLane = input.assumedLane
-            )
+            val distToWidening = wideningDist?.let { input.distanceToManeuverMeters - it }
+            val useWideningPhrase = isWidens && distToWidening != null && distToWidening > 0.0
+            val phrase = if (useWideningPhrase) {
+                LaneWideningVoiceHelper.buildWideningCue(
+                    profile = profile!!,
+                    decision = decision,
+                    maneuverType = maneuver.type,
+                    distanceToWideningMeters = distToWidening!!,
+                    isHighway = input.isHighway,
+                    hasAddedExitLane = input.hasAddedExitLane,
+                    unit = input.distanceUnit,
+                    language = input.language
+                )
+            } else {
+                LaneVoiceCueBuilder.buildStandaloneCue(
+                    decision = decision,
+                    maneuverType = maneuver.type,
+                    language = input.language,
+                    assumedLane = input.assumedLane
+                )
+            }
             if (!phrase.isNullOrBlank() && !isDuplicateWithinWindow(phrase, input.nowMs)) {
                 mainSpokenManeuvers.add(maneuver.index)
                 recordSpokenPhrase(phrase, input.nowMs)
@@ -219,12 +284,47 @@ class LaneVoiceCueScheduler {
                     assumedLane = input.assumedLane,
                     lanesToCross = lanesToCross,
                     mainWindowMeters = mainWindow,
-                    effectiveTriggerMeters = effectiveTrigger
+                    effectiveTriggerMeters = effectiveTrigger,
+                    isWideningCue = useWideningPhrase,
+                    wideningDistanceBeforeManeuverMeters = wideningDist
                 )
             }
         }
 
         return null
+    }
+
+    private fun resolveEffectiveTriggerForProfile(
+        isHighway: Boolean,
+        speedMps: Float,
+        lanesToCross: Int,
+        intermediateIntersectionDistancesBeforeManeuverMeters: List<Double>,
+        sectionProfile: LaneSectionProfile?,
+        unknownBeforeApproachDrawMeters: Double?
+    ): Double {
+        if (sectionProfile?.status == LaneWideningStatus.WIDENS) {
+            LaneWideningVoiceHelper.computeWideningTriggerDistanceBeforeManeuver(
+                profile = sectionProfile,
+                isHighway = isHighway,
+                speedMps = speedMps
+            )?.let { return it }
+        }
+        val baseTrigger = computeEffectiveMainTriggerDistanceMeters(
+            isHighway = isHighway,
+            speedMps = speedMps,
+            lanesToCross = lanesToCross,
+            intermediateIntersectionDistancesBeforeManeuverMeters = intermediateIntersectionDistancesBeforeManeuverMeters
+        )
+        if (sectionProfile?.status == LaneWideningStatus.UNKNOWN_BEFORE) {
+            val cap = if (isHighway) {
+                (unknownBeforeApproachDrawMeters ?: LaneWideningVoiceHelper.UNKNOWN_BEFORE_HIGHWAY_MIN_CAP_METERS)
+                    .coerceAtLeast(LaneWideningVoiceHelper.UNKNOWN_BEFORE_HIGHWAY_MIN_CAP_METERS)
+            } else {
+                LaneWideningVoiceHelper.UNKNOWN_BEFORE_CITY_CAP_METERS
+            }
+            return minOf(baseTrigger, cap)
+        }
+        return baseTrigger
     }
 
     private fun normalizePhrase(phrase: String): String =

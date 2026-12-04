@@ -44,6 +44,7 @@ class CarRoutePreviewScreen(
     private var routes: List<OfflineRoute> = emptyList()
     private var selectedIndex: Int = 0
     private var isCalculating: Boolean = true
+    private var isWaitingForGps: Boolean = false
     private var routeError: String? = null
 
     init {
@@ -68,13 +69,15 @@ class CarRoutePreviewScreen(
                         hub.candidateRoutes,
                         hub.selectedRouteIndex,
                         hub.isCalculatingRoute,
+                        hub.isWaitingForGpsForRoute,
                         hub.routeError
-                    ) { r, idx, calc, err ->
-                        PreviewState(r, idx, calc, err)
+                    ) { r, idx, calc, waitingGps, err ->
+                        PreviewState(r, idx, calc, waitingGps, err)
                     }.collectLatest { st ->
                         routes = st.routes.take(3)
                         selectedIndex = st.selectedIndex.coerceIn(0, routes.lastIndex.coerceAtLeast(0))
                         isCalculating = st.isCalculating
+                        isWaitingForGps = st.isWaitingForGps
                         routeError = st.error
                         invalidate()
                     }
@@ -85,6 +88,12 @@ class CarRoutePreviewScreen(
                 scope?.cancel()
                 scope = null
             }
+
+            override fun onDestroy(owner: LifecycleOwner) {
+                if (!app.navigationHub.navigationState.value.isNavigating) {
+                    app.navigationHub.cancelPendingRouteCalculation()
+                }
+            }
         })
     }
 
@@ -92,6 +101,7 @@ class CarRoutePreviewScreen(
         val routes: List<OfflineRoute>,
         val selectedIndex: Int,
         val isCalculating: Boolean,
+        val isWaitingForGps: Boolean,
         val error: String?
     )
 
@@ -105,7 +115,7 @@ class CarRoutePreviewScreen(
         val str = stringsFor(settings.language)
         val title = destination.name.ifBlank { str.carRoutePreviewTitle }
 
-        if (carContext.carAppApiLevel >= 7 && !isCalculating && routes.isNotEmpty()) {
+        if (carContext.carAppApiLevel >= 7 && !isCalculating && !isWaitingForGps && routes.isNotEmpty()) {
             return buildApi7MapWithContentTemplate(title, str)
         }
 
@@ -115,6 +125,13 @@ class CarRoutePreviewScreen(
 
         if (carContext.carAppApiLevel >= 2) {
             builder.setMapActionStrip(CarMapActionsHelper.buildMapActionStrip(carContext, renderer))
+        }
+
+        if (isWaitingForGps) {
+            val waitingList = ItemList.Builder()
+                .setNoItemsMessage("${str.waitingForGps}\n${str.waitingForGpsRouteDetail}")
+                .build()
+            return builder.setItemList(waitingList).build()
         }
 
         if (isCalculating) {

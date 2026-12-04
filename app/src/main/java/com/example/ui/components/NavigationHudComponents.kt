@@ -147,7 +147,8 @@ fun TurnByTurnTopHud(
     showReportWrongExitButton: Boolean = false,
     onReportWrongExit: () -> Unit = {},
     suppressExitInfo: Boolean = false,
-    turnFocusActive: Boolean = false
+    turnFocusActive: Boolean = false,
+    wideningLabel: String? = null
 ) {
     val strings = LocalAppStrings.current
     val language = LocalAppLanguage.current
@@ -304,7 +305,8 @@ fun TurnByTurnTopHud(
                     maneuverLabel = lanePanelLabel,
                     distanceText = distText,
                     exitNumber = signpost?.primaryExitNumber,
-                    streetLabel = lanePanelLabel
+                    streetLabel = lanePanelLabel,
+                    wideningLabel = wideningLabel
                 )
             }
         }

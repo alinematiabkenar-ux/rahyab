@@ -555,6 +555,11 @@ object EnglishStrings : AppStrings {
     // V6: 4-Lane Demo (2 Blue + HOV)
     override val simFourLaneTwoBlueHovTitle = "4-Lane Demo (2 Blue + HOV)"
     override val simFourLaneTwoBlueHovButton = "Run 4-Lane Demo"
+    // W6: Road-widening simulation scenarios
+    override val simCityWideningTitle = "City 2->3 Widening (Left Pocket 70 m)"
+    override val simCityWideningButton = "Run City 2->3"
+    override val simHighwayExitWideningTitle = "Highway Added Exit Lane (400 m)"
+    override val simHighwayExitWideningButton = "Run Exit Lane"
     // S7: Lane voice log diagnostics
     override val diagSectionLaneVoiceLog = "Lane voice log"
     override val diagNoLaneVoiceLogs = "No spoken lane instructions logged yet"
@@ -571,4 +576,11 @@ object EnglishStrings : AppStrings {
     override val diagRoutingSelfTestRunning = "Running self test…"
     override val diagRoutingUsesMotorwayLabel = "Uses I-5 / motorway"
     override val diagRoutingSanityWarningLabel = "Sanity warning"
+    // Offline AA startup, Waiting for GPS & local pack file diagnostics
+    override val waitingForGps = "Waiting for GPS"
+    override val waitingForGpsRouteDetail = "Waiting for GPS fix before calculating route…"
+    override val offlineFileMissingMap = "Offline map file (.pmtiles) is missing or unreadable. Open RahYab on phone to download or repair maps."
+    override val offlineFileMissingSearch = "Offline search index (_places.db) is missing or unreadable. Open RahYab on phone to download or repair maps."
+    override val offlineFileMissingRouting = "Offline routing file (_valhalla.tar) is missing or unreadable. Open RahYab on phone to download or repair maps."
+    override val offlineFileUnreadableFormat = "Required offline file missing or unreadable: %s"
 }

@@ -171,6 +171,8 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     val selectedRouteIndex: StateFlow<Int> = navStore.selectedRouteIndex
     internal val _isCalculatingRoute: MutableStateFlow<Boolean> = navStore._isCalculatingRoute
     val isCalculatingRoute: StateFlow<Boolean> = navStore.isCalculatingRoute
+    internal val _isWaitingForGpsForRoute: MutableStateFlow<Boolean> = navStore._isWaitingForGpsForRoute
+    val isWaitingForGpsForRoute: StateFlow<Boolean> = navStore.isWaitingForGpsForRoute
     internal val _routeError: MutableStateFlow<String?> = navStore._routeError
     val routeError: StateFlow<String?> = navStore.routeError
     internal val _missingStatesForRoute: MutableStateFlow<List<UsStateInfo>> = navStore._missingStatesForRoute
@@ -304,9 +306,9 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     internal var voiceAutoStartJob: Job? = null
 
     private val hubDelegate = object : com.example.navigation.PhoneNavigationDelegate {
-        override fun onCalculateRoutesForPlace(place: PlaceSearchResult) {
+        override fun onCalculateRoutesForPlace(place: PlaceSearchResult, explicitOrigin: LatLon?) {
             _selectedTravelMode.value = com.example.navigation.TravelMode.DRIVE
-            selectPlace(place)
+            selectPlace(place, explicitOrigin)
         }
         override fun onSelectCandidateRoute(index: Int) {
             selectCandidateRoute(index)
@@ -371,7 +373,7 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     fun clearPlaceLiveInsights() = clearPlaceLiveInsightsImpl()
     fun isGoogleMapsKeyConfigured(): Boolean = googleMapsPlacesClient?.isConfigured == true
     fun dropPinOnMap(lat: Double, lon: Double) = dropPinOnMapImpl(lat, lon)
-    fun selectPlace(place: PlaceSearchResult) = selectPlaceImpl(place)
+    fun selectPlace(place: PlaceSearchResult, explicitOrigin: LatLon? = null) = selectPlaceImpl(place, explicitOrigin)
     fun clearSelectedPlace() { cancelVoiceAutoStartCountdownImpl(); clearSelectedPlaceImpl() }
     fun handleExternalMapIntent(intent: Intent?) = handleExternalMapIntentImpl(intent)
     fun selectExternalMatchChoice(place: PlaceSearchResult) = selectExternalMatchChoiceImpl(place)
@@ -380,7 +382,7 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     fun deleteSavedPlace(id: Long) = deleteSavedPlaceImpl(id)
 
     // --- ROUTING, NAVIGATION & SIMULATION ---
-    fun calculateRoutesToSelectedPlace() = calculateRoutesToSelectedPlaceImpl()
+    fun calculateRoutesToSelectedPlace(explicitOrigin: LatLon? = null) = calculateRoutesToSelectedPlaceImpl(explicitOrigin)
     fun selectTravelMode(mode: com.example.navigation.TravelMode) = selectTravelModeImpl(mode)
     fun selectCandidateRoute(index: Int) = selectCandidateRouteImpl(index)
     fun startNavigation(forceSimulate: Boolean? = null) { cancelVoiceAutoStartCountdownImpl(); startNavigationImpl(forceSimulate) }
@@ -404,6 +406,8 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     // --- PARKED CAR & WALK TO CAR (F4) ---
     fun parkCarHereManually() = parkCarHereManuallyImpl()
     fun startFourLaneTwoBlueHovDemo() = startFourLaneTwoBlueHovDemoImpl()
+    fun startCityWideningDemo() = startCityWideningDemoImpl()
+    fun startHighwayExitWideningDemo() = startHighwayExitWideningDemoImpl()
     fun updateParkedCarNote(note: String) = updateParkedCarNoteImpl(note)
     fun clearParkedCar() = clearParkedCarImpl()
     fun startWalkToCar() = startWalkToCarImpl()

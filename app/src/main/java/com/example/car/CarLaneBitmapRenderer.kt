@@ -34,9 +34,10 @@ object CarLaneBitmapRenderer {
         confidence: LaneConfidence = LaneConfidence.HIGH,
         decision: LaneGuidanceDecision? = null,
         highlightColor: LaneHighlightColor = LaneHighlightColor.BLUE,
-        isNightMode: Boolean = true
+        isNightMode: Boolean = true,
+        wideningLabel: String? = null
     ): CarIcon? {
-        val bmp = renderLanesBitmap(lanes, confidence, decision, highlightColor, isNightMode) ?: return null
+        val bmp = renderLanesBitmap(lanes, confidence, decision, highlightColor, isNightMode, wideningLabel) ?: return null
         return CarIcon.Builder(IconCompat.createWithBitmap(bmp)).build()
     }
 
@@ -45,7 +46,8 @@ object CarLaneBitmapRenderer {
         confidence: LaneConfidence = LaneConfidence.HIGH,
         decision: LaneGuidanceDecision? = null,
         highlightColor: LaneHighlightColor = LaneHighlightColor.BLUE,
-        isNightMode: Boolean = true
+        isNightMode: Boolean = true,
+        wideningLabel: String? = null
     ): Bitmap? {
         if (lanes.isEmpty() || confidence == LaneConfidence.LOW) return null
         if (decision != null && (
@@ -76,19 +78,37 @@ object CarLaneBitmapRenderer {
             isNightMode = isNightMode
         )
 
+        val hasWidening = !wideningLabel.isNullOrBlank()
+        val labelBandH = if (hasWidening) 26 else 0
         val laneW = 54
         val laneH = 72
+        val totalH = laneH + labelBandH
         val pad = 6
-        val width = (visible.size * laneW + pad * 2).coerceAtLeast(laneW + pad * 2)
-        val bmp = Bitmap.createBitmap(width, laneH, Bitmap.Config.ARGB_8888)
+        val minWidth = if (hasWidening) 190 else (laneW + pad * 2)
+        val width = (visible.size * laneW + pad * 2).coerceAtLeast(minWidth)
+        val bmp = Bitmap.createBitmap(width, totalH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
 
         val backdropPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = LaneTierPalette.asphaltArgb(isNightMode)
             style = Paint.Style.FILL
         }
-        canvas.drawRoundRect(RectF(0f, 0f, width.toFloat(), laneH.toFloat()), 12f, 12f, backdropPaint)
+        canvas.drawRoundRect(RectF(0f, 0f, width.toFloat(), totalH.toFloat()), 12f, 12f, backdropPaint)
 
+        if (hasWidening) {
+            val wRect = RectF(6f, 4f, width - 6f, labelBandH.toFloat())
+            val wBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(80, 245, 158, 11) }
+            val wTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 13f
+                isFakeBoldText = true
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawRoundRect(wRect, 6f, 6f, wBg)
+            canvas.drawText(wideningLabel!!, width * 0.5f, wRect.bottom - 5f, wTextPaint)
+        }
+
+        val laneTopOffset = labelBandH.toFloat()
         val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(175, 255, 255, 255)
             strokeWidth = 2f
@@ -105,15 +125,16 @@ object CarLaneBitmapRenderer {
             strokeWidth = 1.8f
         }
 
+        val lanesStartPad = (width - visible.size * laneW) * 0.5f
         visible.forEachIndexed { idx, lane ->
-            val left = pad + idx * laneW.toFloat()
+            val left = lanesStartPad + idx * laneW.toFloat()
             val cx = left + laneW / 2f
             if (idx > 0) {
-                canvas.drawLine(left, 8f, left, laneH - 8f, dividerPaint)
+                canvas.drawLine(left, laneTopOffset + 8f, left, laneTopOffset + laneH - 8f, dividerPaint)
             }
 
             val laneStyle = styles[idx]
-            val slotRect = RectF(left + 4f, 6f, left + laneW - 4f, laneH - 6f)
+            val slotRect = RectF(left + 4f, laneTopOffset + 6f, left + laneW - 4f, laneTopOffset + laneH - 6f)
             val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = laneStyle.fillArgb
                 style = Paint.Style.FILL
@@ -131,7 +152,7 @@ object CarLaneBitmapRenderer {
             canvas.drawRoundRect(slotRect, 8f, 8f, borderPaint)
 
             if (lane.isUnmarkedSlot || lane.directions.isEmpty()) {
-                canvas.drawCircle(cx, laneH * 0.5f, 4f, unmarkedPaint)
+                canvas.drawCircle(cx, laneTopOffset + laneH * 0.5f, 4f, unmarkedPaint)
             } else {
                 val scale = when (laneStyle.visualTier) {
                     LaneVisualTier.STRONG -> 1.0f
@@ -158,12 +179,12 @@ object CarLaneBitmapRenderer {
                 for (dir in sorted) {
                     val isRecDir = laneStyle.isTarget &&
                         (lane.activeDirections.isEmpty() || dir in lane.activeDirections)
-                    drawArrow(canvas, cx, laneH.toFloat(), dir, scale, if (isRecDir) primaryPaint else secondaryPaint)
+                    drawArrowCentered(canvas, cx, laneTopOffset + laneH * 0.5f, laneH.toFloat(), dir, scale, if (isRecDir) primaryPaint else secondaryPaint)
                 }
             }
 
             if (laneStyle.isRestricted) {
-                val dy = laneH - 13f
+                val dy = laneTopOffset + laneH - 13f
                 val dPath = Path().apply {
                     moveTo(cx, dy - 4.5f)
                     lineTo(cx + 4f, dy)

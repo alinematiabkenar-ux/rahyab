@@ -94,7 +94,8 @@ object LaneSectionProfiler {
         edgeShapeIndex: Int,
         segmentBearingDeg: Double?,
         osmWaysById: Map<Long, OsmLaneWayRecord>,
-        hpmsThroughLanes: Int? = null
+        hpmsThroughLanes: Int? = null,
+        hpmsLazyLookup: (() -> Int?)? = null
     ): EdgeLaneEstimate {
         val wayId = route.edgeWayIdsByShapeIndex[edgeShapeIndex]
         val way = wayId?.let { osmWaysById[it] }
@@ -114,9 +115,10 @@ object LaneSectionProfiler {
             }
         }
 
-        // 3. HPMS through lanes
-        if (hpmsThroughLanes != null && hpmsThroughLanes > 0) {
-            return EdgeLaneEstimate(hpmsThroughLanes, LaneCountSource.HPMS, turnLanesTag)
+        // 3. HPMS through lanes (lazily queried only when OSM lane tags are absent)
+        val hpms = hpmsThroughLanes ?: hpmsLazyLookup?.invoke()
+        if (hpms != null && hpms > 0) {
+            return EdgeLaneEstimate(hpms, LaneCountSource.HPMS, turnLanesTag)
         }
 
         // 4. Valhalla edge.lane_count ONLY if the edge's way has an explicit OSM lane tag
@@ -155,6 +157,7 @@ object LaneSectionProfiler {
         val isHighway = maneuver.isHighwayRoad || maneuver.isHighwayExitOrSplit
         val maxWalk = if (isHighway) MAX_WALK_HIGHWAY_METERS else MAX_WALK_CITY_METERS
         val sectionsBackToFront = mutableListOf<LaneCountSection>()
+        val hpmsCacheByWayId = HashMap<Long, Int?>()
 
         var acc = 0.0
         var i = pivotIdx
@@ -169,8 +172,23 @@ object LaneSectionProfiler {
             }
             val bearing = ValhallaResponseParser.bearingDegrees(fromPt, toPt)
             val wayId = route.edgeWayIdsByShapeIndex[edgeIdx]
-            val hpms = hpmsThroughLanesLookup?.invoke(edgeIdx, wayId)
-            val est = resolveEdgeLaneEstimate(route, edgeIdx, bearing, osmWaysById, hpms)
+            val est = resolveEdgeLaneEstimate(
+                route = route,
+                edgeShapeIndex = edgeIdx,
+                segmentBearingDeg = bearing,
+                osmWaysById = osmWaysById,
+                hpmsLazyLookup = hpmsThroughLanesLookup?.let { lookup ->
+                    {
+                        if (wayId != null && hpmsCacheByWayId.containsKey(wayId)) {
+                            hpmsCacheByWayId[wayId]
+                        } else {
+                            val v = lookup(edgeIdx, wayId)
+                            if (wayId != null) hpmsCacheByWayId[wayId] = v
+                            v
+                        }
+                    }
+                }
+            )
 
             val prevEndDist = acc
             val newStartDist = acc + segLen
@@ -211,14 +229,20 @@ object LaneSectionProfiler {
             )
         }
 
-        // Find the LAST section (closest to maneuver) whose known laneCount == targetCount
-        val lastMatchingIdx = sections.indexOfLast { it.laneCount == targetCount }
+        // Find the LAST section (closest to maneuver, within 35 m stub tolerance) whose known laneCount == targetCount
+        val rawMatchingIdx = sections.indexOfLast { it.laneCount == targetCount }
+        val lastMatchingIdx = if (rawMatchingIdx >= 0 && sections[rawMatchingIdx].endDistanceBeforeManeuverMeters <= 35.0) {
+            rawMatchingIdx
+        } else {
+            -1
+        }
         if (lastMatchingIdx < 0) {
-            // None of the walked edges had a known count matching targetCount
-            val hasKnown = sections.any { it.laneCount != null }
+            // No approach section matched targetCount. Only treat as NO_CHANGE when all walked sections
+            // have known lane counts >= targetCount (i.e. road did not widen to targetCount).
+            val allKnownNotNarrower = sections.all { it.laneCount != null && it.laneCount >= targetCount }
             return LaneSectionProfile(
                 maneuverIndex = maneuver.index,
-                status = if (hasKnown) LaneWideningStatus.NO_CHANGE else LaneWideningStatus.UNKNOWN_BEFORE,
+                status = if (allKnownNotNarrower) LaneWideningStatus.NO_CHANGE else LaneWideningStatus.UNKNOWN_BEFORE,
                 targetLaneCount = targetCount,
                 sections = sections
             )

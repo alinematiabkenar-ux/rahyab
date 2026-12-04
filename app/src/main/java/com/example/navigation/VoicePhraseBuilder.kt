@@ -178,7 +178,11 @@ internal object VoicePhraseBuilder {
         nextManeuver: RouteManeuver? = null,
         laneDecision: LaneGuidanceDecision? = null,
         useShortCloseTurn: Boolean = false,
-        mergedLaneSentence: String? = null
+        mergedLaneSentence: String? = null,
+        sectionProfile: LaneSectionProfile? = null,
+        speedMps: Float = 0f,
+        isHighway: Boolean = false,
+        unknownBeforeApproachDrawMeters: Double? = null
     ): String {
         if (useShortCloseTurn) {
             CloseTurnVoicePolicy.formatShortTurnPhrase(maneuver.type, language)?.let { return it }
@@ -187,11 +191,23 @@ internal object VoicePhraseBuilder {
         val effectiveDecision = laneDecision ?: if (maneuver.lanes.isNotEmpty()) {
             LaneGuidanceDecision.evaluate(maneuver)
         } else null
+        val suppressPreWideningPositions = mergedLaneSentence.isNullOrBlank() &&
+            LaneWideningVoiceHelper.shouldSuppressSpecificLanePositions(
+                profile = sectionProfile,
+                distanceToManeuverMeters = distanceMeters,
+                isHighway = isHighway,
+                speedMps = speedMps,
+                unknownBeforeApproachDrawMeters = unknownBeforeApproachDrawMeters
+            )
         val hasHighOrMedLanes = effectiveDecision != null &&
             effectiveDecision.hasActionableLaneGuidance &&
             !effectiveDecision.shouldSkipLaneChangeInstruction &&
             effectiveDecision.confidence != LaneConfidence.LOW
-        val allowEmbeddedClause = includeLaneGuidance && !isFinalStage && mergedLaneSentence.isNullOrBlank() && hasHighOrMedLanes
+        val allowEmbeddedClause = includeLaneGuidance &&
+            !isFinalStage &&
+            mergedLaneSentence.isNullOrBlank() &&
+            hasHighOrMedLanes &&
+            !suppressPreWideningPositions
         val lanePhrase = if (allowEmbeddedClause) {
             LaneVoiceCueBuilder.buildEmbeddedClause(effectiveDecision, language)
         } else null
@@ -226,6 +242,10 @@ internal object VoicePhraseBuilder {
         val withMergedOrLowHint = when {
             !mergedLaneSentence.isNullOrBlank() ->
                 LaneVoiceCueBuilder.appendLaneCueToInstruction(primary, mergedLaneSentence, language)
+            includeLaneGuidance && !isFinalStage && suppressPreWideningPositions -> {
+                val sideHint = LaneWideningVoiceHelper.buildPreWideningSideHintOnly(effectiveDecision, maneuver.type, language)
+                LaneVoiceCueBuilder.appendLaneCueToInstruction(primary, sideHint, language)
+            }
             includeLaneGuidance && !isFinalStage && lanePhrase == null &&
                 effectiveDecision != null &&
                 !effectiveDecision.shouldSkipLaneChangeInstruction &&

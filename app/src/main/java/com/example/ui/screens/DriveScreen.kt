@@ -75,7 +75,7 @@ fun DriveScreen(
     val savedPlaces by viewModel.savedPlaces.collectAsStateWithLifecycle()
     val candidateRoutes by viewModel.candidateRoutes.collectAsStateWithLifecycle()
     val selectedRouteIdx by viewModel.selectedRouteIndex.collectAsStateWithLifecycle()
-    val isCalculatingRoute by viewModel.isCalculatingRoute.collectAsStateWithLifecycle()
+    val isCalculatingRoute by viewModel.isCalculatingRoute.collectAsStateWithLifecycle(); val isWaitingForGps by viewModel.isWaitingForGpsForRoute.collectAsStateWithLifecycle()
     val routeError by viewModel.routeError.collectAsStateWithLifecycle()
     val missingStatesForRoute by viewModel.missingStatesForRoute.collectAsStateWithLifecycle()
     val selectedTravelMode by viewModel.selectedTravelMode.collectAsStateWithLifecycle()
@@ -193,7 +193,7 @@ fun DriveScreen(
                     (navState.activeTurnFocusManeuver ?: navState.currentManeuver)?.let { m ->
                         m.lanes.size < 2 || navState.route?.let { r -> !com.example.map.LaneOverlayBuilder.hasSupportedRoadLaneGeometry(r, m) } == true
                     } != false),
-            laneHighlightColorHex = settings.laneHighlightColor.hex,
+            laneHighlightEnabled = settings.laneHighlightOnMapEnabled, laneHighlightColorHex = settings.laneHighlightColor.hex,
             laneConfidence = navState.laneConfidence,
             destinationParkingSpots = destParkingSpots, show3DBuildings = settings.show3DBuildings,
             positionMarkerStyle = settings.positionMarkerStyle,
@@ -392,7 +392,7 @@ fun DriveScreen(
                 place = selectedPlace!!,
                 routes = candidateRoutes,
                 selectedRouteIndex = selectedRouteIdx,
-                isCalculatingRoute = isCalculatingRoute,
+                isCalculatingRoute = isCalculatingRoute, isWaitingForGps = isWaitingForGps,
                 routeError = routeError,
                 missingStates = missingStatesForRoute,
                 avoidTolls = settings.avoidTolls,

@@ -107,6 +107,7 @@ fun MapLibreMapContainer(
     maneuverArrow: com.example.map.ManeuverArrowData? = null,
     enlargedManeuverArrow: Boolean = false,
     laneOverlay: com.example.map.LaneOverlayData? = null,
+    laneHighlightEnabled: Boolean = true,
     laneHighlightColorHex: String = com.example.map.LaneHighlightColor.BLUE.hex,
     laneConfidence: com.example.navigation.LaneConfidence = com.example.navigation.LaneConfidence.HIGH,
     destinationParkingSpots: List<com.example.navigation.DestinationParkingOption> = emptyList(),
@@ -147,6 +148,7 @@ fun MapLibreMapContainer(
 
     var mapLibreMap by remember { mutableStateOf<MapLibreMap?>(null) }
     var loadedStyle by remember { mutableStateOf<Style?>(null) }
+    var laneLayersReady by remember { mutableStateOf(false) }
     var lastAppliedHeadingBearing by remember { mutableFloatStateOf(Float.NaN) }
     var isMapTilted by remember { mutableStateOf(false) }
     var autoReduced3DForPerformance by remember { mutableStateOf(false) }
@@ -201,8 +203,9 @@ fun MapLibreMapContainer(
     LaunchedEffect(mapLibreMap, styleJson) {
         val map = mapLibreMap ?: return@LaunchedEffect
         loadedStyle = null
+        laneLayersReady = false
         map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
-            runCatching {
+            val layersOk = runCatching {
                 style.addImage(MapStyleBuilder.IMAGE_USER_ARROW, createUserArrowBitmap(isPoorGps = false))
                 style.addImage(MapStyleBuilder.IMAGE_USER_ARROW_GRAY, createUserArrowBitmap(isPoorGps = true))
                 style.addImage(MapStyleBuilder.IMAGE_USER_CAR, createUserCarBitmap(isPoorGps = false))
@@ -216,7 +219,9 @@ fun MapLibreMapContainer(
                     style.addImage(MapStyleBuilder.IMAGE_TRAFFIC_LIGHT, it)
                 }
                 com.example.map.MapExtraLayersHelper.registerExtraOverlayLayers(context, style)
-            }
+                com.example.map.LaneMapLayerHelper.areLaneOverlayLayersReady(style)
+            }.getOrDefault(false)
+            laneLayersReady = layersOk
             loadedStyle = style
         }
     }
@@ -272,7 +277,7 @@ fun MapLibreMapContainer(
     // 1. ROUTE LINES EFFECT — runs when route candidates, selected index, active nav route, or progress changes.
     // Splits active navigation route into driven (gray) and remaining (highlighted + chevrons) segments off-thread.
     val routeSplitBucket = if (activeNavRoute != null) snappedShapeIndex else 0
-    LaunchedEffect(loadedStyle, candidateRoutes, selectedRouteIndex, activeNavRoute, routeSplitBucket, laneOverlay) {
+    LaunchedEffect(loadedStyle, candidateRoutes, selectedRouteIndex, activeNavRoute, routeSplitBucket, laneOverlay, laneHighlightEnabled, laneLayersReady) {
         val style = loadedStyle ?: return@LaunchedEffect
         if (!style.isFullyLoaded) return@LaunchedEffect
 
@@ -283,10 +288,21 @@ fun MapLibreMapContainer(
         if (activeNavRoute != null && activeNavRoute.shape.size >= 2) {
             val shape = activeNavRoute.shape
             val splitIdx = routeSplitBucket.coerceIn(0, shape.lastIndex)
-            val (drivenFc, remainingFc) = if (splitIdx <= 0 && laneOverlay == null) {
-                emptyFc to routeGeoJsonCache.getOrBuildFeatureCollection(
-                    route = activeNavRoute,
-                    colorHex = MapStyleBuilder.ROUTE_COLOR_0
+            val effectiveOverlay = com.example.map.RouteOverlaySplitter.resolveEffectiveOverlayForSplit(
+                route = activeNavRoute,
+                overlay = laneOverlay,
+                isNavigating = true,
+                laneHighlightEnabled = laneHighlightEnabled,
+                laneLayersReady = laneLayersReady && com.example.map.LaneMapLayerHelper.areLaneOverlayLayersReady(style)
+            )
+            val (drivenFc, remainingFc, gapFc) = if (splitIdx <= 0 && effectiveOverlay == null) {
+                Triple(
+                    emptyFc,
+                    routeGeoJsonCache.getOrBuildFeatureCollection(
+                        route = activeNavRoute,
+                        colorHex = MapStyleBuilder.ROUTE_COLOR_0
+                    ),
+                    emptyFc
                 )
             } else {
                 withContext(Dispatchers.Default) {
@@ -302,7 +318,7 @@ fun MapLibreMapContainer(
                     val remainingSegments = com.example.map.RouteOverlaySplitter.splitRemainingRouteExcludingOverlay(
                         shape = shape,
                         snappedShapeIndex = splitIdx,
-                        overlay = laneOverlay
+                        overlay = effectiveOverlay
                     )
                     val remFeatures = remainingSegments.mapNotNull { seg ->
                         if (seg.size < 2) return@mapNotNull null
@@ -317,7 +333,23 @@ fun MapLibreMapContainer(
                     } else {
                         emptyFc
                     }
-                    driven to rem
+                    val gapPoints = com.example.map.RouteOverlaySplitter.extractOverlayGap(
+                        shape = shape,
+                        snappedShapeIndex = splitIdx,
+                        overlay = effectiveOverlay
+                    )
+                    val gap = if (gapPoints.size >= 2) {
+                        val pts = gapPoints.map { Point.fromLngLat(it.lon, it.lat) }
+                        FeatureCollection.fromFeature(
+                            Feature.fromGeometry(LineString.fromLngLats(pts)).apply {
+                                addStringProperty("mode", activeNavRoute.travelMode.code)
+                                addStringProperty("color", MapStyleBuilder.ROUTE_COLOR_0)
+                            }
+                        )
+                    } else {
+                        emptyFc
+                    }
+                    Triple(driven, rem, gap)
                 }
             }
             if (!style.isFullyLoaded) return@LaunchedEffect
@@ -325,6 +357,7 @@ fun MapLibreMapContainer(
                 routeSources.forEach { src -> style.getSourceAs<GeoJsonSource>(src)?.setGeoJson(emptyFc) }
                 style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_DRIVEN_ROUTE)?.setGeoJson(drivenFc)
                 style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_PRIMARY_ROUTE)?.setGeoJson(remainingFc)
+                style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_ROUTE_OVERLAY_GAP)?.setGeoJson(gapFc)
             }
         } else if (candidateRoutes.isNotEmpty()) {
             val safeSelectedIdx = selectedRouteIndex.coerceIn(0, candidateRoutes.lastIndex)
@@ -356,12 +389,14 @@ fun MapLibreMapContainer(
                 }
                 style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_DRIVEN_ROUTE)?.setGeoJson(emptyFc)
                 style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_PRIMARY_ROUTE)?.setGeoJson(primaryFc)
+                style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_ROUTE_OVERLAY_GAP)?.setGeoJson(emptyFc)
             }
         } else {
             runCatching {
                 routeSources.forEach { src -> style.getSourceAs<GeoJsonSource>(src)?.setGeoJson(emptyFc) }
                 style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_DRIVEN_ROUTE)?.setGeoJson(emptyFc)
                 style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_PRIMARY_ROUTE)?.setGeoJson(emptyFc)
+                style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_ROUTE_OVERLAY_GAP)?.setGeoJson(emptyFc)
             }
         }
     }
@@ -476,9 +511,10 @@ fun MapLibreMapContainer(
         val style = loadedStyle ?: return@LaunchedEffect
         com.example.map.MapExtraLayersHelper.updateManeuverArrow(style, maneuverArrow, enlargedManeuverArrow)
     }
-    LaunchedEffect(loadedStyle, laneOverlay, laneHighlightColorHex, laneConfidence, isNightMode) {
+    LaunchedEffect(loadedStyle, laneOverlay, laneHighlightEnabled, laneHighlightColorHex, laneConfidence, isNightMode) {
         val style = loadedStyle ?: return@LaunchedEffect
-        com.example.map.LaneMapLayerHelper.updateLaneOverlay(style, laneOverlay, laneHighlightColorHex, laneConfidence, isNightMode)
+        val overlayToDraw = if (laneHighlightEnabled && activeNavRoute != null) laneOverlay else null
+        com.example.map.LaneMapLayerHelper.updateLaneOverlay(style, overlayToDraw, laneHighlightColorHex, laneConfidence, isNightMode)
     }
     LaunchedEffect(loadedStyle, destinationParkingSpots) {
         val style = loadedStyle ?: return@LaunchedEffect

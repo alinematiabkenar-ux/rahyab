@@ -42,7 +42,7 @@ class RahYabApplication : Application() {
     private val onlineSearchDelegate = lazy { OnlineOregonDevSearchClient() }
     val onlineOregonDevSearchClient: OnlineOregonDevSearchClient by onlineSearchDelegate
 
-    private val routingEngineDelegate = lazy { ValhallaRoutingEngine(this, packManager, osmLaneRepository) }
+    private val routingEngineDelegate = lazy { ValhallaRoutingEngine(this, packManager, osmLaneRepository, extrasDbReader) }
     val routingEngine: ValhallaRoutingEngine by routingEngineDelegate
 
     private val locationTrackerDelegate = lazy { LocationTracker(this) }
@@ -80,7 +80,9 @@ class RahYabApplication : Application() {
         // initialized lazily so that if a crash log is pending on next launch, MainActivity
         // can show the safe crash recovery screen without touching any of them.
         if (CrashLogManager.readPendingCrashLog(this) == null) {
-            com.example.data.packs.MapUpdateCheckWorker.schedulePeriodic(this)
+            Thread({
+                com.example.data.packs.MapUpdateCheckWorker.schedulePeriodic(this)
+            }, "rahyab-work-init").start()
         }
     }
 

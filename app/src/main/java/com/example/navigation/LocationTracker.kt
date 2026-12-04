@@ -69,7 +69,7 @@ class LocationTracker(context: Context) {
             if (isGpsFallbackActive) {
                 stopGpsFallback()
             }
-            if (isTracking && isActiveNavigationMode) {
+            if (isTracking && (isActiveNavigationMode || isAppInForeground)) {
                 rescheduleFusedFallbackWatchdog()
             }
             emitLocation(loc)
@@ -190,8 +190,8 @@ class LocationTracker(context: Context) {
             fusedClient.requestLocationUpdates(req, fusedCallback, Looper.getMainLooper())
         }
 
-        // During navigation, use Fused only; engage raw GPS_PROVIDER only if fused goes silent for 3 s
-        if (isActiveNavigationMode) {
+        // Engage raw GPS_PROVIDER fallback if Fused stays silent for 3 s during navigation OR foreground/car session
+        if (isActiveNavigationMode || isAppInForeground) {
             rescheduleFusedFallbackWatchdog()
         }
     }
@@ -207,13 +207,14 @@ class LocationTracker(context: Context) {
 
     @SuppressLint("MissingPermission")
     private fun activateGpsFallbackIfNeeded() {
-        if (!isTracking || !isActiveNavigationMode || isGpsFallbackActive) return
+        if (!isTracking || (!isActiveNavigationMode && !isAppInForeground) || isGpsFallbackActive) return
         runCatching {
             if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 isGpsFallbackActive = true
+                val interval = if (isActiveNavigationMode) NAV_INTERVAL_MS else FOREGROUND_MAP_INTERVAL_MS
                 locationManager.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
-                    NAV_INTERVAL_MS,
+                    interval,
                     0f,
                     gpsListener,
                     Looper.getMainLooper()
@@ -233,6 +234,10 @@ class LocationTracker(context: Context) {
         cancelFusedFallbackWatchdog()
         stopGpsFallback()
         runCatching { fusedClient.removeLocationUpdates(fusedCallback) }
+    }
+
+    internal fun setFixForTesting(fix: GpsFix?) {
+        _currentFix.value = fix
     }
 
     private fun isUsableLastKnownLocation(loc: Location): Boolean {

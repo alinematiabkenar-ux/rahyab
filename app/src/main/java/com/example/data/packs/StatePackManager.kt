@@ -105,9 +105,19 @@ class StatePackManager(
         ValhallaPerStateStorage.clearStateExtractedTiles(context.filesDir, stateCode)
     }
 
-    fun cleanupLegacyUnifiedValhallaTilesOnce(): ValhallaPerStateStorage.LegacyCleanupResult {
+    fun cleanupLegacyUnifiedValhallaTilesOnce(
+        verifyGraphOpened: () -> Boolean = {
+            ValhallaPerStateStorage.verifyInstalledPacksHaveReadablePerStateRouting(context.filesDir)
+        }
+    ): ValhallaPerStateStorage.LegacyCleanupResult {
         synchronized(legacyMigrationLock) {
-            return ValhallaPerStateStorage.migrateLegacyUnifiedTileDirOnce(context.filesDir) { message ->
+            return ValhallaPerStateStorage.migrateLegacyUnifiedTileDirOnce(
+                filesDir = context.filesDir,
+                verifyInstalledGraphsReady = {
+                    verifyGraphOpened() &&
+                        ValhallaPerStateStorage.verifyInstalledPacksHaveReadablePerStateRouting(context.filesDir)
+                }
+            ) { message ->
                 CrashLogManager.logError(context, "RoutingMigration", message)
             }
         }

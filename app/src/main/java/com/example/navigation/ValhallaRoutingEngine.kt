@@ -43,7 +43,8 @@ data class LastRouteDiagnostics(
 class ValhallaRoutingEngine(
     private val context: Context,
     private val packManager: StatePackManager,
-    private val osmLaneRepository: com.example.data.packs.OsmLaneRepository? = null
+    private val osmLaneRepository: com.example.data.packs.OsmLaneRepository? = null,
+    private val extrasDbReader: com.example.data.packs.ExtrasDbReader? = null
 ) {
     private val mutex = Mutex()
     private val enginePool = ValhallaEnginePool<Valhalla>(
@@ -248,13 +249,15 @@ class ValhallaRoutingEngine(
         return enrichRouteWithOsmExtras(traced)
     }
 
-    private fun enrichRouteWithOsmExtras(route: OfflineRoute): OfflineRoute {
-        val repo = osmLaneRepository ?: return route
-        return runCatching {
-            val osmData = repo.loadForRoute(route)
-            OsmLaneTagParser.enrichRouteWithOsmData(route, osmData)
-        }.getOrDefault(route)
-    }
+    private fun enrichRouteWithOsmExtras(route: OfflineRoute): OfflineRoute = runCatching {
+        val hpmsLookup: ((Int, Long?) -> Int?)? = extrasDbReader?.takeIf { it.hasAnyValidExtrasDb() }?.let { db ->
+            { idx, _ -> route.shape.getOrNull(idx)?.let { a -> route.shape.getOrNull(idx + 1)?.let { b ->
+                db.lookupHpmsThroughLanes((a.lat + b.lat) * 0.5, (a.lon + b.lon) * 0.5, ValhallaResponseParser.bearingDegrees(a, b).toFloat())
+            } } }
+        }
+        val repo = osmLaneRepository ?: return@runCatching LaneSectionProfiler.enrichRouteWithProfiles(route, emptyMap(), hpmsLookup)
+        OsmLaneTagParser.enrichRouteWithOsmData(route, repo.loadForRoute(route), hpmsLookup)
+    }.getOrDefault(route)
 
     private fun enrichRouteOnline(
         route: OfflineRoute,

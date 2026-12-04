@@ -1,6 +1,8 @@
 package com.example.map
 
+import com.example.data.search.OfflinePlaceSearchEngine
 import com.example.navigation.LatLon
+import com.example.navigation.OfflineRoute
 
 /**
  * V2: Pure-Kotlin geometry & zoom-width calculations for the redesigned on-map lane overlay:
@@ -20,6 +22,11 @@ object RouteOverlaySplitter {
     )
 
     const val WIDTH_SCALE_MULTIPLIER = 1.5f
+
+    // L3: Maximum hidden route distance around a maneuver; outside this span the blue route line stays drawn.
+    const val MAX_HIDE_BEFORE_HIGHWAY_METERS = 1000.0
+    const val MAX_HIDE_BEFORE_CITY_METERS = 600.0
+    const val MAX_HIDE_AFTER_MANEUVER_METERS = 60.0
 
     /** Every stop is 1.5x the previous stop (zoom 18 = 22.8 px >= 22 px). */
     val LANE_WIDTH_STOPS: List<Pair<Int, Float>> = OLD_LANE_WIDTH_STOPS.map { (z, w) ->
@@ -77,6 +84,9 @@ object RouteOverlaySplitter {
 
         val ovStart = overlay.overlayStartShapeIndex.coerceIn(0, shape.lastIndex)
         val ovEnd = overlay.overlayEndShapeIndex.coerceIn(ovStart, shape.lastIndex)
+        if (ovStart >= ovEnd || splitIdx >= ovEnd) {
+            return listOf(shape.subList(splitIdx, shape.size))
+        }
         val startPt = overlay.overlayStartPoint
         val endPt = overlay.overlayEndPoint
 
@@ -102,7 +112,7 @@ object RouteOverlaySplitter {
         val resumeIdx = maxOf(splitIdx, ovEnd)
         if (resumeIdx < shape.lastIndex) {
             val after = ArrayList<LatLon>(shape.size - resumeIdx + 1)
-            if (splitIdx <= ovEnd && endPt != null && !isSamePoint(endPt, shape[resumeIdx])) {
+            if (splitIdx < ovEnd && endPt != null && !isSamePoint(endPt, shape[resumeIdx])) {
                 after.add(endPt)
             }
             for (i in resumeIdx until shape.size) {
@@ -111,9 +121,189 @@ object RouteOverlaySplitter {
             if (after.size >= 2) {
                 segments.add(after)
             }
+        } else if (resumeIdx == shape.lastIndex && splitIdx < ovEnd && endPt != null && !isSamePoint(endPt, shape[resumeIdx])) {
+            segments.add(listOf(endPt, shape[resumeIdx]))
         }
 
         return segments
+    }
+
+    /**
+     * L2: Extracts the exact route polyline removed by [splitRemainingRouteExcludingOverlay],
+     * clipped to the remaining route ahead of [snappedShapeIndex].
+     *
+     * Rendered in the `"route-overlay-gap"` layer with `maxZoom = LaneMapLayerHelper.LANE_OVERLAY_MIN_ZOOM`
+     * so below zoom 15 the blue route line is completely continuous with zero white gaps.
+     * Returns emptyList() when [overlay] is null, invalid, or already behind [snappedShapeIndex].
+     */
+    fun extractOverlayGap(
+        shape: List<LatLon>,
+        snappedShapeIndex: Int,
+        overlay: LaneOverlayData?
+    ): List<LatLon> {
+        if (shape.size < 2 || overlay == null) return emptyList()
+        if (overlay.overlayStartShapeIndex < 0 || overlay.overlayEndShapeIndex < 0) return emptyList()
+
+        val splitIdx = snappedShapeIndex.coerceIn(0, shape.lastIndex)
+        if (splitIdx >= shape.lastIndex) return emptyList()
+
+        val ovStart = overlay.overlayStartShapeIndex.coerceIn(0, shape.lastIndex)
+        val ovEnd = overlay.overlayEndShapeIndex.coerceIn(ovStart, shape.lastIndex)
+        if (ovStart >= ovEnd || splitIdx >= ovEnd) return emptyList()
+
+        val startPt = overlay.overlayStartPoint
+        val endPt = overlay.overlayEndPoint
+
+        val gap = ArrayList<LatLon>(ovEnd - maxOf(splitIdx, ovStart) + 3)
+
+        // Start of gap matches the exact end of `before` (or `shape[splitIdx]` when already inside overlay)
+        val firstVertexIdx: Int
+        if (splitIdx <= ovStart) {
+            val gapStart = startPt ?: shape[ovStart]
+            gap.add(gapStart)
+            firstVertexIdx = ovStart + 1
+        } else {
+            gap.add(shape[splitIdx])
+            firstVertexIdx = splitIdx + 1
+        }
+
+        // Intermediate shape vertices strictly inside the gap
+        for (i in firstVertexIdx until ovEnd) {
+            val pt = shape[i]
+            if (!isSamePoint(gap.last(), pt)) {
+                gap.add(pt)
+            }
+        }
+
+        // End of gap matches the exact start of `after`
+        val gapEnd = if (endPt != null && !isSamePoint(endPt, shape[ovEnd])) {
+            endPt
+        } else {
+            shape[ovEnd]
+        }
+        if (!isSamePoint(gap.last(), gapEnd)) {
+            gap.add(gapEnd)
+        }
+
+        return if (gap.size >= 2) gap else emptyList()
+    }
+
+    /**
+     * L3 & L4: Never hides the blue route line without something drawn in its place.
+     *
+     * Returns null (keeping the full route line intact) whenever:
+     * - not actively navigating (route preview never splits),
+     * - lane highlight on map is OFF,
+     * - lane overlay layers failed to register / style is not loaded,
+     * - overlay is null, has no lane features with >= 2 points, or has < 2 road base points.
+     *
+     * Otherwise clamps the hidden route span to at most [MAX_HIDE_BEFORE_HIGHWAY_METERS] (1000 m)
+     * before a highway maneuver, [MAX_HIDE_BEFORE_CITY_METERS] (600 m) before a city maneuver,
+     * and [MAX_HIDE_AFTER_MANEUVER_METERS] (60 m) after the maneuver point.
+     */
+    fun resolveEffectiveOverlayForSplit(
+        route: OfflineRoute?,
+        overlay: LaneOverlayData?,
+        isNavigating: Boolean,
+        laneHighlightEnabled: Boolean,
+        laneLayersReady: Boolean
+    ): LaneOverlayData? {
+        if (!isNavigating || !laneHighlightEnabled || !laneLayersReady) return null
+        if (route == null || route.shape.size < 2 || overlay == null) return null
+        if (overlay.lanes.isEmpty() || overlay.lanes.none { it.points.size >= 2 }) return null
+        if (overlay.roadBasePoints.size < 2) return null
+        if (overlay.overlayStartShapeIndex < 0 || overlay.overlayEndShapeIndex < 0) return null
+
+        val shape = route.shape
+        var startIdx = overlay.overlayStartShapeIndex.coerceIn(0, shape.lastIndex)
+        var endIdx = overlay.overlayEndShapeIndex.coerceIn(startIdx, shape.lastIndex)
+        if (startIdx >= endIdx) return null
+        var startPt = overlay.overlayStartPoint
+        var endPt = overlay.overlayEndPoint
+
+        val maneuver = route.maneuvers.firstOrNull { it.index == overlay.maneuverIndex }
+        val pivotIdx = (maneuver?.beginShapeIndex ?: endIdx).coerceIn(0, shape.lastIndex)
+        val isHighway = maneuver?.isHighwayRoad == true || maneuver?.isHighwayExitOrSplit == true
+        val maxBefore = if (isHighway) MAX_HIDE_BEFORE_HIGHWAY_METERS else MAX_HIDE_BEFORE_CITY_METERS
+        val maxAfter = MAX_HIDE_AFTER_MANEUVER_METERS
+
+        if (startIdx < pivotIdx) {
+            val distBefore = distanceBeforePivot(shape, startIdx, startPt, pivotIdx)
+            if (distBefore > maxBefore + 0.05) {
+                val clampedBefore = LaneOverlayGeometryHelper.collectBackwardWithIndex(shape, pivotIdx, maxBefore)
+                startIdx = clampedBefore.boundaryShapeIndex.coerceIn(0, pivotIdx)
+                startPt = clampedBefore.points.firstOrNull() ?: shape[startIdx]
+            }
+        }
+
+        if (endIdx > pivotIdx) {
+            val distAfter = distanceAfterPivot(shape, pivotIdx, endIdx, endPt)
+            if (distAfter > maxAfter + 0.05) {
+                val clampedAfter = LaneOverlayGeometryHelper.collectForwardWithIndex(shape, pivotIdx, maxAfter)
+                endIdx = clampedAfter.boundaryShapeIndex.coerceIn(pivotIdx, shape.lastIndex)
+                endPt = clampedAfter.points.lastOrNull() ?: shape[endIdx]
+            }
+        }
+
+        if (startIdx >= endIdx) return null
+        return overlay.copy(
+            overlayStartShapeIndex = startIdx,
+            overlayEndShapeIndex = endIdx,
+            overlayStartPoint = startPt,
+            overlayEndPoint = endPt
+        )
+    }
+
+    private fun distanceBeforePivot(
+        shape: List<LatLon>,
+        startIdx: Int,
+        startPt: LatLon?,
+        pivotIdx: Int
+    ): Double {
+        if (startIdx >= pivotIdx) return 0.0
+        var sum = 0.0
+        val firstVertex: Int
+        if (startPt != null && !isSamePoint(shape[startIdx], startPt)) {
+            val nextIdx = (startIdx + 1).coerceAtMost(pivotIdx)
+            sum += OfflinePlaceSearchEngine.haversineMeters(
+                startPt.lat, startPt.lon, shape[nextIdx].lat, shape[nextIdx].lon
+            )
+            firstVertex = nextIdx
+        } else {
+            firstVertex = startIdx
+        }
+        for (i in firstVertex until pivotIdx) {
+            sum += OfflinePlaceSearchEngine.haversineMeters(
+                shape[i].lat, shape[i].lon, shape[i + 1].lat, shape[i + 1].lon
+            )
+        }
+        return sum
+    }
+
+    private fun distanceAfterPivot(
+        shape: List<LatLon>,
+        pivotIdx: Int,
+        endIdx: Int,
+        endPt: LatLon?
+    ): Double {
+        if (endIdx <= pivotIdx) return 0.0
+        var sum = 0.0
+        val lastFullVertex = if (endPt != null && !isSamePoint(endPt, shape[endIdx])) {
+            (endIdx - 1).coerceAtLeast(pivotIdx)
+        } else {
+            endIdx
+        }
+        for (i in pivotIdx until lastFullVertex) {
+            sum += OfflinePlaceSearchEngine.haversineMeters(
+                shape[i].lat, shape[i].lon, shape[i + 1].lat, shape[i + 1].lon
+            )
+        }
+        if (endPt != null && !isSamePoint(endPt, shape[endIdx])) {
+            sum += OfflinePlaceSearchEngine.haversineMeters(
+                shape[lastFullVertex].lat, shape[lastFullVertex].lon, endPt.lat, endPt.lon
+            )
+        }
+        return sum
     }
 
     private fun interpolateStops(stops: List<Pair<Int, Float>>, zoom: Double): Float {

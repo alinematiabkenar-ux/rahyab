@@ -8,6 +8,7 @@ import com.example.navigation.LocationTracker
 import com.example.navigation.MissingStatesException
 import com.example.navigation.TravelMode
 import com.example.ui.screens.ModePreviewSummary
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -15,19 +16,41 @@ import kotlinx.coroutines.launch
  * is chosen, applies "Too far" limits (>50 km walk, >150 km bike), remembers the last chosen mode,
  * and switches displayed map routes immediately when the user taps a mode chip.
  */
-internal fun RahYabViewModel.calculateAllTravelModePreviewsImpl() {
+internal fun RahYabViewModel.calculateAllTravelModePreviewsImpl(explicitOrigin: LatLon? = null) {
     val dest = _selectedPlace.value ?: return
-    val origin = getEffectiveReferenceLocation()
     val s = settings.value
     val activeMode = _selectedTravelMode.value
-    val routingHeading = LocationTracker.resolveRoutingHeadingDegrees(currentGpsFix.value)
-    val straightLineMeters = OfflinePlaceSearchEngine.haversineMeters(origin.lat, origin.lon, dest.lat, dest.lon)
 
     multiModePreviewJob?.cancel()
     multiModePreviewJob = viewModelScope.launch {
-        _isCalculatingRoute.value = true
         _routeError.value = null
         _missingStatesForRoute.value = emptyList()
+
+        val nav = _navigationState.value
+        val initialOrigin = com.example.navigation.NavigationOriginResolver.resolveVehicleRouteOrigin(
+            currentFix = currentGpsFix.value,
+            activeNavSnapped = nav.snappedLocation,
+            isActivelyNavigating = nav.isNavigating,
+            explicitOrigin = explicitOrigin
+        )
+        val origin = if (initialOrigin != null) {
+            _isWaitingForGpsForRoute.value = false
+            initialOrigin
+        } else {
+            locationTracker.startTracking()
+            _isCalculatingRoute.value = false
+            _isWaitingForGpsForRoute.value = true
+            val awaitedFix = currentGpsFix.first { fix ->
+                com.example.navigation.NavigationOriginResolver.isValidRouteOriginFix(fix)
+            }
+            _isWaitingForGpsForRoute.value = false
+            if (_selectedPlace.value?.id != dest.id) return@launch
+            LatLon(awaitedFix!!.lat, awaitedFix.lon)
+        }
+
+        val routingHeading = LocationTracker.resolveRoutingHeadingDegrees(currentGpsFix.value)
+        val straightLineMeters = OfflinePlaceSearchEngine.haversineMeters(origin.lat, origin.lon, dest.lat, dest.lon)
+        _isCalculatingRoute.value = true
 
         val initialSummaries = TravelMode.entries.associateWith { mode ->
             val tooFarStraight = TravelMode.isTooFar(mode, straightLineMeters)

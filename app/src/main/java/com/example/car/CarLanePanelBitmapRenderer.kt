@@ -37,7 +37,8 @@ data class CarLanePanelSpec(
     val exitBadgeText: String?,
     val streetLabel: String?,
     val footerText: String?,
-    val isLowConfidence: Boolean
+    val isLowConfidence: Boolean,
+    val wideningLabel: String? = null
 )
 
 /**
@@ -109,6 +110,12 @@ object CarLanePanelBitmapRenderer {
         } else {
             decision.positionText(language)
         }
+        val wideningLabel = com.example.navigation.LaneWideningVoiceHelper.formatWideningPanelLabel(
+            profile = nav.route?.laneSectionProfilesByManeuverIndex?.get(maneuver.index),
+            distanceToManeuverMeters = nav.displayedManeuverDistanceMeters,
+            unit = unit,
+            language = language
+        )
         return CarLanePanelSpec(
             maneuverIndex = maneuver.index,
             lanes = visibleLanes,
@@ -117,7 +124,8 @@ object CarLanePanelBitmapRenderer {
             exitBadgeText = exitBadge,
             streetLabel = street,
             footerText = footer,
-            isLowConfidence = isLow
+            isLowConfidence = isLow,
+            wideningLabel = wideningLabel
         )
     }
 
@@ -192,6 +200,26 @@ object CarLanePanelBitmapRenderer {
             canvas.drawText(label, headerX, headerTop + 24f, headerTextPaint)
         }
 
+        val hasWideningBanner = !spec.wideningLabel.isNullOrBlank()
+        if (hasWideningBanner) {
+            val wRect = RectF(16f, 52f, w - 16f, 80f)
+            val wBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(72, 245, 158, 11) }
+            val wBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(190, 251, 191, 36)
+                style = Paint.Style.STROKE
+                strokeWidth = 1.6f
+            }
+            val wTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 18f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawRoundRect(wRect, 8f, 8f, wBg)
+            canvas.drawRoundRect(wRect, 8f, 8f, wBorder)
+            canvas.drawText(ellipsizeText(spec.wideningLabel!!, wTextPaint, wRect.width() - 16f), w * 0.5f, wRect.bottom - 7f, wTextPaint)
+        }
+
         // Lane boxes row (strict physical Left-to-Right order)
         val styles = LaneTierPalette.resolveStylesForLanes(
             lanes = spec.lanes,
@@ -200,7 +228,7 @@ object CarLanePanelBitmapRenderer {
             isNightMode = isNightMode
         )
         val laneCount = spec.lanes.size
-        val laneAreaTop = 58f
+        val laneAreaTop = if (hasWideningBanner) 88f else 58f
         val laneAreaBottom = if (spec.footerText.isNullOrBlank()) h - 18f else h - 54f
         val laneH = laneAreaBottom - laneAreaTop
         val sidePad = 16f

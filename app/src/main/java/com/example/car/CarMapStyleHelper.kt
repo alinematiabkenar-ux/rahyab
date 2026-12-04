@@ -30,8 +30,8 @@ import org.maplibre.geojson.Point
  */
 internal object CarMapStyleHelper {
 
-    fun registerAllCarStyleImages(context: Context, style: Style, isNightMode: Boolean) {
-        runCatching {
+    fun registerAllCarStyleImages(context: Context, style: Style, isNightMode: Boolean): Boolean {
+        return runCatching {
             style.addImage(MapStyleBuilder.IMAGE_USER_ARROW, createArrowBitmap(isPoorGps = false))
             style.addImage(MapStyleBuilder.IMAGE_USER_ARROW_GRAY, createArrowBitmap(isPoorGps = true))
             style.addImage(MapStyleBuilder.IMAGE_USER_CAR, createArrowBitmap(isPoorGps = false))
@@ -45,7 +45,8 @@ internal object CarMapStyleHelper {
                 style.addImage(MapStyleBuilder.IMAGE_TRAFFIC_LIGHT, it)
             }
             MapExtraLayersHelper.registerExtraOverlayLayers(context, style)
-        }
+            com.example.map.LaneMapLayerHelper.areLaneOverlayLayersReady(style)
+        }.getOrDefault(false)
     }
 
     fun updatePositionAndRoutes(
@@ -54,7 +55,8 @@ internal object CarMapStyleHelper {
         laneHighlightEnabled: Boolean = true,
         laneHighlightColorHex: String = com.example.map.LaneHighlightColor.BLUE.hex,
         updatePuck: Boolean = true,
-        isNightMode: Boolean = false
+        isNightMode: Boolean = false,
+        laneLayersReady: Boolean = true
     ) {
         if (style == null || !style.isFullyLoaded) return
         val hub = app.navigationHub
@@ -89,6 +91,13 @@ internal object CarMapStyleHelper {
             if (activeRoute != null && activeRoute.shape.size >= 2) {
                 val shape = activeRoute.shape
                 val split = nav.snappedShapeIndex.coerceIn(0, shape.lastIndex)
+                val effectiveOverlay = com.example.map.RouteOverlaySplitter.resolveEffectiveOverlayForSplit(
+                    route = activeRoute,
+                    overlay = laneOverlay,
+                    isNavigating = nav.isNavigating && !nav.hasArrived,
+                    laneHighlightEnabled = laneHighlightEnabled,
+                    laneLayersReady = laneLayersReady && com.example.map.LaneMapLayerHelper.areLaneOverlayLayersReady(style)
+                )
                 val driven = if (split >= 1) {
                     FeatureCollection.fromFeature(
                         Feature.fromGeometry(LineString.fromLngLats(shape.subList(0, split + 1).map { Point.fromLngLat(it.lon, it.lat) }))
@@ -97,19 +106,35 @@ internal object CarMapStyleHelper {
                 val remainingSegments = com.example.map.RouteOverlaySplitter.splitRemainingRouteExcludingOverlay(
                     shape = shape,
                     snappedShapeIndex = split,
-                    overlay = laneOverlay
+                    overlay = effectiveOverlay
                 )
                 val remFeatures = remainingSegments.mapNotNull { seg ->
                     if (seg.size < 2) return@mapNotNull null
                     val pts = seg.map { Point.fromLngLat(it.lon, it.lat) }
                     Feature.fromGeometry(LineString.fromLngLats(pts)).apply {
+                        addStringProperty("mode", activeRoute.travelMode.code)
                         addStringProperty("color", MapStyleBuilder.ROUTE_COLOR_0)
                     }
                 }
                 val rem = if (remFeatures.isNotEmpty()) FeatureCollection.fromFeatures(remFeatures) else emptyFc
+                val gapPoints = com.example.map.RouteOverlaySplitter.extractOverlayGap(
+                    shape = shape,
+                    snappedShapeIndex = split,
+                    overlay = effectiveOverlay
+                )
+                val gapFc = if (gapPoints.size >= 2) {
+                    val pts = gapPoints.map { Point.fromLngLat(it.lon, it.lat) }
+                    FeatureCollection.fromFeature(
+                        Feature.fromGeometry(LineString.fromLngLats(pts)).apply {
+                            addStringProperty("mode", activeRoute.travelMode.code)
+                            addStringProperty("color", MapStyleBuilder.ROUTE_COLOR_0)
+                        }
+                    )
+                } else emptyFc
                 MapStyleBuilder.ALL_ROUTE_SOURCES.forEach { style.getSourceAs<GeoJsonSource>(it)?.setGeoJson(emptyFc) }
                 style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_DRIVEN_ROUTE)?.setGeoJson(driven)
                 style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_PRIMARY_ROUTE)?.setGeoJson(rem)
+                style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_ROUTE_OVERLAY_GAP)?.setGeoJson(gapFc)
             } else {
                 val candidates = hub.candidateRoutes.value
                 val selIdx = hub.selectedRouteIndex.value.coerceIn(0, candidates.lastIndex.coerceAtLeast(0))
@@ -126,6 +151,7 @@ internal object CarMapStyleHelper {
                 } else emptyFc
                 style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_DRIVEN_ROUTE)?.setGeoJson(emptyFc)
                 style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_PRIMARY_ROUTE)?.setGeoJson(primary)
+                style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_ROUTE_OVERLAY_GAP)?.setGeoJson(emptyFc)
             }
 
             val place = hub.selectedPlace.value
@@ -163,7 +189,7 @@ internal object CarMapStyleHelper {
             )
             com.example.map.LaneMapLayerHelper.updateLaneOverlay(
                 style = style,
-                overlay = laneOverlay,
+                overlay = if (nav.isNavigating && laneHighlightEnabled) laneOverlay else null,
                 highlightColorHex = laneHighlightColorHex,
                 laneConfidence = nav.laneConfidence,
                 isNightMode = isNightMode

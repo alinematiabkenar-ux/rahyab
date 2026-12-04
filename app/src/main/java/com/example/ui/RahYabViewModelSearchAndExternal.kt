@@ -157,7 +157,7 @@ internal fun RahYabViewModel.dropPinOnMapImpl(lat: Double, lon: Double) {
     _cameraCommand.value = CameraTargetCommand(lat = lat, lon = lon, zoom = 15.0, anchorLowerThird = false)
 }
 
-internal fun RahYabViewModel.selectPlaceImpl(place: PlaceSearchResult) {
+internal fun RahYabViewModel.selectPlaceImpl(place: PlaceSearchResult, explicitOrigin: com.example.navigation.LatLon? = null) {
     clearDestinationParkingStateImpl(); clearPlaceLiveInsightsImpl()
     _selectedPlace.value = place
     _candidateRoutes.value = emptyList()
@@ -172,7 +172,7 @@ internal fun RahYabViewModel.selectPlaceImpl(place: PlaceSearchResult) {
         anchorLowerThird = false
     )
     _selectedTravelMode.value = settings.value.lastTravelMode
-    calculateAllTravelModePreviewsImpl()
+    calculateAllTravelModePreviewsImpl(explicitOrigin)
     viewModelScope.launch {
         val installedCodes = getInstalledStateCodeSet()
         if (installedCodes.isNotEmpty() &&
@@ -203,6 +203,7 @@ internal fun RahYabViewModel.selectPlaceImpl(place: PlaceSearchResult) {
 internal fun RahYabViewModel.clearSelectedPlaceImpl() {
     clearDestinationParkingStateImpl(); clearPlaceLiveInsightsImpl()
     multiModePreviewJob?.cancel()
+    _isWaitingForGpsForRoute.value = false
     _modePreviewSummaries.value = emptyMap()
     _selectedPlace.value = null
     _candidateRoutes.value = emptyList()

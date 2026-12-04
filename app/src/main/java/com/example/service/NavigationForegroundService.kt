@@ -182,7 +182,21 @@ class NavigationForegroundService : Service() {
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_BODY, body)
             }
-            ContextCompat.startForegroundService(context, intent)
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (t: Throwable) {
+                // On Android 14/15 when launched from Android Auto while the phone is locked,
+                // OS foreground-service promotion may throw ForegroundServiceStartNotAllowedException
+                // or SecurityException. Keep navigation alive via CarAppService without crashing.
+                shouldRemainRunning = false
+                isServiceCreatedAndRunning = false
+                com.example.util.CrashLogManager.logError(
+                    context,
+                    "NavFGS",
+                    "startForegroundService blocked (continuing headless navigation)",
+                    t
+                )
+            }
         }
 
         /**

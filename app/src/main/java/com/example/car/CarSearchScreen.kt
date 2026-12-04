@@ -45,6 +45,7 @@ class CarSearchScreen(
     private var queryText: String = ""
     private var results: List<PlaceSearchResult> = emptyList()
     private var isSearching: Boolean = false
+    private var missingSearchDiagnostic: String? = null
 
     init {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
@@ -81,6 +82,7 @@ class CarSearchScreen(
         if (trimmed.isEmpty()) {
             results = emptyList()
             isSearching = false
+            missingSearchDiagnostic = null
             invalidate()
             return
         }
@@ -88,6 +90,7 @@ class CarSearchScreen(
         invalidate()
         searchJob = scope?.launch {
             if (!immediate) delay(280L)
+            app.navigationHub.ensureLocalPacksReadyOffline()
             val ref = app.navigationHub.getCurrentReferenceLocation()
             val found = runCatching {
                 app.offlineSearchEngine.search(
@@ -97,6 +100,14 @@ class CarSearchScreen(
                     limit = 6
                 )
             }.getOrDefault(emptyList())
+            missingSearchDiagnostic = if (found.isEmpty()) {
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    com.example.data.packs.LocalPackHealthHelper.describeMissingSearchMessage(
+                        app.packManager,
+                        settings.language
+                    )
+                }
+            } else null
             results = found.sortedBy { it.distanceMeters }
             isSearching = false
             invalidate()
@@ -144,7 +155,7 @@ class CarSearchScreen(
                 listBuilder.addItem(buildPlaceRow(place))
             }
         } else {
-            listBuilder.setNoItemsMessage(str.carNoResults)
+            listBuilder.setNoItemsMessage(missingSearchDiagnostic ?: str.carNoResults)
             results.take(6).forEach { place ->
                 listBuilder.addItem(buildPlaceRow(place))
             }

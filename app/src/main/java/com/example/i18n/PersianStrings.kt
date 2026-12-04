@@ -555,6 +555,11 @@ object PersianStrings : AppStrings {
     // V6: 4-Lane Demo (2 Blue + HOV)
     override val simFourLaneTwoBlueHovTitle = "دموی ۴ خط (۲ خط آبی + HOV)"
     override val simFourLaneTwoBlueHovButton = "اجرای دموی ۴ خط"
+    // W6: Road-widening simulation scenarios
+    override val simCityWideningTitle = "عریض شدن شهری ۲ به ۳ خط (۷۰ متر)"
+    override val simCityWideningButton = "اجرای ۲ به ۳ خط"
+    override val simHighwayExitWideningTitle = "خط خروجی جدید آزادراه (۴۰۰ متر)"
+    override val simHighwayExitWideningButton = "اجرای خط خروجی"
     // S7: Lane voice log diagnostics
     override val diagSectionLaneVoiceLog = "گزارش اعلام صوتی خطوط"
     override val diagNoLaneVoiceLogs = "هنوز اعلام صوتی خطی ثبت نشده است"
@@ -571,4 +576,11 @@ object PersianStrings : AppStrings {
     override val diagRoutingSelfTestRunning = "در حال تست…"
     override val diagRoutingUsesMotorwayLabel = "استفاده از I-5 / آزادراه"
     override val diagRoutingSanityWarningLabel = "هشدار سلامت مسیر"
+    // Offline AA startup, Waiting for GPS & local pack file diagnostics
+    override val waitingForGps = "در انتظار GPS"
+    override val waitingForGpsRouteDetail = "در انتظار دریافت موقعیت GPS پیش از محاسبه مسیر…"
+    override val offlineFileMissingMap = "فایل نقشه آفلاین (.pmtiles) یافت نشد یا خواندنی نیست. رهیا‌ب را روی گوشی باز کنید تا نقشه دانلود یا ترمیم شود."
+    override val offlineFileMissingSearch = "فایل جستجوی آفلاین (_places.db) یافت نشد یا خواندنی نیست. رهیا‌ب را روی گوشی باز کنید تا نقشه دانلود یا ترمیم شود."
+    override val offlineFileMissingRouting = "فایل مسیریابی آفلاین (_valhalla.tar) یافت نشد یا خواندنی نیست. رهیا‌ب را روی گوشی باز کنید تا نقشه دانلود یا ترمیم شود."
+    override val offlineFileUnreadableFormat = "فایل آفلاین مورد نیاز یافت نشد یا خواندنی نیست: %s"
 }

@@ -155,17 +155,36 @@ class HeadlessLaneVoiceCoordinator(
                         val signals = cur.turnFocusFinalSignalDistanceBeforeManeuverMeters
                             ?.takeIf { it > RouteTrafficSignalMatcher.AT_TARGET_INTERSECTION_RADIUS_METERS }
                             ?.let { listOf(it) }.orEmpty()
-                        if (!scheduler.isMainWindowReached(m.index, cur.distanceToNextManeuverMeters, cur.currentSpeedMps, isHwy, dec, currentAssumedLane, signals)) {
-                            null
-                        } else {
-                            LaneVoiceCueBuilder.buildStandaloneCue(dec, m.type, settings.language, currentAssumedLane)?.also { phrase ->
-                                val now = clockMs()
-                                scheduler.markMainSpokenExternally(m.index, phrase, now)
-                                val targets = LaneVoiceCueBuilder.resolveUsableTargetIndices(dec)
-                                val cross = LaneVoiceCueScheduler.computeLanesToCross(targets, dec.slots.size, currentAssumedLane)
-                                LaneVoiceLogStore.record(m.index, cur.distanceToNextManeuverMeters, cur.currentSpeedMps, phrase, dec.confidence, currentAssumedLane, cross, LaneVoiceLogStore.MODE_TURN_FOCUS, now)
-                            }
+                        val result = LaneWideningVoiceHelper.resolveTurnFocusPostBeepPhrase(
+                            route = cur.route,
+                            maneuver = m,
+                            distanceToManeuverMeters = cur.distanceToNextManeuverMeters,
+                            speedMps = cur.currentSpeedMps,
+                            isHighway = isHwy,
+                            decision = dec,
+                            assumedLane = currentAssumedLane,
+                            intermediateSignalDistances = signals,
+                            scheduler = scheduler,
+                            unit = settings.distanceUnit,
+                            language = settings.language
+                        )
+                        val phrase = result.phrase
+                        if (!phrase.isNullOrBlank() && result.consumesMainCue) {
+                            val now = clockMs()
+                            scheduler.markMainSpokenExternally(m.index, phrase, now)
+                            val targets = LaneVoiceCueBuilder.resolveUsableTargetIndices(dec)
+                            val cross = LaneVoiceCueScheduler.computeLanesToCross(targets, dec.slots.size, currentAssumedLane)
+                            val prof = cur.route?.laneSectionProfilesByManeuverIndex?.get(m.index)
+                            LaneVoiceLogStore.record(
+                                m.index, cur.distanceToNextManeuverMeters, cur.currentSpeedMps, phrase,
+                                dec.confidence, currentAssumedLane, cross, LaneVoiceLogStore.MODE_TURN_FOCUS, now,
+                                isWideningCue = result.isWideningCue,
+                                wideningStatus = prof?.status,
+                                wideningDistanceBeforeManeuverMeters = prof?.wideningDistanceBeforeManeuverMeters,
+                                addedSide = prof?.addedSide
+                            )
                         }
+                        phrase
                     }
                 },
                 onAllBeepsFinished = {}
@@ -181,6 +200,10 @@ class HeadlessLaneVoiceCoordinator(
             val signals = enriched.turnFocusFinalSignalDistanceBeforeManeuverMeters
                 ?.takeIf { it > RouteTrafficSignalMatcher.AT_TARGET_INTERSECTION_RADIUS_METERS }
                 ?.let { listOf(it) }.orEmpty()
+            val profile = route.laneSectionProfilesByManeuverIndex[targetM.index]
+            val unknownCap = if (profile?.status == LaneWideningStatus.UNKNOWN_BEFORE) {
+                LaneWideningVoiceHelper.computeUnknownBeforeCapMeters(route, targetM, isHwy)
+            } else null
             val action = scheduler.evaluateStep(
                 LaneVoiceStepInput(
                     routeId = route.id,
@@ -196,7 +219,10 @@ class HeadlessLaneVoiceCoordinator(
                     hasAddedExitLane = hasAddedExit,
                     stagedAnnouncementStage = maneuverToSpeak?.second,
                     intermediateIntersectionDistancesBeforeManeuverMeters = signals,
-                    nowMs = clockMs()
+                    nowMs = clockMs(),
+                    sectionProfile = profile,
+                    distanceUnit = settings.distanceUnit,
+                    unknownBeforeApproachDrawMeters = unknownCap
                 )
             )
             when (action?.kind) {
@@ -204,7 +230,12 @@ class HeadlessLaneVoiceCoordinator(
                     LaneVoiceLogStore.record(
                         targetM.index, enriched.distanceToNextManeuverMeters, enriched.currentSpeedMps,
                         action.phrase, action.confidence, action.assumedLane, action.lanesToCross,
-                        LaneVoiceLogStore.MODE_MERGED, clockMs()
+                        LaneVoiceLogStore.MODE_MERGED, clockMs(),
+                        isWideningCue = action.isWideningCue,
+                        wideningStatus = profile?.status,
+                        wideningDistanceBeforeManeuverMeters = action.wideningDistanceBeforeManeuverMeters
+                            ?: profile?.wideningDistanceBeforeManeuverMeters,
+                        addedSide = profile?.addedSide
                     )
                     action.phrase
                 }
@@ -225,7 +256,12 @@ class HeadlessLaneVoiceCoordinator(
                             targetM.index, enriched.distanceToNextManeuverMeters, enriched.currentSpeedMps,
                             action.phrase, action.confidence, action.assumedLane, action.lanesToCross,
                             if (action.kind == ScheduledLaneCueKind.REMINDER) LaneVoiceLogStore.MODE_REMINDER else LaneVoiceLogStore.MODE_SEPARATE_MAIN,
-                            clockMs()
+                            clockMs(),
+                            isWideningCue = action.isWideningCue,
+                            wideningStatus = profile?.status,
+                            wideningDistanceBeforeManeuverMeters = action.wideningDistanceBeforeManeuverMeters
+                                ?: profile?.wideningDistanceBeforeManeuverMeters,
+                            addedSide = profile?.addedSide
                         )
                     }
                     null
@@ -241,6 +277,11 @@ class HeadlessLaneVoiceCoordinator(
                 ManeuverTimingPlanner.findBackToBackFollowUp(route, enriched.currentManeuverIndex, enriched.currentSpeedMps)
             )
             val dec = if (shortTurn) null else enriched.laneDecision?.takeIf { it.maneuverIndex == m.index }
+            val mProfile = route.laneSectionProfilesByManeuverIndex[m.index]
+            val mIsHwy = m.isHighwayRoad || m.isHighwayExitOrSplit || enriched.currentSpeedMps >= 20f
+            val mUnknownCap = if (mProfile?.status == LaneWideningStatus.UNKNOWN_BEFORE) {
+                LaneWideningVoiceHelper.computeUnknownBeforeCapMeters(route, m, mIsHwy)
+            } else null
             voiceManager.speakManeuver(
                 maneuver = m,
                 distanceMeters = enriched.distanceToNextManeuverMeters,
@@ -256,7 +297,11 @@ class HeadlessLaneVoiceCoordinator(
                     val cur = currentStateProvider()
                     cur.isNavigating && !cur.isRerouting && cur.route?.id == route.id && cur.currentManeuver?.index == m.index
                 },
-                mergedLaneSentence = mergedLaneSentence
+                mergedLaneSentence = mergedLaneSentence,
+                sectionProfile = mProfile,
+                speedMps = enriched.currentSpeedMps,
+                isHighway = mIsHwy,
+                unknownBeforeApproachDrawMeters = mUnknownCap
             )
         }
     }

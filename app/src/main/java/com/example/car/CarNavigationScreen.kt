@@ -285,12 +285,16 @@ class CarNavigationScreen(
                 language = settings.language,
                 includeLanes = includeLanes,
                 lanesImageProvider = { lanes ->
+                    val wLabel = displayManeuver?.let { m ->
+                        com.example.navigation.LaneWideningVoiceHelper.formatWideningPanelLabel(
+                            nav.route?.laneSectionProfilesByManeuverIndex?.get(m.index),
+                            nav.displayedManeuverDistanceMeters, settings.distanceUnit, settings.language
+                        )
+                    }
                     CarLaneBitmapRenderer.renderLanesIcon(
-                        lanes = lanes,
-                        confidence = nav.laneConfidence,
-                        decision = nav.laneDecision,
-                        highlightColor = settings.laneHighlightColor,
-                        isNightMode = carContext.isDarkMode
+                        lanes = lanes, confidence = nav.laneConfidence, decision = nav.laneDecision,
+                        highlightColor = settings.laneHighlightColor, isNightMode = carContext.isDarkMode,
+                        wideningLabel = wLabel
                     )
                 },
                 laneConfidence = nav.laneConfidence,

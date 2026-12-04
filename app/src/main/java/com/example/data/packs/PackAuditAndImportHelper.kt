@@ -20,7 +20,6 @@ internal object PackAuditAndImportHelper {
         installedPackDao: InstalledPackDao,
         activeJobs: ConcurrentHashMap<String, Job>
     ) {
-        manager.cleanupLegacyUnifiedValhallaTilesOnce()
         val existing = installedPackDao.getAllOnce().associateBy { it.stateCode.lowercase() }
         for (state in UsStatesCatalog.allPackEntries) {
             val code = state.code

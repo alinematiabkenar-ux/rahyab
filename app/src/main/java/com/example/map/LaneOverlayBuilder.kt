@@ -177,7 +177,8 @@ object LaneOverlayBuilder {
 
         val pivotIdx = maneuver.beginShapeIndex.coerceIn(0, route.shape.lastIndex)
         val isHighwaySplit = maneuver.isHighwayExitOrSplit || maneuver.isHighwayRoad
-        val approachDrawMeters = computeV2ApproachDrawMeters(
+        val sectionProfile = route.laneSectionProfilesByManeuverIndex[maneuver.index]
+        val baseApproachDrawMeters = computeV2ApproachDrawMeters(
             route = route,
             pivotIdx = pivotIdx,
             maneuverLaneCount = lanes.size,
@@ -185,6 +186,14 @@ object LaneOverlayBuilder {
             effectiveStart = effectiveStart,
             isFocusMode = isFocusMode
         )
+        // W3: Never draw N lanes over an earlier narrower section; start map lane overlay at the widening point.
+        val approachDrawMeters = if (sectionProfile?.status == com.example.navigation.LaneWideningStatus.WIDENS &&
+            sectionProfile.wideningDistanceBeforeManeuverMeters != null
+        ) {
+            minOf(baseApproachDrawMeters, sectionProfile.wideningDistanceBeforeManeuverMeters)
+        } else {
+            baseApproachDrawMeters
+        }
         if (approachDrawMeters < 5.0) return null
 
         val beforeCollected = LaneOverlayGeometryHelper.collectBackwardWithIndex(route.shape, pivotIdx, approachDrawMeters)

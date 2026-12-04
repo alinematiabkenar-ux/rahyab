@@ -22,6 +22,7 @@ internal object MapStyleOverlayLayers {
         (MapStyleBuilder.ALL_ROUTE_SOURCES + listOf(
             MapStyleBuilder.SOURCE_DRIVEN_ROUTE,
             MapStyleBuilder.SOURCE_PRIMARY_ROUTE,
+            MapStyleBuilder.SOURCE_ROUTE_OVERLAY_GAP,
             MapStyleBuilder.SOURCE_DESTINATION,
             MapStyleBuilder.SOURCE_USER_REPORTS,
             MapStyleBuilder.SOURCE_CAMERAS,
@@ -91,6 +92,13 @@ internal object MapStyleOverlayLayers {
             .put(JSONArray().put("!=").put(JSONArray().put("get").put("mode")).put("walk"))
             .put(JSONArray().put("!=").put(JSONArray().put("get").put("mode")).put("bike"))
 
+        val routeCasingColor = if (isNightMode) "#0B1F3A" else "#0A2540"
+        val routeFillColorExpr = JSONArray()
+            .put("coalesce")
+            .put(JSONArray().put("get").put("color"))
+            .put(if (isNightMode) "#00E5FF" else MapStyleBuilder.ROUTE_COLOR_0)
+        val gapMaxZoom = LaneMapLayerHelper.LANE_OVERLAY_MIN_ZOOM.toDouble()
+
         layers.put(JSONObject().apply {
             put("id", MapStyleBuilder.LAYER_PRIMARY_ROUTE_CASING)
             put("type", "line")
@@ -101,7 +109,22 @@ internal object MapStyleOverlayLayers {
                 put("line-join", "round")
             })
             put("paint", JSONObject().apply {
-                put("line-color", if (isNightMode) "#0B1F3A" else "#0A2540")
+                put("line-color", routeCasingColor)
+                put("line-width", 13.0)
+            })
+        })
+        layers.put(JSONObject().apply {
+            put("id", MapStyleBuilder.LAYER_ROUTE_OVERLAY_GAP_CASING)
+            put("type", "line")
+            put("source", MapStyleBuilder.SOURCE_ROUTE_OVERLAY_GAP)
+            put("filter", driveRouteFilter)
+            put("maxzoom", gapMaxZoom)
+            put("layout", JSONObject().apply {
+                put("line-cap", "round")
+                put("line-join", "round")
+            })
+            put("paint", JSONObject().apply {
+                put("line-color", routeCasingColor)
                 put("line-width", 13.0)
             })
         })
@@ -115,13 +138,22 @@ internal object MapStyleOverlayLayers {
                 put("line-join", "round")
             })
             put("paint", JSONObject().apply {
-                put(
-                    "line-color",
-                    JSONArray()
-                        .put("coalesce")
-                        .put(JSONArray().put("get").put("color"))
-                        .put(if (isNightMode) "#00E5FF" else MapStyleBuilder.ROUTE_COLOR_0)
-                )
+                put("line-color", routeFillColorExpr)
+                put("line-width", 8.2)
+            })
+        })
+        layers.put(JSONObject().apply {
+            put("id", MapStyleBuilder.LAYER_ROUTE_OVERLAY_GAP)
+            put("type", "line")
+            put("source", MapStyleBuilder.SOURCE_ROUTE_OVERLAY_GAP)
+            put("filter", driveRouteFilter)
+            put("maxzoom", gapMaxZoom)
+            put("layout", JSONObject().apply {
+                put("line-cap", "round")
+                put("line-join", "round")
+            })
+            put("paint", JSONObject().apply {
+                put("line-color", routeFillColorExpr)
                 put("line-width", 8.2)
             })
         })

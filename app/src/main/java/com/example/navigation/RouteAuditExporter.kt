@@ -162,7 +162,7 @@ object RouteAuditExporter {
         val maxBodyBytes = MAX_AUDIT_BYTES - truncationMarker.toByteArray(Charsets.UTF_8).size
 
         for (maneuver in route.maneuvers) {
-            val block = formatManeuverBlock(route, maneuver, waysById, hpmsThroughLanesLookup)
+            val block = formatManeuverBlock(route, maneuver, waysById, hpmsThroughLanesLookup, laneVoiceLogs)
             val currentBytes = sb.toString().toByteArray(Charsets.UTF_8).size
             val blockBytes = block.toByteArray(Charsets.UTF_8).size
             if (currentBytes + blockBytes > maxBodyBytes) {
@@ -194,7 +194,8 @@ object RouteAuditExporter {
         route: OfflineRoute,
         maneuver: RouteManeuver,
         waysById: Map<Long, OsmLaneWayRecord>,
-        hpmsThroughLanesLookup: ((RouteManeuver) -> Int?)?
+        hpmsThroughLanesLookup: ((RouteManeuver) -> Int?)?,
+        laneVoiceLogs: List<LaneVoiceLogEntry>
     ): String = buildString {
         val edgeLaneCount = LaneGuidanceValidator.findApproachEdgeLaneCount(route, maneuver)
         val approachWayId = LaneGuidanceValidator.findApproachEdgeWayId(route, maneuver)
@@ -262,6 +263,28 @@ object RouteAuditExporter {
         if (exitSummary.isNotBlank() || maneuver.exitInfoSource != ExitInfoSource.NONE || maneuver.osmExitNodeId != null) {
             appendLine(
                 "  exit=${exitSummary.ifBlank { "none" }} | exitSource=${maneuver.exitInfoSource.name} | osmNode=${maneuver.osmExitNodeId ?: "-"}"
+            )
+        }
+
+        val sectionProfile = route.laneSectionProfilesByManeuverIndex[maneuver.index]
+            ?: if (maneuver.lanes.isNotEmpty()) {
+                LaneSectionProfiler.profileManeuver(route, maneuver, waysById)
+            } else null
+        if (sectionProfile != null) {
+            val wDist = sectionProfile.wideningDistanceBeforeManeuverMeters?.roundToInt()?.let { "${it}m" } ?: "-"
+            appendLine(
+                "  wideningStatus=${sectionProfile.status.name} | wideningDist=$wDist | prevCount=${sectionProfile.previousSectionCount ?: "-"} | targetCount=${sectionProfile.targetLaneCount} | addedSide=${sectionProfile.addedSide.name}"
+            )
+            val secList = sectionProfile.sections.joinToString(", ") { sec ->
+                "${sec.laneCount?.toString() ?: "?"}@${sec.lengthMeters.roundToInt()}m(${sec.source.name})"
+            }
+            appendLine("  sections=[$secList]")
+        }
+        val spokenWideningCues = laneVoiceLogs.filter { it.maneuverIndex == maneuver.index && it.isWideningCue }
+        for (cue in spokenWideningCues) {
+            val speedText = String.format(Locale.US, "%.1fm/s", cue.speedMps)
+            appendLine(
+                "  wideningCueSpoken=dist:${cue.distanceMeters.roundToInt()}m | speed:$speedText | mode:${cue.mode} | \"${cue.phrase}\""
             )
         }
     }

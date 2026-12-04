@@ -2,14 +2,14 @@
 
 ## Checklist
 - [x] W0 — DONE (Audit only, no code change — findings below)
-- [ ] W1 — TODO: Pure-Kotlin `LaneSectionProfiler` (walk backward 1500 m highway / 600 m city; constant-lane-count sections; trust order OSM `lanes:forward/backward`/`lanes` -> OSM `turn:lanes` slot count -> HPMS through lanes -> Valhalla `edge.lane_count` ONLY with explicit OSM lane tag; `NO_CHANGE` / `WIDENS` / `UNKNOWN_BEFORE`; `wideningPoint`, distance before maneuver, previous count, `addedSide`)
-- [ ] W2 — TODO: Voice rules in `LaneVoiceCueScheduler` & `LaneVoiceCueBuilder` (WIDENS timing/phrases EN & FA incl. highway exit lane, pre-widening suppression/side-hint-only, short turn pocket < 60 m, NO_CHANGE unchanged, UNKNOWN_BEFORE cap 200 m city / `computeApproachDrawDistanceMeters` min 400 m highway, dedupe & 60 m merge, Turn Focus pre-widening side-hint-only)
-- [ ] W3 — TODO: Visuals (top lane panel shows new-section lanes + `"3 lanes in 300 ft"` / `"۳ خط در ۳۰۰ فوت جلوتر"` updated every 10 m before widening point; map lane overlay starts at widening point, never drawing 3 lanes over 2-lane section)
-- [ ] W4 — TODO: Android Auto parity (same widening voice behavior in `HeadlessLaneVoiceCoordinator`; label in `CarLaneBitmapRenderer` lanes panel bitmap)
-- [ ] W5 — TODO: Diagnostics (add section status, sections list with count/length/source, widening point distance, addedSide, and actual distance/speed when widening cue spoken to `LaneVoiceLogStore` and `RouteAuditExporter` "Copy route audit")
-- [ ] W6 — TODO: Simulation (add Eugene city 2->3 left turn pocket 70 m before signal with middle through target, and highway added exit lane 400 m before exit; simulation plays new widening cues)
-- [ ] W7 — TODO: Unit tests (`RoadWideningLaneTest.kt` covering profiler, voice timings, EN/FA phrases in feet & meters, merge & dedupe, Turn Focus pre-widening suppression)
-- [ ] FINAL — TODO: All unit tests pass, APK builds with zero errors, mark everything DONE
+- [x] W1 — DONE: Pure-Kotlin `LaneSectionProfiler` (walk backward 1500 m highway / 600 m city; constant-lane-count sections; trust order OSM `lanes:forward/backward`/`lanes` -> OSM `turn:lanes` slot count -> HPMS through lanes -> Valhalla `edge.lane_count` ONLY with explicit OSM lane tag; `NO_CHANGE` / `WIDENS` / `UNKNOWN_BEFORE`; `wideningPoint`, distance before maneuver, previous count, `addedSide`; wired into route enrichment with lazy HPMS fallback)
+- [x] W2 — DONE: Voice rules in `LaneWideningVoiceHelper`, `LaneVoiceCueScheduler`, `VoicePhraseBuilder`, `VoiceGuidanceManager`, Turn Focus & ViewModel (WIDENS timing/phrases EN & FA in feet/meters incl. highway exit lane, pre-widening suppression/side-hint-only, short turn pocket < 60 m skips REMINDER, NO_CHANGE unchanged, UNKNOWN_BEFORE cap 200 m city / `computeApproachDrawDistanceMeters` min 400 m highway, dedupe & 60 m merge, Turn Focus pre-widening side-hint-only)
+- [x] W3 — DONE: Visuals (top lane panel shows new-section lanes + `"3 lanes in 300 ft"` / `"۳ خط در ۳۰۰ فوت جلوتر"` updated every 10 m before widening point; map lane overlay starts at widening point, never drawing 3 lanes over 2-lane section)
+- [x] W4 — DONE: Android Auto parity (same widening voice behavior in `HeadlessLaneVoiceCoordinator`; widening label in `CarLanePanelBitmapRenderer` and `CarLaneBitmapRenderer` lanes panel bitmaps)
+- [x] W5 — DONE: Diagnostics (added widening metadata to `LaneVoiceLogEntry`/`LaneVoiceLogStore`, and section status, sections list with count/length/source, widening distance, `addedSide`, and spoken widening cue distance/speed to `RouteAuditExporter` "Copy route audit")
+- [x] W6 — DONE: Simulation (`LaneWideningDemoScenarios` with Eugene city 2->3 left turn pocket 70 m before signal with middle through target, and highway added exit lane 400 m before exit; wired to Settings simulation buttons and `RahYabViewModelSimulation` with scheduler reset)
+- [x] W7 — DONE: Unit tests (`RoadWideningLaneTest.kt` covering profiler, trust order, voice timings, EN/FA phrases in feet & meters, short pocket REMINDER skip, UNKNOWN_BEFORE cap, merge & dedupe, Turn Focus pre-widening suppression, visual label & overlay start clamp, diagnostics/audit export, and W6 demo routes)
+- [x] FINAL — DONE: All unit tests pass and APK builds with zero errors
 
 ---
 

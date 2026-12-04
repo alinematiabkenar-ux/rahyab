@@ -39,6 +39,11 @@ internal fun RahYabViewModel.evaluateScheduledLaneVoiceImpl(
         ?.let { listOf(it) }
         .orEmpty()
 
+    val sectionProfile = route.laneSectionProfilesByManeuverIndex[maneuver.index]
+    val unknownCap = if (sectionProfile?.status == com.example.navigation.LaneWideningStatus.UNKNOWN_BEFORE) {
+        com.example.navigation.LaneWideningVoiceHelper.computeUnknownBeforeCapMeters(route, maneuver, isHighway)
+    } else null
+
     val action = laneVoiceCueScheduler.evaluateStep(
         LaneVoiceStepInput(
             routeId = route.id,
@@ -54,7 +59,10 @@ internal fun RahYabViewModel.evaluateScheduledLaneVoiceImpl(
             hasAddedExitLane = hasAddedExitLane,
             stagedAnnouncementStage = maneuverToSpeak?.second,
             intermediateIntersectionDistancesBeforeManeuverMeters = intermediateSignals,
-            nowMs = System.currentTimeMillis()
+            nowMs = System.currentTimeMillis(),
+            sectionProfile = sectionProfile,
+            distanceUnit = s.distanceUnit,
+            unknownBeforeApproachDrawMeters = unknownCap
         )
     ) ?: return null
 
@@ -67,7 +75,12 @@ internal fun RahYabViewModel.evaluateScheduledLaneVoiceImpl(
             confidence = action.confidence,
             assumedLane = action.assumedLane,
             lanesToCross = action.lanesToCross,
-            mode = com.example.navigation.LaneVoiceLogStore.MODE_MERGED
+            mode = com.example.navigation.LaneVoiceLogStore.MODE_MERGED,
+            isWideningCue = action.isWideningCue,
+            wideningStatus = sectionProfile?.status,
+            wideningDistanceBeforeManeuverMeters = action.wideningDistanceBeforeManeuverMeters
+                ?: sectionProfile?.wideningDistanceBeforeManeuverMeters,
+            addedSide = sectionProfile?.addedSide
         )
         return action.phrase
     }
@@ -106,7 +119,12 @@ internal fun RahYabViewModel.evaluateScheduledLaneVoiceImpl(
                 com.example.navigation.LaneVoiceLogStore.MODE_REMINDER
             } else {
                 com.example.navigation.LaneVoiceLogStore.MODE_SEPARATE_MAIN
-            }
+            },
+            isWideningCue = action.isWideningCue,
+            wideningStatus = sectionProfile?.status,
+            wideningDistanceBeforeManeuverMeters = action.wideningDistanceBeforeManeuverMeters
+                ?: sectionProfile?.wideningDistanceBeforeManeuverMeters,
+            addedSide = sectionProfile?.addedSide
         )
         _navigationState.value = _navigationState.value.copy(
             lastSpokenInstruction = action.phrase

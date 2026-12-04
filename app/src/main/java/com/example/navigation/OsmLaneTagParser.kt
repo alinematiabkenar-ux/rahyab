@@ -252,11 +252,12 @@ object OsmLaneTagParser {
      */
     fun enrichRouteWithOsmData(
         route: OfflineRoute,
-        osmData: RouteOsmLaneData
+        osmData: RouteOsmLaneData,
+        hpmsThroughLanesLookup: ((edgeShapeIndex: Int, wayId: Long?) -> Int?)? = null
     ): OfflineRoute {
         val withRestrictions = enrichRouteWithOsmRestrictions(route, osmData)
         val withExits = enrichRouteWithOsmExits(withRestrictions, osmData)
-        return LaneSectionProfiler.enrichRouteWithProfiles(withExits, osmData.waysById)
+        return LaneSectionProfiler.enrichRouteWithProfiles(withExits, osmData.waysById, hpmsThroughLanesLookup)
     }
 
     /**

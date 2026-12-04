@@ -168,41 +168,41 @@ internal fun RahYabViewModel.evaluateTurnFocusImpl(
                         ?.takeIf { it > com.example.navigation.RouteTrafficSignalMatcher.AT_TARGET_INTERSECTION_RADIUS_METERS }
                         ?.let { listOf(it) }
                         .orEmpty()
-                    val mainReached = laneVoiceCueScheduler.isMainWindowReached(
-                        maneuverIndex = maneuver.index,
+                    val result = com.example.navigation.LaneWideningVoiceHelper.resolveTurnFocusPostBeepPhrase(
+                        route = cur.route,
+                        maneuver = maneuver,
                         distanceToManeuverMeters = cur.distanceToNextManeuverMeters,
                         speedMps = cur.currentSpeedMps,
                         isHighway = isHwyNow,
                         decision = activeDecision,
                         assumedLane = currentAssumedLane,
-                        intermediateIntersectionDistancesBeforeManeuverMeters = interSignals
+                        intermediateSignalDistances = interSignals,
+                        scheduler = laneVoiceCueScheduler,
+                        unit = curSettings.distanceUnit,
+                        language = curSettings.language
                     )
-                    if (!mainReached) {
-                        null
-                    } else {
-                        val phrase = com.example.navigation.LaneVoiceCueBuilder.buildStandaloneCue(
-                            decision = activeDecision,
-                            maneuverType = maneuver.type,
-                            language = curSettings.language,
-                            assumedLane = currentAssumedLane
+                    val phrase = result.phrase
+                    if (!phrase.isNullOrBlank() && result.consumesMainCue) {
+                        laneVoiceCueScheduler.markMainSpokenExternally(maneuver.index, phrase, System.currentTimeMillis())
+                        val targets = com.example.navigation.LaneVoiceCueBuilder.resolveUsableTargetIndices(activeDecision)
+                        val cross = com.example.navigation.LaneVoiceCueScheduler.computeLanesToCross(targets, activeDecision.slots.size, currentAssumedLane)
+                        val prof = cur.route?.laneSectionProfilesByManeuverIndex?.get(maneuver.index)
+                        com.example.navigation.LaneVoiceLogStore.record(
+                            maneuverIndex = maneuver.index,
+                            distanceMeters = cur.distanceToNextManeuverMeters,
+                            speedMps = cur.currentSpeedMps,
+                            phrase = phrase,
+                            confidence = activeDecision.confidence,
+                            assumedLane = currentAssumedLane,
+                            lanesToCross = cross,
+                            mode = com.example.navigation.LaneVoiceLogStore.MODE_TURN_FOCUS,
+                            isWideningCue = result.isWideningCue,
+                            wideningStatus = prof?.status,
+                            wideningDistanceBeforeManeuverMeters = prof?.wideningDistanceBeforeManeuverMeters,
+                            addedSide = prof?.addedSide
                         )
-                        if (!phrase.isNullOrBlank()) {
-                            laneVoiceCueScheduler.markMainSpokenExternally(maneuver.index, phrase, System.currentTimeMillis())
-                            val targets = com.example.navigation.LaneVoiceCueBuilder.resolveUsableTargetIndices(activeDecision)
-                            val cross = com.example.navigation.LaneVoiceCueScheduler.computeLanesToCross(targets, activeDecision.slots.size, currentAssumedLane)
-                            com.example.navigation.LaneVoiceLogStore.record(
-                                maneuverIndex = maneuver.index,
-                                distanceMeters = cur.distanceToNextManeuverMeters,
-                                speedMps = cur.currentSpeedMps,
-                                phrase = phrase,
-                                confidence = activeDecision.confidence,
-                                assumedLane = currentAssumedLane,
-                                lanesToCross = cross,
-                                mode = com.example.navigation.LaneVoiceLogStore.MODE_TURN_FOCUS
-                            )
-                        }
-                        phrase
                     }
+                    phrase
                 }
             }
             voiceManager.playTurnFocusBeeps(

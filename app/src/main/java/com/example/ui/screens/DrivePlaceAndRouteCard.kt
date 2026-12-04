@@ -85,6 +85,7 @@ internal fun PlaceAndRoutePreviewCard(
     routes: List<OfflineRoute>,
     selectedRouteIndex: Int,
     isCalculatingRoute: Boolean,
+    isWaitingForGps: Boolean = false,
     routeError: String?,
     missingStates: List<UsStateInfo>,
     avoidTolls: Boolean,
@@ -318,10 +319,14 @@ internal fun PlaceAndRoutePreviewCard(
                 if (routes.isEmpty()) {
                     Button(
                         onClick = onCalculateRoutes,
-                        enabled = !isCalculatingRoute,
+                        enabled = !isCalculatingRoute && !isWaitingForGps,
                         modifier = Modifier.fillMaxWidth().height(52.dp).testTag("directions_button")
                     ) {
-                        if (isCalculatingRoute) {
+                        if (isWaitingForGps) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.waitingForGps)
+                        } else if (isCalculatingRoute) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                             Spacer(Modifier.width(8.dp))
                             Text(strings.calculatingRoute)

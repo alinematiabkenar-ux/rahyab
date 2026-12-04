@@ -87,7 +87,8 @@ fun FullLaneDiagramOverlay(
     maneuverLabel: String? = null,
     distanceText: String? = null,
     exitNumber: String? = null,
-    streetLabel: String? = null
+    streetLabel: String? = null,
+    wideningLabel: String? = null
 ) {
     if (decision.slots.isEmpty() || decision.shouldSkipLaneChangeInstruction) return
 
@@ -185,6 +186,16 @@ fun FullLaneDiagramOverlay(
                         language = language
                     )
                     Spacer(modifier = Modifier.height(if (compact) 4.dp else 8.dp))
+                }
+                if (!wideningLabel.isNullOrBlank()) {
+                    LanePanelFooterPill(
+                        text = wideningLabel,
+                        containerColor = Color(0xFFF59E0B).copy(alpha = if (isNightMode) 0.24f else 0.30f),
+                        borderColor = Color(0xFFFBBF24).copy(alpha = 0.75f),
+                        compact = compact,
+                        textTag = "lane_panel_widening_label"
+                    )
+                    Spacer(modifier = Modifier.height(if (compact) 4.dp else 6.dp))
                 }
 
                 // CRITICAL: Always render lanes in physical Left-to-Right windshield order,
@@ -332,7 +343,8 @@ fun FullLaneDiagramOverlay(
     maneuverLabel: String? = null,
     distanceText: String? = null,
     exitNumber: String? = null,
-    streetLabel: String? = null
+    streetLabel: String? = null,
+    wideningLabel: String? = null
 ) {
     val decision = remember(maneuver) { LaneGuidanceDecision.evaluate(maneuver) }
     FullLaneDiagramOverlay(
@@ -346,7 +358,8 @@ fun FullLaneDiagramOverlay(
         maneuverLabel = maneuverLabel,
         distanceText = distanceText,
         exitNumber = exitNumber,
-        streetLabel = streetLabel
+        streetLabel = streetLabel,
+        wideningLabel = wideningLabel
     )
 }
 

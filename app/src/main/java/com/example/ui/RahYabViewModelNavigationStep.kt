@@ -229,24 +229,24 @@ internal fun RahYabViewModel.applyNavigationStepResultImpl(
                     )
                 )
                 val expectedRouteId = effectiveState.route?.id
+                val mProfile = effectiveState.route?.laneSectionProfilesByManeuverIndex?.get(maneuver.index)
+                val mIsHwy = maneuver.isHighwayRoad || maneuver.isHighwayExitOrSplit || speedMps >= 20f
+                val mUnknownCap = if (mProfile?.status == com.example.navigation.LaneWideningStatus.UNKNOWN_BEFORE) {
+                    com.example.navigation.LaneWideningVoiceHelper.computeUnknownBeforeCapMeters(effectiveState.route, maneuver, mIsHwy)
+                } else null
                 val spoken = voiceManager.speakManeuver(
-                    maneuver = maneuver,
-                    distanceMeters = effectiveState.distanceToNextManeuverMeters,
-                    unit = s.distanceUnit,
-                    language = s.language,
-                    announcementStage = stage,
+                    maneuver = maneuver, distanceMeters = effectiveState.distanceToNextManeuverMeters, unit = s.distanceUnit,
+                    language = s.language, announcementStage = stage,
                     includeLaneGuidance = !useShortCloseTurn && isDriveMode && s.turnFocusShortPhraseEnabled,
-                    nextManeuver = backToBackNext,
-                    laneDecision = activeDecision,
-                    routeId = expectedRouteId,
+                    nextManeuver = backToBackNext, laneDecision = activeDecision, routeId = expectedRouteId,
                     useShortCloseTurn = useShortCloseTurn,
                     isStillValid = {
                         val cur = _navigationState.value
                         cur.isNavigating && !cur.isRerouting && !cur.hasArrived &&
-                            cur.route?.id == expectedRouteId &&
-                            cur.currentManeuver?.index == maneuver.index
+                            cur.route?.id == expectedRouteId && cur.currentManeuver?.index == maneuver.index
                     },
-                    mergedLaneSentence = mergedLaneSentence
+                    mergedLaneSentence = mergedLaneSentence, sectionProfile = mProfile,
+                    speedMps = speedMps, isHighway = mIsHwy, unknownBeforeApproachDrawMeters = mUnknownCap
                 )
                 _navigationState.value = _navigationState.value.copy(lastSpokenInstruction = spoken)
             }

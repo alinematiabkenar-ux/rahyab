@@ -90,6 +90,14 @@ internal fun RahYabViewModel.evaluateLaneChangeCueImpl(
     if (s.turnFocusModeEnabled) return false
     val maneuver = state.currentManeuver ?: return false
     if (state.laneDecision?.hasActionableLaneGuidance != true) return false
+    val sectionProfile = state.route?.laneSectionProfilesByManeuverIndex?.get(maneuver.index)
+    val isHwy = maneuver.isHighwayRoad || maneuver.isHighwayExitOrSplit || speedMps >= 20f
+    if (com.example.navigation.LaneWideningVoiceHelper.isBeforeWideningCuePoint(
+            sectionProfile, state.distanceToNextManeuverMeters, isHwy, speedMps
+        )
+    ) {
+        return false
+    }
     val event = laneChangeCueTracker.evaluate(
         maneuver = maneuver,
         distanceToManeuverMeters = state.distanceToNextManeuverMeters,

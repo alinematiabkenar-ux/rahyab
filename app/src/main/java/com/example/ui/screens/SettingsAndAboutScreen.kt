@@ -1039,6 +1039,52 @@ fun SettingsScreen(
                             Text(strings.simFourLaneTwoBlueHovButton)
                         }
                     }
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = strings.simCityWideningTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f).padding(end = 12.dp)
+                        )
+                        Button(
+                            onClick = {
+                                viewModel.startCityWideningDemo()
+                                onNavigateToDrive()
+                            },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("run_city_widening_demo_button")
+                        ) {
+                            Text(strings.simCityWideningButton)
+                        }
+                    }
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = strings.simHighwayExitWideningTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f).padding(end = 12.dp)
+                        )
+                        Button(
+                            onClick = {
+                                viewModel.startHighwayExitWideningDemo()
+                                onNavigateToDrive()
+                            },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("run_highway_exit_widening_demo_button")
+                        ) {
+                            Text(strings.simHighwayExitWideningButton)
+                        }
+                    }
                 }
             }
         }

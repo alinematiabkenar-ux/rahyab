@@ -43,8 +43,31 @@ object LaneMapLayerHelper {
     const val LAYER_OUTGOING_RAMP = "rahyab_outgoing_ramp_layer"
     const val LAYER_LANE_ARROWS = "rahyab_lane_arrows_layer"
 
-    fun registerLaneOverlayLayers(style: Style) {
-        runCatching {
+    /**
+     * L1: Single source of truth for the zoom level where on-road lane overlay layers appear
+     * and the complementary route-overlay-gap layer hides (maxZoom = LANE_OVERLAY_MIN_ZOOM).
+     */
+    const val LANE_OVERLAY_MIN_ZOOM = 15.0f
+
+    val ALL_LANE_LAYER_IDS = listOf(
+        LAYER_LANE_ROAD_BASE,
+        LAYER_LANE_TARGET,
+        LAYER_LANE_OUTER_EDGES,
+        LAYER_LANE_SEPARATORS,
+        LAYER_OUTGOING_RAMP,
+        LAYER_LANE_ARROWS
+    )
+
+    /** Returns true iff all lane overlay layers were successfully added to the loaded [style]. */
+    fun areLaneOverlayLayersReady(style: Style?): Boolean {
+        if (style == null || !style.isFullyLoaded) return false
+        return runCatching {
+            ALL_LANE_LAYER_IDS.all { style.getLayer(it) != null }
+        }.getOrDefault(false)
+    }
+
+    fun registerLaneOverlayLayers(style: Style): Boolean {
+        return runCatching {
             LaneMapArrowBitmapFactory.registerBaseIcons(style)
 
             ensureSource(style, SOURCE_LANE_ROAD_BASE)
@@ -92,7 +115,7 @@ object LaneMapLayerHelper {
 
             if (style.getLayer(LAYER_LANE_ROAD_BASE) == null) {
                 val baseLayer = LineLayer(LAYER_LANE_ROAD_BASE, SOURCE_LANE_ROAD_BASE).apply {
-                    minZoom = 15.0f
+                    minZoom = LANE_OVERLAY_MIN_ZOOM
                     setProperties(
                         PropertyFactory.lineColor(Expression.get("color")),
                         PropertyFactory.lineOpacity(1.0f),
@@ -106,7 +129,7 @@ object LaneMapLayerHelper {
 
             if (style.getLayer(LAYER_LANE_TARGET) == null) {
                 val targetLayer = LineLayer(LAYER_LANE_TARGET, SOURCE_LANE_STRIPS).apply {
-                    minZoom = 15.0f
+                    minZoom = LANE_OVERLAY_MIN_ZOOM
                     setProperties(
                         PropertyFactory.lineColor(Expression.get("color")),
                         PropertyFactory.lineOpacity(Expression.get("opacity")),
@@ -120,7 +143,7 @@ object LaneMapLayerHelper {
 
             if (style.getLayer(LAYER_LANE_OUTER_EDGES) == null) {
                 val outerLayer = LineLayer(LAYER_LANE_OUTER_EDGES, SOURCE_LANE_OUTER_EDGES).apply {
-                    minZoom = 15.0f
+                    minZoom = LANE_OVERLAY_MIN_ZOOM
                     setProperties(
                         PropertyFactory.lineColor("#FFFFFF"),
                         PropertyFactory.lineOpacity(0.95f),
@@ -134,7 +157,7 @@ object LaneMapLayerHelper {
 
             if (style.getLayer(LAYER_LANE_SEPARATORS) == null) {
                 val sepLayer = LineLayer(LAYER_LANE_SEPARATORS, SOURCE_LANE_SEPARATORS).apply {
-                    minZoom = 15.0f
+                    minZoom = LANE_OVERLAY_MIN_ZOOM
                     setProperties(
                         PropertyFactory.lineColor("#FFFFFF"),
                         PropertyFactory.lineOpacity(0.94f),
@@ -147,7 +170,7 @@ object LaneMapLayerHelper {
 
             if (style.getLayer(LAYER_OUTGOING_RAMP) == null) {
                 val rampLayer = LineLayer(LAYER_OUTGOING_RAMP, SOURCE_OUTGOING_RAMP).apply {
-                    minZoom = 14.5f
+                    minZoom = LANE_OVERLAY_MIN_ZOOM
                     setProperties(
                         PropertyFactory.lineColor(Expression.get("color")),
                         PropertyFactory.lineOpacity(0.92f),
@@ -161,7 +184,7 @@ object LaneMapLayerHelper {
 
             if (style.getLayer(LAYER_LANE_ARROWS) == null) {
                 val arrowLayer = SymbolLayer(LAYER_LANE_ARROWS, SOURCE_LANE_ARROWS).apply {
-                    minZoom = 15.0f
+                    minZoom = LANE_OVERLAY_MIN_ZOOM
                     setProperties(
                         PropertyFactory.iconImage(Expression.get("icon")),
                         PropertyFactory.iconSize(scaledArrowSizeExpr),
@@ -174,7 +197,8 @@ object LaneMapLayerHelper {
                 }
                 addBelowAnchor(style, arrowLayer, anchorId)
             }
-        }
+            areLaneOverlayLayersReady(style)
+        }.getOrDefault(false)
     }
 
     fun updateLaneOverlay(
