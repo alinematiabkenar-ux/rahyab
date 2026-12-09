@@ -1,9 +1,14 @@
 package com.example.map
 
-import com.example.data.search.OfflinePlaceSearchEngine
+import com.example.navigation.GeoMath
 import com.example.navigation.LatLon
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.min
+import kotlin.math.sin
 
 /**
  * Pure geometric helpers extracted from [LaneOverlayBuilder] for polyline offsetting,
@@ -11,65 +16,156 @@ import kotlin.math.hypot
  */
 internal object LaneOverlayGeometryHelper {
 
-    private const val METERS_PER_DEG_LAT = 111_320.0
     const val HIGHWAY_RAMP_GUIDANCE_METERS = 210.0
+    const val MITER_LIMIT_MULTIPLIER = 2.0
+    const val ROUND_JOIN_MIN_TURN_DEGREES = 120.0
+    const val ROUND_JOIN_POINT_COUNT = 5
 
     fun offsetPolylineMeters(
         points: List<LatLon>,
         origin: LatLon,
         rightOffsetMeters: Double
-    ): List<LatLon> {
-        if (points.size < 2) return points
-        val cosLat = cos(Math.toRadians(origin.lat)).coerceAtLeast(0.1)
-        val metersPerDegLon = METERS_PER_DEG_LAT * cosLat
+    ): List<LatLon> = offsetPolylineMetersWithPivot(points, origin, rightOffsetMeters, -1).first
 
-        val xs = DoubleArray(points.size) { i -> (points[i].lon - origin.lon) * metersPerDegLon }
-        val ys = DoubleArray(points.size) { i -> (points[i].lat - origin.lat) * METERS_PER_DEG_LAT }
-
-        val out = ArrayList<LatLon>(points.size)
-        for (i in points.indices) {
-            var tx = 0.0
-            var ty = 0.0
-            if (i > 0) {
-                val dx = xs[i] - xs[i - 1]
-                val dy = ys[i] - ys[i - 1]
-                val len = hypot(dx, dy)
-                if (len > 1e-4) {
-                    tx += dx / len
-                    ty += dy / len
-                }
-            }
-            if (i < points.lastIndex) {
-                val dx = xs[i + 1] - xs[i]
-                val dy = ys[i + 1] - ys[i]
-                val len = hypot(dx, dy)
-                if (len > 1e-4) {
-                    tx += dx / len
-                    ty += dy / len
-                }
-            }
-            val tLen = hypot(tx, ty)
-            val nx: Double
-            val ny: Double
-            if (tLen > 1e-4) {
-                val ux = tx / tLen
-                val uy = ty / tLen
-                nx = uy
-                ny = -ux
-            } else {
-                nx = 0.0
-                ny = 0.0
-            }
-            val ox = xs[i] + nx * rightOffsetMeters
-            val oy = ys[i] + ny * rightOffsetMeters
-            out.add(
-                LatLon(
-                    lat = origin.lat + oy / METERS_PER_DEG_LAT,
-                    lon = origin.lon + ox / metersPerDegLon
-                )
-            )
+    /**
+     * Offsets [points] laterally by [rightOffsetMeters] on the local WGS84 tangent plane using:
+     * - Exact miter joins `offset / cos(halfAngle)` capped at [MITER_LIMIT_MULTIPLIER] (2x) for
+     *   bends `<= 120 deg`, preserving full lane width through 90-degree corners.
+     * - A [ROUND_JOIN_POINT_COUNT]-point (5-point) round arc join on the outer side of turns
+     *   sharper than `120 deg` and a safe 2x-capped bisector join on the inner side so adjacent
+     *   lane strips never pinch or cross.
+     *
+     * Returns `(offsetPoints, mappedPivotIndex)` so arrow placement stays aligned when round-join
+     * vertices are inserted before [pivotIndex].
+     */
+    fun offsetPolylineMetersWithPivot(
+        points: List<LatLon>,
+        origin: LatLon,
+        rightOffsetMeters: Double,
+        pivotIndex: Int
+    ): Pair<List<LatLon>, Int> {
+        if (points.size < 2) return points to pivotIndex.coerceIn(0, (points.size - 1).coerceAtLeast(0))
+        if (abs(rightOffsetMeters) < 1e-6) {
+            return points to pivotIndex.coerceIn(0, points.lastIndex)
         }
-        return out
+
+        val metersPerDegLat = GeoMath.metersPerDegreeLat(origin.lat)
+        val metersPerDegLon = GeoMath.metersPerDegreeLon(origin.lat)
+        val xs = DoubleArray(points.size) { i -> (points[i].lon - origin.lon) * metersPerDegLon }
+        val ys = DoubleArray(points.size) { i -> (points[i].lat - origin.lat) * metersPerDegLat }
+
+        // Precompute segment unit tangents, right-hand unit normals, and lengths
+        val segCount = points.size - 1
+        val segTx = DoubleArray(segCount)
+        val segTy = DoubleArray(segCount)
+        val segLen = DoubleArray(segCount)
+        for (k in 0 until segCount) {
+            val dx = xs[k + 1] - xs[k]
+            val dy = ys[k + 1] - ys[k]
+            val len = hypot(dx, dy)
+            segLen[k] = len
+            if (len > 1e-4) {
+                segTx[k] = dx / len
+                segTy[k] = dy / len
+            }
+        }
+
+        fun toLatLon(ox: Double, oy: Double): LatLon = LatLon(
+            lat = origin.lat + oy / metersPerDegLat,
+            lon = origin.lon + ox / metersPerDegLon
+        )
+
+        val out = ArrayList<LatLon>(points.size + 8)
+        var mappedPivot = pivotIndex.coerceIn(0, points.lastIndex)
+
+        for (i in points.indices) {
+            val inIdx = findValidSegBackward(segLen, i - 1)
+            val outIdx = findValidSegForward(segLen, i)
+            if (i == pivotIndex) mappedPivot = out.size
+
+            if (inIdx < 0 && outIdx < 0) {
+                out.add(points[i])
+                continue
+            }
+            if (inIdx < 0 || outIdx < 0) {
+                val seg = if (outIdx >= 0) outIdx else inIdx
+                val nx = segTy[seg]
+                val ny = -segTx[seg]
+                out.add(toLatLon(xs[i] + nx * rightOffsetMeters, ys[i] + ny * rightOffsetMeters))
+                continue
+            }
+
+            val t1x = segTx[inIdx]
+            val t1y = segTy[inIdx]
+            val t2x = segTx[outIdx]
+            val t2y = segTy[outIdx]
+            val n1x = t1y
+            val n1y = -t1x
+            val n2x = t2y
+            val n2y = -t2x
+
+            val dot = (t1x * t2x + t1y * t2y).coerceIn(-1.0, 1.0)
+            val cross = t1x * t2y - t1y * t2x
+            val turnRad = acos(dot)
+            val turnDeg = Math.toDegrees(turnRad)
+
+            val isOuter = cross * rightOffsetMeters > 0.0 || (abs(cross) < 1e-6 && turnDeg > ROUND_JOIN_MIN_TURN_DEGREES)
+
+            if (turnDeg > ROUND_JOIN_MIN_TURN_DEGREES && isOuter) {
+                // 5-point round join along outer circular arc of radius |rightOffsetMeters|
+                val v1x = n1x * rightOffsetMeters
+                val v1y = n1y * rightOffsetMeters
+                val startAngle = atan2(v1y, v1x)
+                val sweep = if (cross < 0.0) -turnRad else turnRad
+                val radius = abs(rightOffsetMeters)
+                val steps = ROUND_JOIN_POINT_COUNT - 1
+                if (i == pivotIndex) mappedPivot = out.size + steps / 2
+                for (s in 0..steps) {
+                    val angle = startAngle + sweep * (s.toDouble() / steps.toDouble())
+                    out.add(toLatLon(xs[i] + cos(angle) * radius, ys[i] + sin(angle) * radius))
+                }
+            } else {
+                // Miter join with 1 / cos(halfAngle) capped at 2x
+                val bx = n1x + n2x
+                val by = n1y + n2y
+                val bLen = hypot(bx, by)
+                if (bLen > 1e-6) {
+                    val ux = bx / bLen
+                    val uy = by / bLen
+                    val cosHalf = cos(turnRad * 0.5).coerceAtLeast(0.1)
+                    val miterScale = (1.0 / cosHalf).coerceAtMost(MITER_LIMIT_MULTIPLIER)
+                    val rawOffset = rightOffsetMeters * miterScale
+                    val adjLimit = min(segLen[inIdx], segLen[outIdx]) * 0.95
+                    val clampedOffset = if (turnDeg > ROUND_JOIN_MIN_TURN_DEGREES && abs(rawOffset) > adjLimit && adjLimit > 0.5) {
+                        if (rawOffset >= 0.0) adjLimit else -adjLimit
+                    } else {
+                        rawOffset
+                    }
+                    out.add(toLatLon(xs[i] + ux * clampedOffset, ys[i] + uy * clampedOffset))
+                } else {
+                    out.add(toLatLon(xs[i] + n1x * rightOffsetMeters, ys[i] + n1y * rightOffsetMeters))
+                }
+            }
+        }
+        return out to mappedPivot.coerceIn(0, (out.size - 1).coerceAtLeast(0))
+    }
+
+    private fun findValidSegBackward(segLen: DoubleArray, start: Int): Int {
+        var idx = start
+        while (idx >= 0) {
+            if (segLen[idx] > 1e-4) return idx
+            idx--
+        }
+        return -1
+    }
+
+    private fun findValidSegForward(segLen: DoubleArray, start: Int): Int {
+        var idx = start
+        while (idx < segLen.size) {
+            if (segLen[idx] > 1e-4) return idx
+            idx++
+        }
+        return -1
     }
 
     fun distanceAlongShape(shape: List<LatLon>, fromIdx: Int, toIdx: Int): Double {
@@ -78,7 +174,7 @@ internal object LaneOverlayGeometryHelper {
         if (b <= a) return 0.0
         var sum = 0.0
         for (i in a until b) {
-            sum += OfflinePlaceSearchEngine.haversineMeters(
+            sum += GeoMath.haversineMeters(
                 shape[i].lat, shape[i].lon, shape[i + 1].lat, shape[i + 1].lon
             )
         }
@@ -150,7 +246,7 @@ internal object LaneOverlayGeometryHelper {
         while (acc < targetMeters && (if (step < 0) i > 0 else i < shape.lastIndex)) {
             val cur = shape[i]
             val adj = shape[i + step]
-            val seg = OfflinePlaceSearchEngine.haversineMeters(cur.lat, cur.lon, adj.lat, adj.lon)
+            val seg = GeoMath.haversineMeters(cur.lat, cur.lon, adj.lat, adj.lon)
             if (seg <= 0.05) { i += step; continue }
             if (acc + seg >= targetMeters) {
                 out.add(interpolate(cur, adj, ((targetMeters - acc) / seg).coerceIn(0.0, 1.0)))
@@ -214,12 +310,12 @@ internal object LaneOverlayGeometryHelper {
         while (i > 0) {
             val cur = pts[i]
             val prev = pts[i - 1]
-            val seg = OfflinePlaceSearchEngine.haversineMeters(cur.lat, cur.lon, prev.lat, prev.lon)
+            val seg = GeoMath.haversineMeters(cur.lat, cur.lon, prev.lat, prev.lon)
             if (seg > 0.05) {
                 if (acc + seg >= distanceBeforePivotMeters) {
                     val frac = ((distanceBeforePivotMeters - acc) / seg).coerceIn(0.0, 1.0)
                     val pos = interpolate(cur, prev, frac)
-                    val bearing = com.example.navigation.ValhallaResponseParser.bearingDegrees(prev, cur).toFloat()
+                    val bearing = GeoMath.initialBearingDegrees(prev, cur).toFloat()
                     return LaneArrowMarker(
                         laneIndex = strip.laneIndex,
                         position = pos,
@@ -237,7 +333,7 @@ internal object LaneOverlayGeometryHelper {
         }
         if (!fallbackToMidpoint) return null
         val pos = interpolate(pts[0], pts[safePivot], 0.5)
-        val bearing = com.example.navigation.ValhallaResponseParser.bearingDegrees(pts[0], pts[safePivot]).toFloat()
+        val bearing = GeoMath.initialBearingDegrees(pts[0], pts[safePivot]).toFloat()
         return LaneArrowMarker(
             laneIndex = strip.laneIndex,
             position = pos,

@@ -191,9 +191,8 @@ class OfflinePlaceSearchEngine(
     ): List<PlaceSearchResult> = withContext(Dispatchers.IO) {
         val dbFiles = packManager.getInstalledPlacesDatabases()
         if (dbFiles.isEmpty()) return@withContext emptyList()
-        val latDelta = (radiusMeters / 111_320.0) * 1.15
-        val cosLat = cos(Math.toRadians(destLat)).coerceAtLeast(0.15)
-        val lonDelta = latDelta / cosLat
+        val latDelta = (radiusMeters / com.example.navigation.GeoMath.metersPerDegreeLat(destLat)) * 1.15
+        val lonDelta = (radiusMeters / com.example.navigation.GeoMath.metersPerDegreeLon(destLat)) * 1.15
         val out = mutableListOf<PlaceSearchResult>()
         for ((stateCode, dbFile) in dbFiles) {
             runCatching {
@@ -924,16 +923,8 @@ class OfflinePlaceSearchEngine(
         const val NEARBY_SEARCH_RADIUS_KM = 50.0
         const val NEARBY_SEARCH_LIMIT = 100
 
-        fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-            val r = 6371000.0
-            val dLat = Math.toRadians(lat2 - lat1)
-            val dLon = Math.toRadians(lon2 - lon1)
-            val a = sin(dLat / 2) * sin(dLat / 2) +
-                cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) *
-                sin(dLon / 2) * sin(dLon / 2)
-            val c = 2 * atan2(sqrt(a), sqrt(1 - a))
-            return r * c
-        }
+        fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double =
+            com.example.navigation.GeoMath.haversineMeters(lat1, lon1, lat2, lon2)
 
         fun normalizedSimilarity(a: String, b: String): Double {
             val s1 = a.trim().lowercase()

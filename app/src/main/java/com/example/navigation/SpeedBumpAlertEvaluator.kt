@@ -132,17 +132,18 @@ class SpeedBumpAlertEvaluator {
 
             for (bump in bumps) {
                 if (!bump.type.equals("speed_bump", ignoreCase = true)) continue
-                val dist = OfflinePlaceSearchEngine.haversineMeters(userLat, userLon, bump.lat, bump.lon)
+                val dist = GeoMath.haversineMeters(userLat, userLon, bump.lat, bump.lon)
                 if (dist < MIN_AHEAD_DISTANCE_M || dist > searchLimit) continue
 
                 val isAhead = if (routeSlice != null && routeSlice.size >= 2) {
                     isPointNearPolyline(bump.lat, bump.lon, routeSlice, ROUTE_LATERAL_TOLERANCE_M)
                 } else {
-                    val bearingToBump = ValhallaResponseParser.bearingDegrees(
-                        LatLon(userLat, userLon),
-                        LatLon(bump.lat, bump.lon)
-                    )
-                    shortestHeadingDelta(headingDegrees.toDouble(), bearingToBump) <= HEADING_CONE_DEGREES
+                    if (speedMps < RouteHazardCorridorIndex.FREE_DRIVE_MIN_SPEED_MPS || !headingDegrees.isFinite()) {
+                        false
+                    } else {
+                        val bearingToBump = GeoMath.initialBearingDegrees(userLat, userLon, bump.lat, bump.lon)
+                        shortestHeadingDelta(headingDegrees.toDouble(), bearingToBump) <= HEADING_CONE_DEGREES
+                    }
                 }
                 if (isAhead) {
                     aheadCandidates.add(bump to dist)
@@ -303,25 +304,9 @@ class SpeedBumpAlertEvaluator {
             pLat: Double, pLon: Double,
             aLat: Double, aLon: Double,
             bLat: Double, bLon: Double
-        ): Double {
-            val cosLat = kotlin.math.cos(Math.toRadians(pLat)).coerceAtLeast(0.1)
-            val ax = (aLon - pLon) * 111320.0 * cosLat
-            val ay = (aLat - pLat) * 111320.0
-            val bx = (bLon - pLon) * 111320.0 * cosLat
-            val by = (bLat - pLat) * 111320.0
-            val dx = bx - ax
-            val dy = by - ay
-            val lenSq = dx * dx + dy * dy
-            if (lenSq < 1e-6) return kotlin.math.hypot(ax, ay)
-            val t = ((-ax * dx - ay * dy) / lenSq).coerceIn(0.0, 1.0)
-            val cx = ax + t * dx
-            val cy = ay + t * dy
-            return kotlin.math.hypot(cx, cy)
-        }
+        ): Double = GeoMath.pointToSegmentDistanceMeters(pLat, pLon, LatLon(aLat, aLon), LatLon(bLat, bLon))
 
-        private fun shortestHeadingDelta(h1: Double, h2: Double): Double {
-            val diff = ((h2 - h1 + 540.0) % 360.0) - 180.0
-            return abs(diff)
-        }
+        private fun shortestHeadingDelta(h1: Double, h2: Double): Double =
+            GeoMath.angleDiffDegrees(h1, h2)
     }
 }

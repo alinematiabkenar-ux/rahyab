@@ -29,7 +29,9 @@ internal fun RahYabViewModel.evaluateScheduledLaneVoiceImpl(
         hintIdx = state.currentManeuverIndex
     )
     val decision = state.laneDecision?.takeIf { it.maneuverIndex == maneuver.index }
-    val isHighway = maneuver.isHighwayRoad || maneuver.isHighwayExitOrSplit || speedMps >= 20f
+    val timingSpeedMps = if (state.timingLookaheadMeters > 0.0) state.effectiveTimingSpeedMps else speedMps
+    val timingDistMeters = state.effectiveTimingDistanceToNextMeters
+    val isHighway = maneuver.isHighwayRoad || maneuver.isHighwayExitOrSplit || timingSpeedMps >= 20f
     val hasAddedExitLane = LaneGuidancePrecisionHelper.detectAddedExitLaneWithin700m(
         route = route,
         maneuver = maneuver
@@ -48,8 +50,8 @@ internal fun RahYabViewModel.evaluateScheduledLaneVoiceImpl(
         LaneVoiceStepInput(
             routeId = route.id,
             maneuver = maneuver,
-            distanceToManeuverMeters = state.distanceToNextManeuverMeters,
-            speedMps = speedMps,
+            distanceToManeuverMeters = timingDistMeters,
+            speedMps = timingSpeedMps,
             isHighway = isHighway,
             decision = decision,
             assumedLane = currentAssumedLane,
@@ -80,7 +82,8 @@ internal fun RahYabViewModel.evaluateScheduledLaneVoiceImpl(
             wideningStatus = sectionProfile?.status,
             wideningDistanceBeforeManeuverMeters = action.wideningDistanceBeforeManeuverMeters
                 ?: sectionProfile?.wideningDistanceBeforeManeuverMeters,
-            addedSide = sectionProfile?.addedSide
+            addedSide = sectionProfile?.addedSide,
+            plannedStartDistanceMeters = action.effectiveTriggerMeters
         )
         return action.phrase
     }
@@ -124,7 +127,8 @@ internal fun RahYabViewModel.evaluateScheduledLaneVoiceImpl(
             wideningStatus = sectionProfile?.status,
             wideningDistanceBeforeManeuverMeters = action.wideningDistanceBeforeManeuverMeters
                 ?: sectionProfile?.wideningDistanceBeforeManeuverMeters,
-            addedSide = sectionProfile?.addedSide
+            addedSide = sectionProfile?.addedSide,
+            plannedStartDistanceMeters = action.effectiveTriggerMeters
         )
         _navigationState.value = _navigationState.value.copy(
             lastSpokenInstruction = action.phrase

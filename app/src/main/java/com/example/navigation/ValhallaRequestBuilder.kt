@@ -111,6 +111,7 @@ internal object ValhallaRequestBuilder {
         }
         val attrs = when (travelMode) {
             TravelMode.DRIVE -> listOf(
+                "edge.speed",
                 "edge.speed_limit",
                 "edge.begin_shape_index",
                 "edge.end_shape_index",

@@ -199,7 +199,7 @@ object ExtrasMatchingHelper {
     fun minDistancePointToPolylineMeters(lat: Double, lon: Double, polyline: List<LatLon>): Double {
         if (polyline.isEmpty()) return Double.MAX_VALUE
         if (polyline.size == 1) {
-            return OfflinePlaceSearchEngine.haversineMeters(lat, lon, polyline[0].lat, polyline[0].lon)
+            return com.example.navigation.GeoMath.haversineMeters(lat, lon, polyline[0].lat, polyline[0].lon)
         }
         var best = Double.MAX_VALUE
         for (i in 0 until polyline.lastIndex) {
@@ -209,19 +209,6 @@ object ExtrasMatchingHelper {
         return best
     }
 
-    fun pointToSegmentDistanceMeters(lat: Double, lon: Double, a: LatLon, b: LatLon): Double {
-        val cosLat = cos(Math.toRadians(lat)).coerceAtLeast(0.1)
-        val metersPerDegLat = 111_320.0
-        val metersPerDegLon = 111_320.0 * cosLat
-        val ax = (a.lon - lon) * metersPerDegLon
-        val ay = (a.lat - lat) * metersPerDegLat
-        val bx = (b.lon - lon) * metersPerDegLon
-        val by = (b.lat - lat) * metersPerDegLat
-        val dx = bx - ax
-        val dy = by - ay
-        val lenSq = dx * dx + dy * dy
-        if (lenSq <= 1e-6) return hypot(ax, ay)
-        val t = (-(ax * dx + ay * dy) / lenSq).coerceIn(0.0, 1.0)
-        return hypot(ax + t * dx, ay + t * dy)
-    }
+    fun pointToSegmentDistanceMeters(lat: Double, lon: Double, a: LatLon, b: LatLon): Double =
+        com.example.navigation.GeoMath.pointToSegmentDistanceMeters(lat, lon, a, b)
 }

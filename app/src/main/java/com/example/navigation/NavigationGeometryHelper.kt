@@ -1,6 +1,5 @@
 package com.example.navigation
 
-import com.example.data.search.OfflinePlaceSearchEngine
 import kotlin.math.abs
 import kotlin.math.cos
 
@@ -24,7 +23,7 @@ internal object NavigationGeometryHelper {
             return NavigationSessionController.SnapProjection(
                 point = pt,
                 segmentIndex = 0,
-                distanceMeters = OfflinePlaceSearchEngine.haversineMeters(fix.lat, fix.lon, pt.lat, pt.lon),
+                distanceMeters = GeoMath.haversineMeters(fix.lat, fix.lon, pt.lat, pt.lon),
                 roadBearing = fix.bearing
             )
         }
@@ -74,8 +73,8 @@ internal object NavigationGeometryHelper {
 
                 val projLat = a.lat + t * (b.lat - a.lat)
                 val projLon = a.lon + t * (b.lon - a.lon)
-                val dist = OfflinePlaceSearchEngine.haversineMeters(fix.lat, fix.lon, projLat, projLon)
-                val segBearingDeg = ValhallaResponseParser.bearingDegrees(a, b)
+                val dist = GeoMath.haversineMeters(fix.lat, fix.lon, projLat, projLon)
+                val segBearingDeg = GeoMath.initialBearingDegrees(a, b)
                 val segBearing = segBearingDeg.toFloat()
 
                 val isCloser = dist < bestDist - 0.01
@@ -89,7 +88,7 @@ internal object NavigationGeometryHelper {
                 }
 
                 if (useHeading) {
-                    val bearingDiff = ValhallaResponseParser.angleDiffDegrees(fix.bearing.toDouble(), segBearingDeg)
+                    val bearingDiff = GeoMath.angleDiffDegrees(fix.bearing.toDouble(), segBearingDeg)
                     val score = dist + HEADING_PENALTY_METERS_PER_DEG * bearingDiff
                     val isBetterAll = score < bestAllScore - 0.01
                     val isTieAll = abs(score - bestAllScore) <= 0.01 && bestAllScoreT >= 0.999 && t < 0.999
@@ -138,7 +137,7 @@ internal object NavigationGeometryHelper {
             val winEnd = (hintIndex + 120).coerceAtMost(shape.lastIndex)
             val local = searchRange(winStart, winEnd)
             val localHeadingOk = !useHeading ||
-                ValhallaResponseParser.angleDiffDegrees(fix.bearing.toDouble(), local.roadBearing.toDouble()) <= HEADING_MAX_DIFF_DEGREES
+                GeoMath.angleDiffDegrees(fix.bearing.toDouble(), local.roadBearing.toDouble()) <= HEADING_MAX_DIFF_DEGREES
             if (local.distanceMeters <= (if (useHeading) HEADING_VALID_SEGMENT_MAX_DIST_METERS else 35.0) && localHeadingOk) {
                 return local
             }
@@ -157,16 +156,16 @@ internal object NavigationGeometryHelper {
         var curPt = currentLocation ?: shape[idx]
         if (remaining <= 0.0) {
             val bearing = if (idx < shape.lastIndex) {
-                ValhallaResponseParser.bearingDegrees(curPt, shape[idx + 1]).toFloat()
+                GeoMath.initialBearingDegrees(curPt, shape[idx + 1]).toFloat()
             } else {
                 val prev = shape.getOrElse((idx - 1).coerceAtLeast(0)) { curPt }
-                ValhallaResponseParser.bearingDegrees(prev, curPt).toFloat()
+                GeoMath.initialBearingDegrees(prev, curPt).toFloat()
             }
             return Triple(idx, curPt, bearing)
         }
         while (idx < shape.lastIndex && remaining > 0.0) {
             val nextPt = shape[idx + 1]
-            val segLen = OfflinePlaceSearchEngine.haversineMeters(curPt.lat, curPt.lon, nextPt.lat, nextPt.lon)
+            val segLen = GeoMath.haversineMeters(curPt.lat, curPt.lon, nextPt.lat, nextPt.lon)
             if (segLen <= 0.1) {
                 idx++
                 curPt = shape[idx]
@@ -176,7 +175,7 @@ internal object NavigationGeometryHelper {
                 val frac = remaining / segLen
                 val lat = curPt.lat + (nextPt.lat - curPt.lat) * frac
                 val lon = curPt.lon + (nextPt.lon - curPt.lon) * frac
-                val bearing = ValhallaResponseParser.bearingDegrees(curPt, nextPt).toFloat()
+                val bearing = GeoMath.initialBearingDegrees(curPt, nextPt).toFloat()
                 return Triple(idx, LatLon(lat, lon), bearing)
             }
             remaining -= segLen
@@ -185,7 +184,7 @@ internal object NavigationGeometryHelper {
         }
         val last = shape.last()
         val prev = shape.getOrElse(shape.lastIndex - 1) { last }
-        return Triple(shape.lastIndex, last, ValhallaResponseParser.bearingDegrees(prev, last).toFloat())
+        return Triple(shape.lastIndex, last, GeoMath.initialBearingDegrees(prev, last).toFloat())
     }
 
     fun polylineDistanceFromPoint(
@@ -196,7 +195,7 @@ internal object NavigationGeometryHelper {
     ): Double {
         if (shape.size < 2 || fromSegIdx >= toIdx) return 0.0
         val nextVertexIdx = (fromSegIdx + 1).coerceAtMost(toIdx).coerceIn(0, shape.lastIndex)
-        val firstHop = OfflinePlaceSearchEngine.haversineMeters(
+        val firstHop = GeoMath.haversineMeters(
             fromPoint.lat, fromPoint.lon,
             shape[nextVertexIdx].lat, shape[nextVertexIdx].lon
         )
@@ -211,7 +210,7 @@ internal object NavigationGeometryHelper {
         for (i in start until end) {
             val a = shape[i]
             val b = shape[i + 1]
-            sum += OfflinePlaceSearchEngine.haversineMeters(a.lat, a.lon, b.lat, b.lon)
+            sum += GeoMath.haversineMeters(a.lat, a.lon, b.lat, b.lon)
         }
         return sum
     }
@@ -240,7 +239,7 @@ internal object NavigationGeometryHelper {
         if (clampedSeg >= shape.lastIndex) return baseDist
         val segStart = shape[clampedSeg]
         val segEnd = shape[clampedSeg + 1]
-        val segLen = OfflinePlaceSearchEngine.haversineMeters(segStart.lat, segStart.lon, segEnd.lat, segEnd.lon)
+        val segLen = GeoMath.haversineMeters(segStart.lat, segStart.lon, segEnd.lat, segEnd.lon)
         if (segLen <= 1e-6) return baseDist
         val cosLat = cos(Math.toRadians(segStart.lat)).coerceAtLeast(0.1)
         val dx = (segEnd.lon - segStart.lon) * cosLat
@@ -268,11 +267,13 @@ internal object NavigationGeometryHelper {
     }
 
     fun isRoughlyAhead(fix: GpsFix, targetLat: Double, targetLon: Double): Boolean {
-        if (fix.speedMps < 3.0f) return true
-        val bearingToTarget = ValhallaResponseParser.bearingDegrees(
+        if (fix.speedMps < RouteHazardCorridorIndex.FREE_DRIVE_MIN_SPEED_MPS || !fix.bearing.isFinite()) {
+            return false
+        }
+        val bearingToTarget = GeoMath.initialBearingDegrees(
             LatLon(fix.lat, fix.lon),
             LatLon(targetLat, targetLon)
         )
-        return ValhallaResponseParser.angleDiffDegrees(fix.bearing.toDouble(), bearingToTarget) <= 75.0
+        return GeoMath.angleDiffDegrees(fix.bearing.toDouble(), bearingToTarget) <= 75.0
     }
 }

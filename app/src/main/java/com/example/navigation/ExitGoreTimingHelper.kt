@@ -73,6 +73,19 @@ object ExitGoreTimingHelper {
     }
 
     fun distanceToManeuverTargetMeters(
+        geoIndex: RouteGeoIndex,
+        snappedLoc: LatLon,
+        snappedSegIdx: Int,
+        maneuver: RouteManeuver
+    ): Double {
+        if (geoIndex.vertexCount < 2) return 0.0
+        val targetIdx = effectiveTargetShapeIndex(maneuver, geoIndex.vertexCount)
+        val targetPt = geoIndex.shape[targetIdx]
+        return geoIndex.distanceToVertex(snappedSegIdx, snappedLoc, targetIdx)
+            .coerceAtLeast(GeoMath.haversineMeters(snappedLoc, targetPt))
+    }
+
+    fun distanceToManeuverTargetMeters(
         shape: List<LatLon>,
         snappedLoc: LatLon,
         snappedSegIdx: Int,
@@ -83,11 +96,7 @@ object ExitGoreTimingHelper {
         val targetPt = shape[targetIdx]
         return NavigationGeometryHelper
             .polylineDistanceFromPoint(shape, snappedLoc, snappedSegIdx, targetIdx)
-            .coerceAtLeast(
-                OfflinePlaceSearchEngine.haversineMeters(
-                    snappedLoc.lat, snappedLoc.lon, targetPt.lat, targetPt.lon
-                )
-            )
+            .coerceAtLeast(GeoMath.haversineMeters(snappedLoc, targetPt))
     }
 }
 

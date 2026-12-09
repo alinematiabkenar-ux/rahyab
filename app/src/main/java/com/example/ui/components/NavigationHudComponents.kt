@@ -531,15 +531,12 @@ fun EnlargedJunctionPreviewCard(
                     val rotRad = Math.toRadians(-approachBearingDeg)
                     val cosR = cos(rotRad)
                     val sinR = sin(rotRad)
-                    val cosLat = cos(Math.toRadians(pivot.lat)).coerceAtLeast(0.1)
 
                     // Project real GPS points into heading-up local meters around the junction
                     val localPts = (startIdx..endIdx).map { i ->
-                        val p = routeShape[i]
-                        val eastM = (p.lon - pivot.lon) * 111_320.0 * cosLat
-                        val northM = (p.lat - pivot.lat) * 111_320.0
-                        val rx = eastM * cosR - northM * sinR
-                        val ry = eastM * sinR + northM * cosR
+                        val local = com.example.navigation.GeoMath.toLocalEastNorth(pivot, routeShape[i])
+                        val rx = local.eastMeters * cosR - local.northMeters * sinR
+                        val ry = local.eastMeters * sinR + local.northMeters * cosR
                         Offset(rx.toFloat(), ry.toFloat())
                     }
 

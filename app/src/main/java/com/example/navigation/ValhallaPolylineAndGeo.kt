@@ -263,17 +263,9 @@ internal object ValhallaPolylineAndGeo {
         return states.toList()
     }
 
-    fun bearingDegrees(from: LatLon, to: LatLon): Double {
-        val lat1 = Math.toRadians(from.lat)
-        val lat2 = Math.toRadians(to.lat)
-        val dLon = Math.toRadians(to.lon - from.lon)
-        val y = sin(dLon) * cos(lat2)
-        val x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLon)
-        return (Math.toDegrees(atan2(y, x)) + 360.0) % 360.0
-    }
+    fun bearingDegrees(from: LatLon, to: LatLon): Double =
+        GeoMath.initialBearingDegrees(from, to)
 
-    fun angleDiffDegrees(b1: Double, b2: Double): Double {
-        val diff = abs(b1 - b2) % 360.0
-        return if (diff > 180.0) 360.0 - diff else diff
-    }
+    fun angleDiffDegrees(b1: Double, b2: Double): Double =
+        GeoMath.angleDiffDegrees(b1, b2)
 }

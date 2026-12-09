@@ -427,18 +427,9 @@ object LaneGuidanceValidator {
             )
     }
 
-    private fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-        val r = 6371000.0
-        val dLat = Math.toRadians(lat2 - lat1)
-        val dLon = Math.toRadians(lon2 - lon1)
-        val a = sin(dLat / 2.0) * sin(dLat / 2.0) +
-            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) *
-            sin(dLon / 2.0) * sin(dLon / 2.0)
-        return 2.0 * r * atan2(sqrt(a), sqrt((1.0 - a).coerceAtLeast(0.0)))
-    }
+    private fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double =
+        GeoMath.haversineMeters(lat1, lon1, lat2, lon2)
 
-    private fun angleDiffDegrees(b1: Double, b2: Double): Double {
-        val diff = abs((b1 - b2) % 360.0)
-        return if (diff > 180.0) 360.0 - diff else diff
-    }
+    private fun angleDiffDegrees(b1: Double, b2: Double): Double =
+        GeoMath.angleDiffDegrees(b1, b2)
 }

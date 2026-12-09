@@ -48,8 +48,8 @@ class HeadlessLaneVoiceCoordinator(
             route = state.route,
             currentManeuverIndex = state.currentManeuverIndex,
             snappedShapeIndex = state.snappedShapeIndex,
-            distanceToNextManeuverMeters = state.distanceToNextManeuverMeters,
-            speedMps = state.currentSpeedMps,
+            distanceToNextManeuverMeters = state.effectiveTimingDistanceToNextMeters,
+            speedMps = state.effectiveTimingSpeedMps,
             travelMode = state.effectiveTravelMode,
             isNavigating = state.isNavigating,
             isOffRoute = state.isOffRoute,
@@ -58,8 +58,9 @@ class HeadlessLaneVoiceCoordinator(
             config = cfg,
             snappedLocation = state.snappedLocation,
             gpsAgeMs = state.lastGpsFixAgeMs,
-            snappedBearing = state.snappedBearing,
-            trafficSignals = trafficSignals
+            snappedBearing = state.timingBearingDegrees,
+            trafficSignals = trafficSignals,
+            timingProgressMeters = state.timingCompensatedProgressMeters.takeIf { state.timingLookaheadMeters > 0.0 }
         )
         val focusM = if (tfDecision.isActive) {
             state.route?.maneuvers?.firstOrNull { it.index == tfDecision.maneuverIndex } ?: state.currentManeuver
@@ -151,15 +152,17 @@ class HeadlessLaneVoiceCoordinator(
                     } else {
                         val dec = cur.laneDecision?.takeIf { it.maneuverIndex == m.index }
                             ?: LaneGuidanceDecision.evaluate(m)
-                        val isHwy = cur.turnFocusIsHighway || m.isHighwayRoad || m.isHighwayExitOrSplit || cur.currentSpeedMps >= 20f
+                        val curSpeed = cur.effectiveTimingSpeedMps
+                        val curDist = cur.effectiveTimingDistanceToNextMeters
+                        val isHwy = cur.turnFocusIsHighway || m.isHighwayRoad || m.isHighwayExitOrSplit || curSpeed >= 20f
                         val signals = cur.turnFocusFinalSignalDistanceBeforeManeuverMeters
                             ?.takeIf { it > RouteTrafficSignalMatcher.AT_TARGET_INTERSECTION_RADIUS_METERS }
                             ?.let { listOf(it) }.orEmpty()
                         val result = LaneWideningVoiceHelper.resolveTurnFocusPostBeepPhrase(
                             route = cur.route,
                             maneuver = m,
-                            distanceToManeuverMeters = cur.distanceToNextManeuverMeters,
-                            speedMps = cur.currentSpeedMps,
+                            distanceToManeuverMeters = curDist,
+                            speedMps = curSpeed,
                             isHighway = isHwy,
                             decision = dec,
                             assumedLane = currentAssumedLane,
@@ -195,7 +198,9 @@ class HeadlessLaneVoiceCoordinator(
         val mergedLaneSentence = if (isDrive && targetM != null) {
             val shortTurn = CloseTurnVoicePolicy.shouldUseShortTurnCue(route, targetM, enriched.currentManeuverIndex)
             val dec = enriched.laneDecision?.takeIf { it.maneuverIndex == targetM.index }
-            val isHwy = targetM.isHighwayRoad || targetM.isHighwayExitOrSplit || enriched.currentSpeedMps >= 20f
+            val timingSpeed = enriched.effectiveTimingSpeedMps
+            val timingDist = enriched.effectiveTimingDistanceToNextMeters
+            val isHwy = targetM.isHighwayRoad || targetM.isHighwayExitOrSplit || timingSpeed >= 20f
             val hasAddedExit = LaneGuidancePrecisionHelper.detectAddedExitLaneWithin700m(route, targetM)
             val signals = enriched.turnFocusFinalSignalDistanceBeforeManeuverMeters
                 ?.takeIf { it > RouteTrafficSignalMatcher.AT_TARGET_INTERSECTION_RADIUS_METERS }
@@ -208,8 +213,8 @@ class HeadlessLaneVoiceCoordinator(
                 LaneVoiceStepInput(
                     routeId = route.id,
                     maneuver = targetM,
-                    distanceToManeuverMeters = enriched.distanceToNextManeuverMeters,
-                    speedMps = enriched.currentSpeedMps,
+                    distanceToManeuverMeters = timingDist,
+                    speedMps = timingSpeed,
                     isHighway = isHwy,
                     decision = dec,
                     assumedLane = currentAssumedLane,
@@ -235,7 +240,8 @@ class HeadlessLaneVoiceCoordinator(
                         wideningStatus = profile?.status,
                         wideningDistanceBeforeManeuverMeters = action.wideningDistanceBeforeManeuverMeters
                             ?: profile?.wideningDistanceBeforeManeuverMeters,
-                        addedSide = profile?.addedSide
+                        addedSide = profile?.addedSide,
+                        plannedStartDistanceMeters = action.effectiveTriggerMeters
                     )
                     action.phrase
                 }
@@ -261,7 +267,8 @@ class HeadlessLaneVoiceCoordinator(
                             wideningStatus = profile?.status,
                             wideningDistanceBeforeManeuverMeters = action.wideningDistanceBeforeManeuverMeters
                                 ?: profile?.wideningDistanceBeforeManeuverMeters,
-                            addedSide = profile?.addedSide
+                            addedSide = profile?.addedSide,
+                            plannedStartDistanceMeters = action.effectiveTriggerMeters
                         )
                     }
                     null

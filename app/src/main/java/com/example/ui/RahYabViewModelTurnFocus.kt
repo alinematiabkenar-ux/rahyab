@@ -62,12 +62,13 @@ internal fun RahYabViewModel.evaluateTurnFocusImpl(
     } else {
         cachedDbHazards
     }
+    val timingSpeed = if (state.timingLookaheadMeters > 0.0) state.effectiveTimingSpeedMps else speedMps
     val decision = turnFocusTracker.evaluate(
         route = state.route,
         currentManeuverIndex = state.currentManeuverIndex,
         snappedShapeIndex = state.snappedShapeIndex,
-        distanceToNextManeuverMeters = state.distanceToNextManeuverMeters,
-        speedMps = speedMps,
+        distanceToNextManeuverMeters = state.effectiveTimingDistanceToNextMeters,
+        speedMps = timingSpeed,
         travelMode = state.effectiveTravelMode,
         isNavigating = state.isNavigating,
         isOffRoute = state.isOffRoute,
@@ -76,8 +77,9 @@ internal fun RahYabViewModel.evaluateTurnFocusImpl(
         config = config,
         snappedLocation = state.snappedLocation,
         gpsAgeMs = state.lastGpsFixAgeMs,
-        snappedBearing = state.snappedBearing,
-        trafficSignals = availableSignals
+        snappedBearing = state.timingBearingDegrees,
+        trafficSignals = availableSignals,
+        timingProgressMeters = state.timingCompensatedProgressMeters.takeIf { state.timingLookaheadMeters > 0.0 }
     )
 
     if (decision.justEnded && !decision.isActive) {
@@ -163,7 +165,9 @@ internal fun RahYabViewModel.evaluateTurnFocusImpl(
                     val activeDecision = cur.laneDecision
                         ?.takeIf { it.maneuverIndex == maneuver.index }
                         ?: com.example.navigation.LaneGuidanceDecision.evaluate(maneuver)
-                    val isHwyNow = cur.turnFocusIsHighway || maneuver.isHighwayRoad || maneuver.isHighwayExitOrSplit || cur.currentSpeedMps >= 20f
+                    val curTimingSpeed = cur.effectiveTimingSpeedMps
+                    val curTimingDist = cur.effectiveTimingDistanceToNextMeters
+                    val isHwyNow = cur.turnFocusIsHighway || maneuver.isHighwayRoad || maneuver.isHighwayExitOrSplit || curTimingSpeed >= 20f
                     val interSignals = cur.turnFocusFinalSignalDistanceBeforeManeuverMeters
                         ?.takeIf { it > com.example.navigation.RouteTrafficSignalMatcher.AT_TARGET_INTERSECTION_RADIUS_METERS }
                         ?.let { listOf(it) }
@@ -171,8 +175,8 @@ internal fun RahYabViewModel.evaluateTurnFocusImpl(
                     val result = com.example.navigation.LaneWideningVoiceHelper.resolveTurnFocusPostBeepPhrase(
                         route = cur.route,
                         maneuver = maneuver,
-                        distanceToManeuverMeters = cur.distanceToNextManeuverMeters,
-                        speedMps = cur.currentSpeedMps,
+                        distanceToManeuverMeters = curTimingDist,
+                        speedMps = curTimingSpeed,
                         isHighway = isHwyNow,
                         decision = activeDecision,
                         assumedLane = currentAssumedLane,

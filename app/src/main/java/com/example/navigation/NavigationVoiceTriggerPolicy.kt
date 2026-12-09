@@ -225,7 +225,8 @@ internal object NavigationVoiceTriggerPolicy {
         isUpcomingAlreadyPassed: Boolean = false,
         previousDistMeters: Double? = null,
         previousSignalPassed: Boolean? = null,
-        trafficSignals: List<com.example.data.search.RoadHazardPoint> = emptyList()
+        trafficSignals: List<com.example.data.search.RoadHazardPoint> = emptyList(),
+        language: com.example.i18n.AppLanguage = com.example.i18n.AppLanguage.ENGLISH
     ): VoiceTriggerResult {
         val scheduleSelection = if (!hasArrived && travelMode == TravelMode.DRIVE && route != null) {
             ApproachVoiceSchedulePolicy.selectScheduleStage(
@@ -242,7 +243,8 @@ internal object NavigationVoiceTriggerPolicy {
                 isHighway = isHighway,
                 unit = unit,
                 spokenForManeuver = spokenForManeuver,
-                trafficSignals = trafficSignals
+                trafficSignals = trafficSignals,
+                language = language
             )
         } else null
 

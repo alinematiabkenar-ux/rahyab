@@ -21,7 +21,11 @@ data class LaneVoiceLogEntry(
     val isWideningCue: Boolean = false,
     val wideningStatus: LaneWideningStatus? = null,
     val wideningDistanceBeforeManeuverMeters: Double? = null,
-    val addedSide: AddedLaneSide? = null
+    val addedSide: AddedLaneSide? = null,
+    val plannedStartDistanceMeters: Double? = null,
+    val actualStartDistanceMeters: Double? = null,
+    val speechDurationSec: Double? = null,
+    val speechLatencySec: Double? = null
 ) {
     fun formatCompact(): String {
         val timeText = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(timestampMs))
@@ -35,13 +39,22 @@ data class LaneVoiceLogEntry(
         } else {
             ""
         }
-        return "$timeText | #$maneuverIndex | ${distanceMeters.roundToInt()}m | $speedText | $mode | $confText | assumed=${assumedLane.name} | cross=$lanesToCross$wideningPart | \"$phrase\""
+        val timingPart = if (plannedStartDistanceMeters != null || actualStartDistanceMeters != null ||
+            speechLatencySec != null || speechDurationSec != null
+        ) {
+            val plan = plannedStartDistanceMeters?.roundToInt()?.let { "${it}m" } ?: "-"
+            val actual = actualStartDistanceMeters?.roundToInt()?.let { "${it}m" } ?: "-"
+            val lat = speechLatencySec?.let { String.format(Locale.US, "%.2fs", it) } ?: "-"
+            val dur = speechDurationSec?.let { String.format(Locale.US, "%.2fs", it) } ?: "-"
+            " | timing(plan=$plan,actual=$actual,lat=$lat,dur=$dur)"
+        } else ""
+        return "$timeText | #$maneuverIndex | ${distanceMeters.roundToInt()}m | $speedText | $mode | $confText | assumed=${assumedLane.name} | cross=$lanesToCross$wideningPart$timingPart | \"$phrase\""
     }
 }
 
 /**
- * S7 & W5: Thread-safe 200-entry ring buffer recording every spoken lane instruction across Phone
- * and Android Auto (including road-widening metadata) for Diagnostics display and route audit export.
+ * S7, W5 & G4: Thread-safe 200-entry ring buffer recording every spoken lane instruction across Phone
+ * and Android Auto (including road-widening metadata and planned/actual speech timing) for Diagnostics.
  */
 object LaneVoiceLogStore {
 
@@ -70,7 +83,11 @@ object LaneVoiceLogStore {
         isWideningCue: Boolean = false,
         wideningStatus: LaneWideningStatus? = null,
         wideningDistanceBeforeManeuverMeters: Double? = null,
-        addedSide: AddedLaneSide? = null
+        addedSide: AddedLaneSide? = null,
+        plannedStartDistanceMeters: Double? = null,
+        actualStartDistanceMeters: Double? = null,
+        speechDurationSec: Double? = null,
+        speechLatencySec: Double? = null
     ) {
         val trimmed = phrase.trim()
         if (trimmed.isEmpty()) return
@@ -87,13 +104,41 @@ object LaneVoiceLogStore {
             isWideningCue = isWideningCue,
             wideningStatus = wideningStatus,
             wideningDistanceBeforeManeuverMeters = wideningDistanceBeforeManeuverMeters,
-            addedSide = addedSide
+            addedSide = addedSide,
+            plannedStartDistanceMeters = plannedStartDistanceMeters ?: distanceMeters,
+            actualStartDistanceMeters = actualStartDistanceMeters,
+            speechDurationSec = speechDurationSec,
+            speechLatencySec = speechLatencySec
         )
         synchronized(lock) {
             if (buffer.size >= MAX_ENTRIES) {
                 buffer.removeFirst()
             }
             buffer.addLast(entry)
+            _entries.value = buffer.toList()
+        }
+    }
+
+    /** Backfills measured TTS onStart/onDone latency, duration, and actual start distance on the latest entry for [maneuverIndex]. */
+    fun updateLatestTimingForManeuver(
+        maneuverIndex: Int,
+        speechLatencySec: Double? = null,
+        speechDurationSec: Double? = null,
+        actualStartDistanceMeters: Double? = null
+    ) {
+        synchronized(lock) {
+            val idx = buffer.indexOfLast { it.maneuverIndex == maneuverIndex }
+            if (idx < 0) return
+            val cur = buffer[idx]
+            val computedActual = actualStartDistanceMeters
+                ?: if (speechLatencySec != null && cur.actualStartDistanceMeters == null) {
+                    (cur.distanceMeters - cur.speedMps.coerceAtLeast(0f) * speechLatencySec).coerceAtLeast(0.0)
+                } else cur.actualStartDistanceMeters
+            buffer[idx] = cur.copy(
+                actualStartDistanceMeters = computedActual,
+                speechLatencySec = speechLatencySec ?: cur.speechLatencySec,
+                speechDurationSec = speechDurationSec ?: cur.speechDurationSec
+            )
             _entries.value = buffer.toList()
         }
     }

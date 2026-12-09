@@ -96,14 +96,26 @@ object ManeuverTimingPlanner {
      */
     fun computeFinalTurnDistanceMeters(
         speedMps: Float,
-        isHighway: Boolean
+        isHighway: Boolean,
+        language: com.example.i18n.AppLanguage = com.example.i18n.AppLanguage.ENGLISH
     ): Double {
         val safeSpeed = speedMps.coerceAtLeast(0f).toDouble()
-        return if (isHighway) {
+        val baseDist = if (isHighway) {
             max(HIGHWAY_FINAL_TURN_MIN_METERS, safeSpeed * HIGHWAY_FINAL_TURN_SECONDS)
         } else {
             max(URBAN_FINAL_TURN_MIN_METERS, safeSpeed * URBAN_FINAL_TURN_SECONDS)
         }
+        val durationSec = SpeechTimingEstimator.estimateDurationSecondsForWordCount(
+            SpeechTimingEstimator.TYPICAL_FINAL_TURN_WORDS,
+            language
+        )
+        return SpeechTimingEstimator.computeScheduledStartDistanceMeters(
+            targetDistMeters = baseDist,
+            actionDistMeters = 0.0,
+            speedMps = speedMps,
+            estimatedDurationSec = durationSec,
+            language = language
+        )
     }
 
     /**

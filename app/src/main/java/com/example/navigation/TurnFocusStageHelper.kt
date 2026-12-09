@@ -144,7 +144,7 @@ object TurnFocusStageHelper {
         val shape = route.shape
         if (shape.size < 2) return true
         val pivotIdx = activeBeginShapeIndex.coerceIn(0, shape.lastIndex)
-        val pivotProgress = NavigationGeometryHelper.vertexProgressMeters(shape, pivotIdx)
+        val pivotProgress = route.geoIndex.vertexProgressMeters(pivotIdx)
         val distPastPivot = (vehicleProgressMeters - pivotProgress).coerceAtLeast(0.0)
 
         // Stopped at or near the intersection / red light: never release guidance

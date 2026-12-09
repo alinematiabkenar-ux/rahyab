@@ -32,6 +32,7 @@ internal object ValhallaTraceAttributesParser {
         val oneWayMap = mutableMapOf<Int, Boolean>()
         val rampStarts = mutableSetOf<Int>()
         val roadClasses = mutableMapOf<Int, String>()
+        val edgeSpeedsMps = mutableMapOf<Int, Double>()
         val gradeSpans = mutableListOf<EdgeGradeSpan>()
         val lastIdx = shapeSize - 1
 
@@ -59,6 +60,13 @@ internal object ValhallaTraceAttributesParser {
                 val speedMph = (speedKph * 0.621371).roundToInt().coerceIn(5, 85)
                 for (idx in beginIdx..ownedEndIdx) {
                     speedLimits[idx] = speedMph
+                }
+            }
+            val expectedKph = optFiniteDouble(edge, "speed")
+            if (expectedKph != null && expectedKph > 1.0 && expectedKph < 250.0) {
+                val mps = expectedKph / 3.6
+                for (idx in beginIdx..ownedEndIdx) {
+                    edgeSpeedsMps[idx] = mps
                 }
             }
 
@@ -132,7 +140,8 @@ internal object ValhallaTraceAttributesParser {
             oneWayByShapeIndex = oneWayMap,
             wayIdsByShapeIndex = wayIds,
             rampStartShapeIndices = rampStarts,
-            roadClassByShapeIndex = roadClasses
+            roadClassByShapeIndex = roadClasses,
+            edgeSpeedMpsByShapeIndex = edgeSpeedsMps
         )
     }
 
@@ -169,6 +178,7 @@ internal object ValhallaTraceAttributesParser {
             traceData.oneWayByShapeIndex.isEmpty() &&
             traceData.rampStartShapeIndices.isEmpty() &&
             traceData.roadClassByShapeIndex.isEmpty() &&
+            traceData.edgeSpeedMpsByShapeIndex.isEmpty() &&
             steepGradeAlerts.isEmpty()
         ) {
             return route
@@ -203,6 +213,12 @@ internal object ValhallaTraceAttributesParser {
         )
         mergedRoadClasses.putAll(route.roadClassByShapeIndex)
         mergedRoadClasses.putAll(traceData.roadClassByShapeIndex)
+
+        val mergedEdgeSpeeds = LinkedHashMap<Int, Double>(
+            route.edgeSpeedMpsByShapeIndex.size + traceData.edgeSpeedMpsByShapeIndex.size
+        )
+        mergedEdgeSpeeds.putAll(route.edgeSpeedMpsByShapeIndex)
+        mergedEdgeSpeeds.putAll(traceData.edgeSpeedMpsByShapeIndex)
 
         val updatedManeuvers = route.maneuvers.map { maneuver ->
             val edgeSpeedMph = mergedSpeedLimits[maneuver.beginShapeIndex]
@@ -270,6 +286,7 @@ internal object ValhallaTraceAttributesParser {
             edgeLaneCountsByShapeIndex = mergedEdgeLaneCounts,
             edgeWayIdsByShapeIndex = mergedEdgeWayIds,
             roadClassByShapeIndex = mergedRoadClasses,
+            edgeSpeedMpsByShapeIndex = mergedEdgeSpeeds,
             roadAlerts = if (extraAlerts.isEmpty()) route.roadAlerts else route.roadAlerts + extraAlerts,
             hasRoadLaneGeometry = routeHasVerifiedGeometry
         )

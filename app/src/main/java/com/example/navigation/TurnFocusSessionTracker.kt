@@ -45,7 +45,8 @@ class TurnFocusSessionTracker {
         snappedLocation: LatLon? = null,
         gpsAgeMs: Long = 0L,
         snappedBearing: Float? = null,
-        trafficSignals: List<RoadHazardPoint> = emptyList()
+        trafficSignals: List<RoadHazardPoint> = emptyList(),
+        timingProgressMeters: Double? = null
     ): TurnFocusDecision {
         val wasActive = activeManeuverIndex >= 0
         if (!config.enabled || !isNavigating || isOffRoute || isRerouting || hasArrived ||
@@ -64,15 +65,18 @@ class TurnFocusSessionTracker {
             routeChanged = wasActive
         }
 
-        val vehicleProgress = if (snappedLocation != null) {
-            NavigationGeometryHelper.progressAlongRouteMeters(route.shape, snappedLocation, snappedShapeIndex)
+        val geoIndex = route.geoIndex
+        val rawVehicleProgress = if (snappedLocation != null) {
+            geoIndex.progressMeters(snappedShapeIndex, snappedLocation)
         } else {
-            NavigationGeometryHelper.vertexProgressMeters(route.shape, snappedShapeIndex)
+            geoIndex.vertexProgressMeters(snappedShapeIndex)
         }
+        val vehicleProgress = timingProgressMeters?.coerceIn(0.0, geoIndex.totalDistanceMeters) ?: rawVehicleProgress
+        val effectiveGpsAgeMs = if (timingProgressMeters != null) 0L else gpsAgeMs
 
         // 1. Currently in focus on this route: update stage, handoff, or completion release
         if (activeManeuverIndex >= 0) {
-            val activeProgress = NavigationGeometryHelper.vertexProgressMeters(route.shape, activeBeginShapeIndex)
+            val activeProgress = geoIndex.vertexProgressMeters(activeBeginShapeIndex)
             val pastActive = vehicleProgress > activeProgress + 0.5 ||
                 snappedShapeIndex > activeBeginShapeIndex ||
                 currentManeuverIndex > activeListIndex
@@ -97,7 +101,7 @@ class TurnFocusSessionTracker {
                         vehicleProgressMeters = vehicleProgress,
                         distanceToNextManeuverMeters = distanceToNextManeuverMeters,
                         speedMps = speedMps,
-                        gpsAgeMs = gpsAgeMs,
+                        gpsAgeMs = effectiveGpsAgeMs,
                         config = config,
                         trafficSignals = trafficSignals,
                         preserveTightHandoff = activeStage == TurnFocusStage.LANE_LEVEL
@@ -161,7 +165,7 @@ class TurnFocusSessionTracker {
             vehicleProgressMeters = vehicleProgress,
             distanceToNextManeuverMeters = distanceToNextManeuverMeters,
             speedMps = speedMps,
-            gpsAgeMs = gpsAgeMs,
+            gpsAgeMs = effectiveGpsAgeMs,
             config = config,
             trafficSignals = trafficSignals,
             preserveTightHandoff = false
@@ -187,8 +191,9 @@ class TurnFocusSessionTracker {
         val prev = route.maneuvers.getOrNull(currentManeuverIndex - 1)
         val idx = cur.index
 
+        val geoIndex = route.geoIndex
         val curTargetIdx = ExitGoreTimingHelper.effectiveTargetShapeIndex(cur, route.shape.size)
-        val curProgress = NavigationGeometryHelper.vertexProgressMeters(route.shape, curTargetIdx)
+        val curProgress = geoIndex.vertexProgressMeters(curTargetIdx)
         val gpsAgeSec = gpsAgeMs.coerceAtLeast(0L) / 1000.0
         val effectiveDist = (distanceToNextManeuverMeters - speedMps.coerceAtLeast(0f) * gpsAgeSec).coerceAtLeast(0.0)
         if (vehicleProgressMeters >= curProgress - 0.5 || distanceToNextManeuverMeters <= 0.5 ||
@@ -207,7 +212,7 @@ class TurnFocusSessionTracker {
 
         var isCloseSecondTurn = false
         if (prev != null && prev.type != ManeuverType.DEPART) {
-            val prevProgress = NavigationGeometryHelper.vertexProgressMeters(route.shape, prev.beginShapeIndex)
+            val prevProgress = geoIndex.vertexProgressMeters(prev.beginShapeIndex)
             val spacing = (curProgress - prevProgress).coerceAtLeast(0.0)
             if (spacing < triggerDist) {
                 val clearance = TurnFocusPlanner.effectivePreviousClearanceMeters(spacing)
@@ -220,7 +225,7 @@ class TurnFocusSessionTracker {
 
         val nextFollowing = route.maneuvers.getOrNull(currentManeuverIndex + 1)
         val closeFollowDist = if (nextFollowing != null && TurnFocusPlanner.isFocusManeuver(nextFollowing, cur)) {
-            val nextProgress = NavigationGeometryHelper.vertexProgressMeters(route.shape, nextFollowing.beginShapeIndex)
+            val nextProgress = geoIndex.vertexProgressMeters(nextFollowing.beginShapeIndex)
             val gap = (nextProgress - curProgress).coerceAtLeast(0.0)
             if (gap in 1.0..TurnFocusPlanner.CLOSE_TURN_SPACING_METERS) gap else null
         } else null
@@ -300,12 +305,14 @@ class TurnFocusSessionTracker {
             highwayDistanceMeters = settings.turnFocusHighwayDistanceMeters.toDouble(),
             wideHighwayEarlierEnabled = settings.turnFocusWideHighwayEarlierEnabled
         )
+        val effectiveSpeed = if (state.timingLookaheadMeters > 0.0) state.effectiveTimingSpeedMps else speedMps
         val decision = evaluate(
             route = state.route, currentManeuverIndex = state.currentManeuverIndex, snappedShapeIndex = state.snappedShapeIndex,
-            distanceToNextManeuverMeters = state.distanceToNextManeuverMeters, speedMps = speedMps, travelMode = state.effectiveTravelMode,
+            distanceToNextManeuverMeters = state.effectiveTimingDistanceToNextMeters, speedMps = effectiveSpeed, travelMode = state.effectiveTravelMode,
             isNavigating = state.isNavigating, isOffRoute = state.isOffRoute, isRerouting = state.isRerouting, hasArrived = state.hasArrived,
             config = cfg, snappedLocation = state.snappedLocation, gpsAgeMs = state.lastGpsFixAgeMs,
-            snappedBearing = state.snappedBearing, trafficSignals = trafficSignals
+            snappedBearing = state.timingBearingDegrees, trafficSignals = trafficSignals,
+            timingProgressMeters = state.timingCompensatedProgressMeters.takeIf { state.timingLookaheadMeters > 0.0 }
         )
         val focusM = if (decision.isActive) state.route?.maneuvers?.firstOrNull { it.index == decision.maneuverIndex } ?: state.currentManeuver else null
         val showPanel = state.showLaneStrip || LanePanelVisibilityPolicy.shouldForceLaneStripDuringFocus(decision.isActive, focusM, state.laneDecision)

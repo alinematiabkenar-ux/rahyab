@@ -72,7 +72,7 @@ object CloseTurnVoicePolicy {
             target.beginShapeIndex in route.shape.indices &&
             target.beginShapeIndex > preceding.beginShapeIndex
         ) {
-            TurnFocusPlanner.distanceAlongShape(route.shape, preceding.beginShapeIndex, target.beginShapeIndex)
+            route.geoIndex.distanceBetweenVertices(preceding.beginShapeIndex, target.beginShapeIndex)
         } else {
             0.0
         }
@@ -106,7 +106,7 @@ object CloseTurnVoicePolicy {
         val target = route.maneuvers[upcomingManeuverIdx]
         if (!isQualifyingLeftOrRightTurn(target)) return false
         val connectingMeters = connectingSegmentLengthMeters(route, upcomingManeuverIdx) ?: return false
-        return connectingMeters <= MAX_SHORT_TURN_CONNECTING_METERS
+        return connectingMeters <= MAX_SHORT_TURN_CONNECTING_METERS + 0.05
     }
 
     fun shouldUseShortTurnCue(route: OfflineRoute?, maneuver: RouteManeuver, hintIdx: Int = -1): Boolean {

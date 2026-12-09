@@ -123,9 +123,10 @@ object NavigationViewportFraming {
         val anchorX = (viewport.widthPx + padLeft - padRight) * 0.5
         val anchorY = (viewport.heightPx + padTop - padBottom) * 0.5
 
+        val local = GeoMath.toLocalEastNorth(cameraLat, cameraLon, point.lat, point.lon)
+        val northMeters = local.northMeters
+        val eastMeters = local.eastMeters
         val cosLat = cos(Math.toRadians(cameraLat)).coerceAtLeast(0.15)
-        val northMeters = (point.lat - cameraLat) * 111_320.0
-        val eastMeters = (point.lon - cameraLon) * 111_320.0 * cosLat
 
         val bearRad = Math.toRadians(bearingDeg)
         val fwdMeters = northMeters * cos(bearRad) + eastMeters * sin(bearRad)
@@ -175,7 +176,7 @@ object NavigationViewportFraming {
             anchorLowerQuarter = anchorLowerQuarter
         )
         if (!viewport.isValid) {
-            val shift = OfflinePlaceSearchEngine.haversineMeters(
+            val shift = GeoMath.haversineMeters(
                 vehicleLoc.lat, vehicleLoc.lon, desiredCameraTarget.lat, desiredCameraTarget.lon
             )
             return BoundedFocusFraming(
@@ -269,7 +270,7 @@ object NavigationViewportFraming {
             padding = padding,
             viewport = viewport
         )
-        val lookAheadMeters = OfflinePlaceSearchEngine.haversineMeters(
+        val lookAheadMeters = GeoMath.haversineMeters(
             vehicleLoc.lat, vehicleLoc.lon, finalTarget.lat, finalTarget.lon
         )
         return BoundedFocusFraming(

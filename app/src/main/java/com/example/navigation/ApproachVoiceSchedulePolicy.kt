@@ -70,7 +70,8 @@ internal object ApproachVoiceSchedulePolicy {
         isHighway: Boolean,
         unit: DistanceUnit,
         spokenForManeuver: Set<String>,
-        trafficSignals: List<RoadHazardPoint>
+        trafficSignals: List<RoadHazardPoint>,
+        language: com.example.i18n.AppLanguage = com.example.i18n.AppLanguage.ENGLISH
     ): ScheduleSelection? {
         if (isUpcomingAlreadyPassed) {
             return ScheduleSelection(stage = null)
@@ -84,7 +85,8 @@ internal object ApproachVoiceSchedulePolicy {
                 previousDistMeters = previousDistMeters,
                 currentDistMeters = currentDistMeters,
                 speedMps = speedMps,
-                spokenForManeuver = spokenForManeuver
+                spokenForManeuver = spokenForManeuver,
+                language = language
             )
         }
 
@@ -101,7 +103,8 @@ internal object ApproachVoiceSchedulePolicy {
                 speedMps = speedMps,
                 unit = unit,
                 spokenForManeuver = spokenForManeuver,
-                trafficSignals = trafficSignals
+                trafficSignals = trafficSignals,
+                language = language
             )
         }
 
@@ -112,9 +115,16 @@ internal object ApproachVoiceSchedulePolicy {
         previousDistMeters: Double?,
         currentDistMeters: Double,
         speedMps: Float,
-        spokenForManeuver: Set<String>
+        spokenForManeuver: Set<String>,
+        language: com.example.i18n.AppLanguage
     ): ScheduleSelection {
-        val hwFinalDist = ManeuverTimingPlanner.computeFinalTurnDistanceMeters(speedMps, isHighway = true)
+        val hwFinalDist = ManeuverTimingPlanner.computeFinalTurnDistanceMeters(speedMps, isHighway = true, language = language)
+        val prepDurSec = SpeechTimingEstimator.estimateDurationSecondsForWordCount(
+            SpeechTimingEstimator.TYPICAL_PREP_MANEUVER_WORDS, language
+        )
+        val start500 = SpeechTimingEstimator.computeScheduledStartDistanceMeters(HW_500M_METERS, 0.0, speedMps, prepDurSec, language)
+        val start1Mi = SpeechTimingEstimator.computeScheduledStartDistanceMeters(HW_1MI_METERS, 0.0, speedMps, prepDurSec, language)
+        val start2Mi = SpeechTimingEstimator.computeScheduledStartDistanceMeters(HW_2MI_METERS, 0.0, speedMps, prepDurSec, language)
 
         // 1. Final exit cue reserved for actual exit distance
         if (currentDistMeters <= hwFinalDist) {
@@ -122,8 +132,8 @@ internal object ApproachVoiceSchedulePolicy {
         }
 
         // 2. 500 m short preparation cue (crossing detection + entry band + late-start catchup)
-        val crossed500 = crossedThreshold(previousDistMeters, currentDistMeters, HW_500M_METERS)
-        val in500Band = currentDistMeters in 340.0..500.0
+        val crossed500 = crossedThreshold(previousDistMeters, currentDistMeters, start500)
+        val in500Band = currentDistMeters in 340.0..start500
         val lateBelow500 = currentDistMeters > hwFinalDist + 15.0 &&
             currentDistMeters < 340.0 &&
             NavigationSessionController.STAGE_HW_500M !in spokenForManeuver
@@ -132,9 +142,9 @@ internal object ApproachVoiceSchedulePolicy {
         }
 
         // 3. 1 mile exit + lane recommendation cue
-        val crossed1Mi = crossedThreshold(previousDistMeters, currentDistMeters, HW_1MI_METERS)
-        val in1MiBand = currentDistMeters in 1_450.0..1_620.0
-        val lateBelow1Mi = currentDistMeters > 500.0 &&
+        val crossed1Mi = crossedThreshold(previousDistMeters, currentDistMeters, start1Mi)
+        val in1MiBand = currentDistMeters in 1_450.0..(start1Mi + 10.0)
+        val lateBelow1Mi = currentDistMeters > start500 &&
             currentDistMeters < 1_450.0 &&
             NavigationSessionController.STAGE_HW_1MI !in spokenForManeuver
         if (crossed1Mi || in1MiBand || lateBelow1Mi) {
@@ -142,8 +152,8 @@ internal object ApproachVoiceSchedulePolicy {
         }
 
         // 4. 2 mile early exit + side cue
-        val crossed2Mi = crossedThreshold(previousDistMeters, currentDistMeters, HW_2MI_METERS)
-        val in2MiBand = currentDistMeters in 2_950.0..3_230.0
+        val crossed2Mi = crossedThreshold(previousDistMeters, currentDistMeters, start2Mi)
+        val in2MiBand = currentDistMeters in 2_950.0..(start2Mi + 10.0)
         if (crossed2Mi || in2MiBand) {
             return ScheduleSelection(stage = NavigationSessionController.STAGE_HW_2MI)
         }
@@ -163,9 +173,15 @@ internal object ApproachVoiceSchedulePolicy {
         speedMps: Float,
         unit: DistanceUnit,
         spokenForManeuver: Set<String>,
-        trafficSignals: List<RoadHazardPoint>
+        trafficSignals: List<RoadHazardPoint>,
+        language: com.example.i18n.AppLanguage
     ): ScheduleSelection {
-        val cityFinalDist = ManeuverTimingPlanner.computeFinalTurnDistanceMeters(speedMps, isHighway = false)
+        val cityFinalDist = ManeuverTimingPlanner.computeFinalTurnDistanceMeters(speedMps, isHighway = false, language = language)
+        val prepDurSec = SpeechTimingEstimator.estimateDurationSecondsForWordCount(
+            SpeechTimingEstimator.TYPICAL_PREP_MANEUVER_WORDS, language
+        )
+        val start1Km = SpeechTimingEstimator.computeScheduledStartDistanceMeters(CITY_1KM_METERS, 0.0, speedMps, prepDurSec, language)
+        val startPreStop = SpeechTimingEstimator.computeScheduledStartDistanceMeters(TARGET_SIGNAL_PRE_STOP_METERS, 0.0, speedMps, prepDurSec, language)
 
         // Closely spaced left/right turn (connecting segment <= 100 m from preceding turn):
         // deliver exactly one short cue at STAGE_CITY_NOW (suppressing earlier prep/signal stages).
@@ -206,8 +222,8 @@ internal object ApproachVoiceSchedulePolicy {
         val oneKmAlreadySpoken = NavigationSessionController.STAGE_CITY_1KM in spokenForManeuver ||
             NavigationSessionController.STAGE_CITY_1KM_POST_SIGNAL in spokenForManeuver
 
-        val crossed1Km = crossedThreshold(previousDistMeters, currentDistMeters, CITY_1KM_METERS)
-        val in1KmBand = currentDistMeters in 920.0..1_000.0
+        val crossed1Km = crossedThreshold(previousDistMeters, currentDistMeters, start1Km)
+        val in1KmBand = currentDistMeters in 920.0..start1Km
         val oneKmDue = !oneKmAlreadySpoken && (crossed1Km || in1KmBand)
 
         // Check signal-triggered cue
@@ -217,7 +233,7 @@ internal object ApproachVoiceSchedulePolicy {
 
         val preStopLineDue = matchedSignal.kind == ApproachSignalKind.AT_TARGET_INTERSECTION &&
             !signalAlreadySpoken &&
-            currentDistMeters <= TARGET_SIGNAL_PRE_STOP_METERS &&
+            currentDistMeters <= startPreStop &&
             currentDistMeters > cityFinalDist
 
         val postSignalDue = !signalAlreadySpoken && signalJustPassed && currentDistMeters > cityFinalDist

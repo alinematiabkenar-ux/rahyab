@@ -106,7 +106,7 @@ object JunctionSceneBuilder {
             dismissedManeuverIndex != prev.index &&
             isHighwayJunctionManeuver(prev)
         ) {
-            val distAfter = distancePastPrevMeters ?: com.example.data.search.OfflinePlaceSearchEngine.haversineMeters(
+            val distAfter = distancePastPrevMeters ?: GeoMath.haversineMeters(
                 snappedLoc.lat, snappedLoc.lon, prev.lat, prev.lon
             )
             if (distAfter in 0.0..50.0) {

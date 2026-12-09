@@ -30,11 +30,13 @@ object LaneWideningVoiceHelper {
     fun computeWideningTriggerDistanceBeforeManeuver(
         profile: LaneSectionProfile,
         isHighway: Boolean,
-        speedMps: Float
+        speedMps: Float,
+        language: AppLanguage = AppLanguage.ENGLISH
     ): Double? {
         if (profile.status != LaneWideningStatus.WIDENS) return null
         val wideningDist = profile.wideningDistanceBeforeManeuverMeters ?: return null
-        return wideningDist + computeWideningLeadMeters(isHighway, speedMps)
+        val latencyLead = speedMps.coerceAtLeast(0f).toDouble() * SpeechTimingEstimator.getStartLatencySeconds(language)
+        return wideningDist + computeWideningLeadMeters(isHighway, speedMps) + latencyLead
     }
 
     fun computeUnknownBeforeCapMeters(
@@ -65,10 +67,11 @@ object LaneWideningVoiceHelper {
         profile: LaneSectionProfile?,
         distanceToManeuverMeters: Double,
         isHighway: Boolean,
-        speedMps: Float
+        speedMps: Float,
+        language: AppLanguage = AppLanguage.ENGLISH
     ): Boolean {
         val trigger = profile?.let {
-            computeWideningTriggerDistanceBeforeManeuver(it, isHighway, speedMps)
+            computeWideningTriggerDistanceBeforeManeuver(it, isHighway, speedMps, language)
         } ?: return false
         return distanceToManeuverMeters > trigger
     }
@@ -154,7 +157,8 @@ object LaneWideningVoiceHelper {
         isHighway: Boolean,
         hasAddedExitLane: Boolean,
         unit: DistanceUnit,
-        language: AppLanguage
+        language: AppLanguage,
+        speedMps: Float = 0f
     ): String? {
         if (decision == null || decision.shouldSkipLaneChangeInstruction) return null
         val totalLanes = decision.slots.size
@@ -175,41 +179,55 @@ object LaneWideningVoiceHelper {
             verb = LaneVoiceVerb.MOVE_TO
         ) ?: return null
 
-        val distPhrase = formatSpokenWideningDistance(distanceToWideningMeters, unit, language)
+        val distAtSpeechStart = if (speedMps > 0.5f) {
+            SpeechTimingEstimator.expectedDistanceAtSpeechStartMeters(distanceToWideningMeters, speedMps, language)
+        } else distanceToWideningMeters
+        val distPhrase = formatSpokenWideningDistance(distAtSpeechStart, unit, language)
         val isRightExit = maneuverType == ManeuverType.EXIT_RIGHT || maneuverType == ManeuverType.RAMP_RIGHT
         val isLeftExit = maneuverType == ManeuverType.EXIT_LEFT || maneuverType == ManeuverType.RAMP_LEFT
         val isAddedRightExit = isHighway && isRightExit && (profile.addedSide == AddedLaneSide.RIGHT || hasAddedExitLane)
         val isAddedLeftExit = isHighway && isLeftExit && (profile.addedSide == AddedLaneSide.LEFT || hasAddedExitLane)
 
-        if (isAddedRightExit) {
-            return if (language == AppLanguage.PERSIAN) {
+        val fullPhrase = when {
+            isAddedRightExit -> if (language == AppLanguage.PERSIAN) {
                 if (distPhrase != null) "در $distPhrase جلوتر خط خروجی سمت راست باز می‌شود. $actionSentence"
                 else "خط خروجی سمت راست باز می‌شود. $actionSentence"
             } else {
                 if (distPhrase != null) "In $distPhrase, an exit lane opens on the right. $actionSentence"
                 else "An exit lane opens on the right. $actionSentence"
             }
-        }
-        if (isAddedLeftExit) {
-            return if (language == AppLanguage.PERSIAN) {
+            isAddedLeftExit -> if (language == AppLanguage.PERSIAN) {
                 if (distPhrase != null) "در $distPhrase جلوتر خط خروجی سمت چپ باز می‌شود. $actionSentence"
                 else "خط خروجی سمت چپ باز می‌شود. $actionSentence"
             } else {
                 if (distPhrase != null) "In $distPhrase, an exit lane opens on the left. $actionSentence"
                 else "An exit lane opens on the left. $actionSentence"
             }
+            else -> {
+                val count = profile.targetLaneCount.coerceAtLeast(totalLanes)
+                if (language == AppLanguage.PERSIAN) {
+                    val countWord = LaneGuidanceDecision.persianCount(count)
+                    if (distPhrase != null) "در $distPhrase جلوتر جاده $countWord خطه می‌شود. $actionSentence"
+                    else "جاده $countWord خطه می‌شود. $actionSentence"
+                } else {
+                    val countWord = LaneGuidanceDecision.englishCount(count)
+                    if (distPhrase != null) "In $distPhrase the road becomes $countWord lanes. $actionSentence"
+                    else "The road becomes $countWord lanes. $actionSentence"
+                }
+            }
         }
+        // G4: If full widening phrase would not finish before reaching the widening point, use short form first.
+        if (speedMps > 0.5f &&
+            SpeechTimingEstimator.wouldWideningPhraseNotFinishBeforeWidening(distanceToWideningMeters, speedMps, fullPhrase, language)
+        ) {
+            buildShortWideningCue(decision, language)?.let { return it }
+        }
+        return fullPhrase
+    }
 
-        val count = profile.targetLaneCount.coerceAtLeast(totalLanes)
-        return if (language == AppLanguage.PERSIAN) {
-            val countWord = LaneGuidanceDecision.persianCount(count)
-            if (distPhrase != null) "در $distPhrase جلوتر جاده $countWord خطه می‌شود. $actionSentence"
-            else "جاده $countWord خطه می‌شود. $actionSentence"
-        } else {
-            val countWord = LaneGuidanceDecision.englishCount(count)
-            if (distPhrase != null) "In $distPhrase the road becomes $countWord lanes. $actionSentence"
-            else "The road becomes $countWord lanes. $actionSentence"
-        }
+    fun buildShortWideningCue(decision: LaneGuidanceDecision?, language: AppLanguage): String? {
+        val base = LaneVoiceCueBuilder.buildShortReminder(decision, language)?.trim()?.trimEnd('.', '۔') ?: return null
+        return if (language == AppLanguage.PERSIAN) "$base." else "$base ahead."
     }
 
     fun formatSpokenWideningDistance(
@@ -362,7 +380,8 @@ object LaneWideningVoiceHelper {
                 isHighway = isHighway,
                 hasAddedExitLane = hasAddedExit,
                 unit = unit,
-                language = language
+                language = language,
+                speedMps = speedMps
             )
         } else {
             LaneVoiceCueBuilder.buildStandaloneCue(

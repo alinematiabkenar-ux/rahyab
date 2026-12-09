@@ -130,7 +130,7 @@ object LaneOverlayBuilder {
         }
         val pivotIdx = maneuver.beginShapeIndex.coerceIn(0, route.shape.lastIndex)
         if (pivotIdx <= 0) return false
-        val approachLen = LaneOverlayGeometryHelper.distanceAlongShape(route.shape, 0, pivotIdx)
+        val approachLen = route.geoIndex.distanceBetweenVertices(0, pivotIdx)
         return approachLen >= 10.0
     }
 
@@ -214,9 +214,13 @@ object LaneOverlayBuilder {
         val sepOffsets = computeSeparatorOffsetsMeters(lanes.size, isOneWay)
         val origin = route.shape[pivotIdx]
 
+        val pivotByLaneIndex = HashMap<Int, Int>(lanes.size)
         val laneFeatures = lanes.mapIndexed { i, info ->
             val offsetM = laneOffsets[i]
-            val pts = LaneOverlayGeometryHelper.offsetPolylineMeters(centerLine, origin, offsetM)
+            val (pts, mappedPivot) = LaneOverlayGeometryHelper.offsetPolylineMetersWithPivot(
+                centerLine, origin, offsetM, pivotLocalIndex
+            )
+            pivotByLaneIndex[i] = mappedPivot
             val vTier = visualTiers[i]
             LaneStripFeature(
                 laneIndex = i,
@@ -255,7 +259,7 @@ object LaneOverlayBuilder {
         val arrowMarkers = laneFeatures.filter { it.isTarget }.flatMap { strip ->
             LaneOverlayGeometryHelper.buildArrowMarkersForStrip(
                 strip = strip,
-                pivotLocalIndex = pivotLocalIndex,
+                pivotLocalIndex = pivotByLaneIndex[strip.laneIndex] ?: pivotLocalIndex,
                 isFocusMode = isFocusMode,
                 intervalMeters = FOCUS_ARROW_INTERVAL_METERS,
                 repeatWhenNotFocus = false
@@ -318,7 +322,7 @@ object LaneOverlayBuilder {
             (route.edgeLaneCountsByShapeIndex[idx] ?: 0) > 0
         }
         val uncertainCap = if (isHighway) UNCERTAIN_HIGHWAY_CAP_METERS else UNCERTAIN_CITY_CAP_METERS
-        val availableApproach = LaneOverlayGeometryHelper.distanceAlongShape(route.shape, 0, pivotIdx)
+        val availableApproach = route.geoIndex.distanceBetweenVertices(0, pivotIdx)
 
         if (!hasEdgeCountsOnApproach) {
             val baseCap = if (isFocusMode) uncertainCap else {
@@ -361,7 +365,7 @@ object LaneOverlayBuilder {
         if (currentManeuverIndex > 0) {
             val prev = route.maneuvers.getOrNull(currentManeuverIndex - 1)
             if (prev != null && prev.lanes.size >= 2 && snappedShapeIndex >= prev.beginShapeIndex) {
-                val distPast = LaneOverlayGeometryHelper.distanceAlongShape(route.shape, prev.beginShapeIndex, snappedShapeIndex)
+                val distPast = route.geoIndex.distanceBetweenVertices(prev.beginShapeIndex, snappedShapeIndex)
                 if (distPast <= AFTER_MANEUVER_METERS) {
                     return prev
                 }
@@ -370,7 +374,7 @@ object LaneOverlayBuilder {
         val cur = route.maneuvers.getOrNull(currentManeuverIndex) ?: return null
         if (cur.lanes.size < 2) return null
         if (snappedShapeIndex > cur.beginShapeIndex) {
-            val distPast = LaneOverlayGeometryHelper.distanceAlongShape(route.shape, cur.beginShapeIndex, snappedShapeIndex)
+            val distPast = route.geoIndex.distanceBetweenVertices(cur.beginShapeIndex, snappedShapeIndex)
             if (distPast > AFTER_MANEUVER_METERS) return null
         } else if (distanceToNextManeuverMeters > startDistanceMeters) {
             return null

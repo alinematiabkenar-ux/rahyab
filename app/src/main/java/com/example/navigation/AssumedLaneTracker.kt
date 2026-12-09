@@ -93,9 +93,9 @@ class AssumedLaneTracker {
             trackedRouteId = route.id
         }
         val progressMeters = if (snappedLocation != null && route.shape.isNotEmpty()) {
-            NavigationGeometryHelper.progressAlongRouteMeters(route.shape, snappedLocation, snappedShapeIndex)
+            route.geoIndex.progressMeters(snappedShapeIndex, snappedLocation)
         } else {
-            NavigationGeometryHelper.vertexProgressMeters(route.shape, snappedShapeIndex)
+            route.geoIndex.vertexProgressMeters(snappedShapeIndex)
         }
 
         if (lastObservedManeuverIdx in route.maneuvers.indices && currentManeuverIndex > lastObservedManeuverIdx) {

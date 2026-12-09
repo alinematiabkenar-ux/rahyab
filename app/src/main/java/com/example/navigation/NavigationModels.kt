@@ -200,8 +200,12 @@ data class OfflineRoute(
     val hasRoadLaneGeometry: Boolean = true,
     val routingPackCode: String? = null,
     val roadClassByShapeIndex: Map<Int, String> = emptyMap(),
-    val laneSectionProfilesByManeuverIndex: Map<Int, LaneSectionProfile> = emptyMap()
-)
+    val laneSectionProfilesByManeuverIndex: Map<Int, LaneSectionProfile> = emptyMap(),
+    val edgeSpeedMpsByShapeIndex: Map<Int, Double> = emptyMap()
+) {
+    /** G2: Precomputed once per route/reroute for O(1) distance, expected time, and road class queries. */
+    val geoIndex: RouteGeoIndex by lazy(LazyThreadSafetyMode.PUBLICATION) { RouteGeoIndex.build(this) }
+}
 
 data class RouteOptions(
     val avoidTolls: Boolean = false,
@@ -282,10 +286,19 @@ data class ActiveNavigationState(
     val laneDecision: LaneGuidanceDecision? = null,
     val isCurrentExitSuppressed: Boolean = false,
     val travelMode: TravelMode = TravelMode.DRIVE,
-    val isWalkingMode: Boolean = (travelMode == TravelMode.WALK)
+    val isWalkingMode: Boolean = (travelMode == TravelMode.WALK),
+    val smoothedSpeedMps: Float = currentSpeedMps,
+    val timingBearingDegrees: Float = snappedBearing,
+    val timingCompensatedProgressMeters: Double = snappedRouteProgressMeters,
+    val timingLookaheadMeters: Double = 0.0,
+    val timingDistanceToNextManeuverMeters: Double = distanceToNextManeuverMeters
 ) {
     val effectiveTravelMode: TravelMode
         get() = if (isWalkingMode) TravelMode.WALK else travelMode
+    val effectiveTimingSpeedMps: Float
+        get() = if (smoothedSpeedMps > 0f || currentSpeedMps <= 0f) smoothedSpeedMps else currentSpeedMps
+    val effectiveTimingDistanceToNextMeters: Double
+        get() = if (timingLookaheadMeters > 0.0) timingDistanceToNextManeuverMeters else distanceToNextManeuverMeters
     val currentManeuver: RouteManeuver?
         get() = route?.maneuvers?.getOrNull(currentManeuverIndex)
     val activeTurnFocusManeuver: RouteManeuver?
@@ -299,14 +312,14 @@ data class ActiveNavigationState(
             val focus = activeTurnFocusManeuver
             val cur = currentManeuver
             if (focus != null && cur != null && focus.index != cur.index) {
-                val shape = route?.shape
-                if (shape != null && shape.size >= 2) {
-                    val pivotIdx = focus.beginShapeIndex.coerceIn(0, shape.lastIndex)
-                    val pivotProg = NavigationGeometryHelper.vertexProgressMeters(shape, pivotIdx)
+                val r = route
+                if (r != null && r.shape.size >= 2) {
+                    val idx = r.geoIndex
+                    val pivotProg = idx.vertexProgressMeters(focus.beginShapeIndex)
                     val vehicleProg = if (snappedRouteProgressMeters > 0.0) {
                         snappedRouteProgressMeters
                     } else {
-                        NavigationGeometryHelper.vertexProgressMeters(shape, snappedShapeIndex.coerceIn(0, shape.lastIndex))
+                        idx.vertexProgressMeters(snappedShapeIndex)
                     }
                     return (pivotProg - vehicleProg).coerceAtLeast(0.0)
                 }

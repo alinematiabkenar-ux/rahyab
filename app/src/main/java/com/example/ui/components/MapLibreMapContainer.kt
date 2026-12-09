@@ -874,7 +874,7 @@ private fun buildAccuracyCirclePolygon(
     radiusMeters: Double,
     steps: Int = 48
 ): Polygon {
-    val earthRadiusMeters = 6_371_000.0
+    val earthRadiusMeters = com.example.navigation.GeoMath.EARTH_RADIUS_METERS
     val latRad = Math.toRadians(centerLat)
     val dLatDeg = Math.toDegrees(radiusMeters / earthRadiusMeters)
     val cosLat = cos(latRad).coerceAtLeast(0.01)

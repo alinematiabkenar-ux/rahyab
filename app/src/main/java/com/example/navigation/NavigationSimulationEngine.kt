@@ -27,12 +27,12 @@ internal object NavigationSimulationEngine {
             distanceMeters = advanceMeters,
             currentLocation = currentState.snappedLocation
         )
-        val remainingDist = NavigationGeometryHelper.polylineDistanceFromPoint(
-            route.shape, newLoc, newIdx, route.shape.lastIndex
-        )
+        val geoIndex = route.geoIndex
+        val newProgress = geoIndex.progressMeters(newIdx, newLoc)
+        val remainingDist = geoIndex.remainingDistanceMeters(newProgress)
         val upcoming = route.maneuvers.getOrNull(currentState.currentManeuverIndex)
         val distToNext = if (upcoming != null) {
-            NavigationGeometryHelper.polylineDistanceFromPoint(route.shape, newLoc, newIdx, upcoming.beginShapeIndex)
+            geoIndex.distanceToVertex(newProgress, upcoming.beginShapeIndex)
         } else 0.0
 
         return currentState.copy(
@@ -111,9 +111,11 @@ internal object NavigationSimulationEngine {
         )
 
         val finalLoc = if (wrongTurnOffsetMeters > 0.0) {
-            val dLat = (wrongTurnOffsetMeters / 111_320.0)
-            val dLon = (wrongTurnOffsetMeters / (111_320.0 * cos(Math.toRadians(baseLoc.lat)).coerceAtLeast(0.1)))
-            LatLon(baseLoc.lat + dLat * 0.6, baseLoc.lon + dLon * 0.8)
+            GeoMath.fromLocalEastNorth(
+                origin = baseLoc,
+                eastMeters = wrongTurnOffsetMeters * 0.8,
+                northMeters = wrongTurnOffsetMeters * 0.6
+            )
         } else {
             baseLoc
         }

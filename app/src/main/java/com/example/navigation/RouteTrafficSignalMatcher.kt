@@ -1,9 +1,7 @@
 package com.example.navigation
 
-import com.example.data.search.OfflinePlaceSearchEngine
 import com.example.data.search.RoadHazardPoint
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.hypot
 
 /**
@@ -73,7 +71,8 @@ object RouteTrafficSignalMatcher {
         if (trafficSignals.isEmpty()) return MatchedApproachSignal()
 
         val shape = route.shape
-        val cumDist = buildCumulativeDistances(shape)
+        val geoIndex = route.geoIndex
+        val cumDist = geoIndex.cumulativeDistanceMeters
         val pivotIdx = maneuver.beginShapeIndex.coerceIn(0, shape.lastIndex)
         val maneuverProgress = cumDist[pivotIdx]
         val prevProgress = if (previousManeuver != null && previousManeuver.type != ManeuverType.DEPART) {
@@ -87,7 +86,7 @@ object RouteTrafficSignalMatcher {
 
         // Approach corridor segment range: never accept projections past the target intersection onto a cross leg
         val maxApproachSegIdx = (pivotIdx - 1).coerceAtLeast(0)
-        val minApproachSegIdx = findFirstSegmentAtOrBefore(cumDist, (windowStart - 25.0).coerceAtLeast(0.0))
+        val minApproachSegIdx = geoIndex.findSegmentIndexForProgress((windowStart - 25.0).coerceAtLeast(0.0))
         val endSegExclusive = (pivotIdx + 1).coerceAtMost(shape.lastIndex)
         if (minApproachSegIdx >= endSegExclusive) return MatchedApproachSignal()
 
@@ -171,9 +170,8 @@ object RouteTrafficSignalMatcher {
         maxApproachSegIdx: Int
     ): SignalProjection? {
         val shape = route.shape
-        val cosLat = cos(Math.toRadians(signal.lat)).coerceAtLeast(0.1)
-        val metersPerDegLat = 111_320.0
-        val metersPerDegLon = metersPerDegLat * cosLat
+        val metersPerDegLat = GeoMath.metersPerDegreeLat(signal.lat)
+        val metersPerDegLon = GeoMath.metersPerDegreeLon(signal.lat)
 
         var best: SignalProjection? = null
         for (i in startSeg until endSegExclusive) {
@@ -208,7 +206,7 @@ object RouteTrafficSignalMatcher {
             val signedRight = errX * rightNormalX + errY * rightNormalY
 
             val progress = cumDist[i] + segLen * t
-            val bearing = ValhallaResponseParser.bearingDegrees(a, b)
+            val bearing = GeoMath.initialBearingDegrees(a, b)
 
             // Prefer approach segment over outgoing segment when tied right at the pivot
             val preferOverBest = best == null ||
@@ -228,25 +226,5 @@ object RouteTrafficSignalMatcher {
             }
         }
         return best
-    }
-
-    private fun buildCumulativeDistances(shape: List<LatLon>): DoubleArray {
-        val out = DoubleArray(shape.size)
-        var acc = 0.0
-        for (i in 1 until shape.size) {
-            acc += OfflinePlaceSearchEngine.haversineMeters(
-                shape[i - 1].lat, shape[i - 1].lon, shape[i].lat, shape[i].lon
-            )
-            out[i] = acc
-        }
-        return out
-    }
-
-    private fun findFirstSegmentAtOrBefore(cumDist: DoubleArray, targetMeters: Double): Int {
-        var idx = 0
-        while (idx + 1 < cumDist.size && cumDist[idx + 1] < targetMeters) {
-            idx++
-        }
-        return idx
     }
 }

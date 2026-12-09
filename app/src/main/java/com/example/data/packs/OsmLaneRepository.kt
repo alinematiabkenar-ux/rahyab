@@ -170,9 +170,8 @@ class OsmLaneRepository(
         files: List<Pair<String, File>> = packManager?.getInstalledExtrasDatabases().orEmpty()
     ): List<OsmExitNodeRecord> {
         if (files.isEmpty() || radiusMeters <= 0.0) return emptyList()
-        val latPad = radiusMeters / 111_000.0
-        val cosLat = cos(Math.toRadians(lat)).coerceAtLeast(0.15)
-        val lonPad = radiusMeters / (111_000.0 * cosLat)
+        val latPad = radiusMeters / com.example.navigation.GeoMath.metersPerDegreeLat(lat)
+        val lonPad = radiusMeters / com.example.navigation.GeoMath.metersPerDegreeLon(lat)
         val minLat = lat - latPad
         val maxLat = lat + latPad
         val minLon = lon - lonPad
@@ -209,7 +208,7 @@ class OsmLaneRepository(
                                 destination = stmt.textOrNull(6),
                                 destinationRef = stmt.textOrNull(7)
                             )
-                            val dist = OfflinePlaceSearchEngine.haversineMeters(lat, lon, rec.lat, rec.lon)
+                            val dist = com.example.navigation.GeoMath.haversineMeters(lat, lon, rec.lat, rec.lon)
                             if (dist <= radiusMeters) {
                                 val prev = byId[rec.nodeId]
                                 if (prev == null || dist < prev.second) {
@@ -247,9 +246,8 @@ class OsmLaneRepository(
         files: List<Pair<String, File>> = packManager?.getInstalledExtrasDatabases().orEmpty()
     ): Boolean? {
         if (files.isEmpty() || radiusMeters <= 0.0) return null
-        val latPad = radiusMeters / 111_000.0
-        val cosLat = cos(Math.toRadians(lat)).coerceAtLeast(0.15)
-        val lonPad = radiusMeters / (111_000.0 * cosLat)
+        val latPad = radiusMeters / com.example.navigation.GeoMath.metersPerDegreeLat(lat)
+        val lonPad = radiusMeters / com.example.navigation.GeoMath.metersPerDegreeLon(lat)
         val minLat = lat - latPad
         val maxLat = lat + latPad
         val minLon = lon - lonPad

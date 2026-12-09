@@ -1,15 +1,16 @@
 package com.example.navigation
 
+import kotlin.math.max
+
 /**
- * A6: Faster off-route & missed-exit detector used by [NavigationSessionController].
+ * A6 + G6: Accuracy-aware off-route & missed-exit detector used by [NavigationSessionController].
  *
- * Preserves the baseline fallback (`> 48 m` DRIVE / `> 30 m` WALK/BIKE for 3 consecutive fixes)
- * and the `12_000 ms` reroute cooldown, while detecting missed highway exits / wrong branches
- * earlier in DRIVE mode via three deterministic rules:
- *  (a) After passing a maneuver's begin point by > 60 m, GPS bearing differs from route bearing
- *      by > 35° for 2 consecutive fixes at speed >= 5 m/s.
- *  (b) Lateral distance > 25 m and strictly increasing for 3 consecutive fixes on a highway segment.
- *  (c) Snapped position moves past the active/next maneuver's begin point while lateral distance > 20 m.
+ * - Never triggers off-route/reroute on poor fixes with `accuracyMeters > 50 m`.
+ * - Scales thresholds by GPS accuracy:
+ *   - Baseline off-route (DRIVE): `clamp(25 + 1.5 * accuracy, 35, 80) m` for 3 consecutive fixes.
+ *   - Rule (a): Passed a maneuver begin point by > 60 m, GPS bearing differs > 35° for 2 fixes at >= 5 m/s.
+ *   - Rule (b): Lateral distance `> max(25, 1.5 * accuracy)` and strictly increasing for 3 consecutive fixes on a highway segment.
+ *   - Rule (c): Snapped position moves past the active/next maneuver's begin point while lateral distance `> max(20, 1.2 * accuracy)`.
  */
 internal class MissedExitDetector {
 
@@ -50,8 +51,29 @@ internal class MissedExitDetector {
         mode: TravelMode,
         nowMs: Long
     ): Evaluation {
+        val rawAccuracy = fix.accuracyMeters
+        if (rawAccuracy.isFinite() && rawAccuracy > MAX_USABLE_ACCURACY_METERS) {
+            return Evaluation(
+                isOffRouteNow = previousState.isOffRoute,
+                shouldReroute = false,
+                triggerReason = null
+            )
+        }
+        val accuracy = if (rawAccuracy.isFinite() && rawAccuracy > 0f) {
+            rawAccuracy.toDouble()
+        } else {
+            DEFAULT_ACCURACY_METERS
+        }
+
         val isDrive = mode == TravelMode.DRIVE
-        val offRouteThresholdMeters = if (mode == TravelMode.DRIVE) 48.0 else 30.0
+        val offRouteThresholdMeters = if (isDrive) {
+            baselineDriveThresholdMeters(accuracy)
+        } else {
+            (20.0 + 1.2 * accuracy).coerceIn(30.0, 60.0)
+        }
+        val ruleBLateralThreshold = ruleBLateralThresholdMeters(accuracy)
+        val ruleCLateralThreshold = ruleCLateralThresholdMeters(accuracy)
+
         val minRerouteSpeedMps = when (mode) {
             TravelMode.WALK -> 0.5f
             TravelMode.BIKE -> 1.0f
@@ -59,7 +81,6 @@ internal class MissedExitDetector {
         }
         val movingEnough = fix.speedMps >= minRerouteSpeedMps
 
-        // Baseline fallback rule: > 48 m (DRIVE) or > 30 m (WALK/BIKE) for 3 consecutive fixes
         val baselineOffNow = snap.distanceMeters > offRouteThresholdMeters && movingEnough
         if (baselineOffNow) {
             baselineOffRouteCount++
@@ -67,19 +88,20 @@ internal class MissedExitDetector {
             baselineOffRouteCount = 0
         }
 
+        val geoIndex = route.geoIndex
         var earlyReason: String? = null
         if (isDrive && movingEnough && route.shape.size >= 2 && route.maneuvers.isNotEmpty()) {
             // Rule (a): Passed a maneuver begin point by > 60 m, bearing differs > 35° for 2 fixes at >= 5 m/s
             val prevManeuver = route.maneuvers.getOrNull(upcomingManeuverIdx - 1)
             val passedPrevByOver60m = if (prevManeuver != null && prevManeuver.type != ManeuverType.DEPART) {
-                val prevProg = NavigationGeometryHelper.vertexProgressMeters(route.shape, prevManeuver.beginShapeIndex)
+                val prevProg = geoIndex.vertexProgressMeters(prevManeuver.beginShapeIndex)
                 (vehicleProgressMeters - prevProg) > RULE_A_PAST_MANEUVER_METERS
             } else {
                 false
             }
             val hasKnownBearing = fix.bearing.isFinite() && (fix.hasBearing || fix.provider == "simulation")
             val bearingDiff = if (hasKnownBearing) {
-                ValhallaResponseParser.angleDiffDegrees(fix.bearing.toDouble(), snap.roadBearing.toDouble())
+                GeoMath.angleDiffDegrees(fix.bearing.toDouble(), snap.roadBearing.toDouble())
             } else {
                 0.0
             }
@@ -96,18 +118,17 @@ internal class MissedExitDetector {
                 earlyReason = "missed_exit_heading_divergence"
             }
 
-            // Rule (b): Lateral distance > 25 m and strictly increasing for 3 consecutive fixes on highway
+            // Rule (b): Lateral distance > max(25, 1.5 * accuracy) and strictly increasing for 3 consecutive fixes on highway
             val upcoming = route.maneuvers[upcomingManeuverIdx]
             val isHighwaySegment = upcoming.isHighwayRoad ||
                 upcoming.isHighwayExitOrSplit ||
                 prevManeuver?.isHighwayRoad == true ||
                 prevManeuver?.isHighwayExitOrSplit == true ||
                 fix.speedMps >= HIGHWAY_SPEED_MPS
-            if (isHighwaySegment && snap.distanceMeters > RULE_B_MIN_LATERAL_METERS) {
+            if (isHighwaySegment && snap.distanceMeters > ruleBLateralThreshold) {
                 if (highwayDriftCount == 0 || snap.distanceMeters > lastHighwayLateralDist + 0.25) {
                     highwayDriftCount++
                 } else {
-                    // Still > 25m, restart increasing streak from this fix
                     highwayDriftCount = 1
                 }
                 lastHighwayLateralDist = snap.distanceMeters
@@ -119,8 +140,8 @@ internal class MissedExitDetector {
                 earlyReason = "missed_exit_highway_lateral_drift"
             }
 
-            // Rule (c): Snapped position moved past the next/active maneuver's begin point while lateral > 20 m
-            if (earlyReason == null && snap.distanceMeters > RULE_C_MIN_LATERAL_METERS) {
+            // Rule (c): Snapped position moved past the next/active maneuver's begin point while lateral > max(20, 1.2 * accuracy)
+            if (earlyReason == null && snap.distanceMeters > ruleCLateralThreshold) {
                 val prevTrackedIdx = previousState.currentManeuverIndex
                 val prevTracked = if (previousState.route?.id == route.id) {
                     route.maneuvers.getOrNull(prevTrackedIdx)
@@ -131,14 +152,10 @@ internal class MissedExitDetector {
                     prevTracked.type != ManeuverType.DEPART &&
                     (upcomingManeuverIdx > prevTrackedIdx ||
                         snap.segmentIndex > prevTracked.beginShapeIndex ||
-                        vehicleProgressMeters > NavigationGeometryHelper.vertexProgressMeters(
-                            route.shape, prevTracked.beginShapeIndex
-                        ) + 5.0)
+                        vehicleProgressMeters > geoIndex.vertexProgressMeters(prevTracked.beginShapeIndex) + 5.0)
                 val passedUpcoming = upcoming.type != ManeuverType.DEPART &&
                     (snap.segmentIndex > upcoming.beginShapeIndex ||
-                        vehicleProgressMeters > NavigationGeometryHelper.vertexProgressMeters(
-                            route.shape, upcoming.beginShapeIndex
-                        ) + 5.0)
+                        vehicleProgressMeters > geoIndex.vertexProgressMeters(upcoming.beginShapeIndex) + 5.0)
                 if (passedTrackedTarget || passedUpcoming) {
                     earlyReason = "missed_exit_passed_maneuver_lateral"
                 }
@@ -168,6 +185,8 @@ internal class MissedExitDetector {
     }
 
     companion object {
+        const val MAX_USABLE_ACCURACY_METERS = 50.0f
+        const val DEFAULT_ACCURACY_METERS = 10.0
         const val REROUTE_COOLDOWN_MS = 12_000L
         const val BASELINE_CONSECUTIVE_FIXES = 3
         const val RULE_A_PAST_MANEUVER_METERS = 60.0
@@ -178,5 +197,14 @@ internal class MissedExitDetector {
         const val RULE_B_CONSECUTIVE_FIXES = 3
         const val RULE_C_MIN_LATERAL_METERS = 20.0
         private const val HIGHWAY_SPEED_MPS = 20.0f
+
+        fun baselineDriveThresholdMeters(accuracyMeters: Double): Double =
+            (25.0 + 1.5 * accuracyMeters).coerceIn(35.0, 80.0)
+
+        fun ruleBLateralThresholdMeters(accuracyMeters: Double): Double =
+            max(RULE_B_MIN_LATERAL_METERS, 1.5 * accuracyMeters)
+
+        fun ruleCLateralThresholdMeters(accuracyMeters: Double): Double =
+            max(RULE_C_MIN_LATERAL_METERS, 1.2 * accuracyMeters)
     }
 }

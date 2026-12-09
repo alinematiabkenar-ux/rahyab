@@ -181,8 +181,11 @@ class VoiceGuidanceManager(
     ): String {
         val effectiveLanguage = resolveEffectiveLanguage(language)
         val effectiveNext = if (useShortCloseTurn) null else nextManeuver
+        val spokenDistMeters = if (speedMps > 0.5f && !VoicePhraseBuilder.isFinalTurnStage(announcementStage)) {
+            SpeechTimingEstimator.roundSpokenDistanceMeters(SpeechTimingEstimator.expectedDistanceAtSpeechStartMeters(distanceMeters, speedMps, effectiveLanguage), unit)
+        } else distanceMeters
         val utterance = formatSpokenInstruction(
-            maneuver = maneuver, distanceMeters = distanceMeters, unit = unit, language = effectiveLanguage,
+            maneuver = maneuver, distanceMeters = spokenDistMeters, unit = unit, language = effectiveLanguage,
             includeLaneGuidance = includeLaneGuidance && !useShortCloseTurn, announcementStage = announcementStage,
             nextManeuver = effectiveNext, laneDecision = if (useShortCloseTurn) null else laneDecision,
             useShortCloseTurn = useShortCloseTurn, mergedLaneSentence = if (useShortCloseTurn) null else mergedLaneSentence,

@@ -237,6 +237,7 @@ internal class VoiceSpeechQueue(
         if (shouldDispatchNext) { dispatchNextSegment(activeGen); return }
         if (finished != null) {
             recordTerminal(finished, SpeechLifecycleState.COMPLETED, now, cancelReason = null)
+            SpeechTimingEstimator.recordSpeechLifecycleCompleted(engineSelector.ttsDiagnostics.value, finished.language, finished.context.maneuverIndex, finished.text, finished.startedAtMs, now)
             onInstructionCompleted(finished.context)
             advanceQueueOrReleaseFocus()
         }
@@ -365,6 +366,7 @@ internal class VoiceSpeechQueue(
                 startedAtMs, 0L, SpeechLifecycleState.STARTED, retryCount = inst.retryCount
             )
         )
+        SpeechTimingEstimator.recordSpeechLifecycleStarted(engineSelector.ttsDiagnostics.value, inst.language, inst.context.maneuverIndex, inst.queuedAtMs, startedAtMs)
         onInstructionStarted(inst.context)
         playbackSink?.onSpeakStarted(
             SpeechPlaybackEvent(inst.text, inst.language, inst.priority, inst.context, inst.queuedAtMs, startedAtMs, inst.instructionId, inst.totalSegments)

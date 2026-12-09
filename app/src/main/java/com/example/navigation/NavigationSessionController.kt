@@ -2,7 +2,6 @@ package com.example.navigation
 
 import com.example.data.local.UserReportEntity
 import com.example.data.preferences.UserSettings
-import com.example.data.search.OfflinePlaceSearchEngine
 import com.example.data.search.RoadHazardPoint
 import com.example.i18n.AppLanguage
 import com.example.i18n.DistanceUnit
@@ -25,15 +24,19 @@ class NavigationSessionController {
     private var lastSpokenManeuverIndex: Int = -1
     private var lastSpokenManeuverTimeMs: Long = 0L
     private val travelModeEtaAdjuster = TravelModeEtaAdjuster()
+    private val routeEtaEstimator = RouteEtaEstimator()
+    private val motionState = MotionState()
+    private val hazardCorridorCache = RouteHazardCorridorIndex.Cache()
+    private val routeSnapTracker = RouteSnapTracker()
 
     fun reset() {
-        missedExitDetector.reset()
-        ExitGoreCueDiagnosticsStore.clear()
+        missedExitDetector.reset(); ExitGoreCueDiagnosticsStore.clear()
         lastSpokenAlertIds.clear(); spokenFreeDriveCameraIds.clear()
         spokenStagesByManeuver.clear(); previousDistByManeuver.clear(); previousSignalPassedByManeuver.clear()
         displayedJunctionManeuverIndices.clear()
         trackedRouteId = null; lastSpokenManeuverIndex = -1; lastSpokenManeuverTimeMs = 0L
-        travelModeEtaAdjuster.reset()
+        travelModeEtaAdjuster.reset(); routeEtaEstimator.reset()
+        motionState.reset(); hazardCorridorCache.clear(); routeSnapTracker.reset()
     }
 
     /**
@@ -105,11 +108,16 @@ class NavigationSessionController {
             spokenStagesByManeuver.clear(); previousDistByManeuver.clear(); previousSignalPassedByManeuver.clear()
             displayedJunctionManeuverIndices.clear()
             trackedRouteId = route.id; lastSpokenManeuverIndex = -1; lastSpokenManeuverTimeMs = 0L
-            travelModeEtaAdjuster.reset()
+            travelModeEtaAdjuster.reset(); routeEtaEstimator.reset()
+            motionState.reset(); hazardCorridorCache.clear(); routeSnapTracker.reset()
         }
 
-        // 1. Orthogonal projection map matching (snap-to-road), using previous shape index as fast hint
-        val snap = snapToRoute(fix, route.shape, hintIndex = currentState.snappedShapeIndex)
+        val geoIndex = route.geoIndex
+        // 1. Accuracy-aware forward-window map matching (with 3-fix whole-route fallback & 5 m tie-breaker)
+        val snap = routeSnapTracker.snap(
+            route = route, fix = fix,
+            speedMps = currentState.smoothedSpeedMps.takeIf { it > 0f } ?: fix.speedMps, nowMs = nowMs
+        )
         val bestIdx = snap.segmentIndex
         val bestDist = snap.distanceMeters
 
@@ -137,7 +145,7 @@ class NavigationSessionController {
         ) {
             val prevActive = route.maneuvers[currentState.currentManeuverIndex]
             val regressDist = if (bestIdx < prevActive.beginShapeIndex) {
-                TurnFocusPlanner.distanceAlongShape(route.shape, bestIdx, prevActive.beginShapeIndex)
+                geoIndex.distanceBetweenVertices(bestIdx, prevActive.beginShapeIndex)
             } else 0.0
             if (fix.speedMps < 2.5f || regressDist < 35.0) {
                 upcomingManeuverIdx = currentState.currentManeuverIndex
@@ -146,7 +154,15 @@ class NavigationSessionController {
         val upcomingManeuver = route.maneuvers[upcomingManeuverIdx]
 
         // 3. Off-route & A6 missed-exit / wrong-branch detection (rules a, b, c + 48 m / 30 m fallback + 12 s cooldown)
-        val vehicleProgressMeters = NavigationGeometryHelper.progressAlongRouteMeters(route.shape, snap.point, bestIdx)
+        val vehicleProgressMeters = geoIndex.progressMeters(bestIdx, snap.point)
+        val motion = motionState.update(
+            fix = fix,
+            rawProgressMeters = vehicleProgressMeters,
+            routeBearingDegrees = snap.roadBearing,
+            geoIndex = geoIndex,
+            nowMs = now
+        )
+        val timingSpeedMps = motion.smoothedSpeedMps
         val offRouteEval = missedExitDetector.evaluate(
             route = route,
             previousState = currentState,
@@ -160,37 +176,32 @@ class NavigationSessionController {
         val isOffRouteNow = offRouteEval.isOffRouteNow
         val shouldReroute = offRouteEval.shouldReroute
 
-        // 4. Distance & live speed-blended ETA (exits/ramps measured to exact gore point)
+        // 4. Distance & pace-adjusted RouteGeoIndex ETA (exits/ramps measured to exact gore point)
         val upcomingTargetShapeIdx = ExitGoreTimingHelper.effectiveTargetShapeIndex(upcomingManeuver, route.shape.size)
         val distToNextManeuver = ExitGoreTimingHelper.distanceToManeuverTargetMeters(
-            route.shape, snappedLoc, bestIdx, upcomingManeuver
+            geoIndex, snappedLoc, bestIdx, upcomingManeuver
         )
-        val remainingDistance = NavigationGeometryHelper
-            .polylineDistanceFromPoint(route.shape, snappedLoc, bestIdx, route.shape.lastIndex)
-        val fractionRemaining = if (route.distanceMeters > 1.0) {
-            (remainingDistance / route.distanceMeters).coerceIn(0.0, 1.0)
-        } else 0.0
-        val baselineRemainingTime = route.durationSeconds * fractionRemaining
+        val timingDistToNext = motion.compensatedDistanceToVertex(geoIndex, upcomingTargetShapeIdx)
+        val remainingDistance = geoIndex.remainingDistanceMeters(bestIdx, snappedLoc)
         val eventTimeMs = if (fix.timestampMs > 0L) fix.timestampMs else now
-        val remainingTime = if (!isDrive) {
-            max(10.0, travelModeEtaAdjuster.adjustRemainingTimeSeconds(
-                mode, baselineRemainingTime, route.distanceMeters, route.durationSeconds, fix.speedMps, eventTimeMs
+        val (remainingTime, timeToNext) = if (isDrive) {
+            val eta = routeEtaEstimator.update(
+                routeId = route.id, geoIndex = geoIndex, progressMeters = vehicleProgressMeters,
+                upcomingTargetVertexIdx = upcomingTargetShapeIdx, speedMps = timingSpeedMps, eventTimeMs = eventTimeMs
+            )
+            eta.remainingTimeSeconds to eta.timeToNextManeuverSeconds
+        } else {
+            val baselineRem = geoIndex.expectedRemainingTimeSeconds(vehicleProgressMeters)
+            val adjRem = max(10.0, travelModeEtaAdjuster.adjustRemainingTimeSeconds(
+                mode, baselineRem, route.distanceMeters, route.durationSeconds, timingSpeedMps, eventTimeMs
             ))
-        } else if (fix.speedMps > 3.5f && remainingDistance > 100.0) {
-            val liveEstimate = remainingDistance / fix.speedMps
-            max(10.0, baselineRemainingTime * 0.65 + liveEstimate * 0.35)
-        } else {
-            max(10.0, baselineRemainingTime)
-        }
-        val timeToNext = if (fix.speedMps > 2.5f) {
-            distToNextManeuver / fix.speedMps
-        } else {
-            upcomingManeuver.timeSeconds * (distToNextManeuver / max(1.0, upcomingManeuver.lengthMeters)).coerceIn(0.0, 1.0)
+            val nextT = geoIndex.expectedTimeBetween(vehicleProgressMeters, geoIndex.vertexProgressMeters(upcomingTargetShapeIdx))
+            adjRem to nextT
         }
 
         // 5. Arrival check (<=15 m WALK, <=20 m BIKE, <35 m DRIVE)
         val destPoint = route.shape.last()
-        val distToDest = OfflinePlaceSearchEngine.haversineMeters(
+        val distToDest = GeoMath.haversineMeters(
             snappedLoc.lat, snappedLoc.lon, destPoint.lat, destPoint.lon
         )
         val hasArrived = when (mode) {
@@ -199,26 +210,27 @@ class NavigationSessionController {
             TravelMode.DRIVE -> distToDest < 35.0 && remainingDistance < 60.0
         }
 
-        // 6. Speed-aware & road-class-aware voice timing with threshold crossing & signal awareness
-        val upcomingProgressMeters = NavigationGeometryHelper.vertexProgressMeters(route.shape, upcomingTargetShapeIdx)
+        // 6. Speed-aware & road-class-aware voice timing using MotionState smoothed speed & latency lookahead
+        val upcomingProgressMeters = geoIndex.vertexProgressMeters(upcomingTargetShapeIdx)
         val isUpcomingAlreadyPassed = vehicleProgressMeters > upcomingProgressMeters + 1.0
-        val isHighway = isDrive && (upcomingManeuver.isHighwayRoad || fix.speedMps >= 20f)
+        val timingIsUpcomingAlreadyPassed = motion.compensatedProgressMeters > upcomingProgressMeters + 1.0
+        val isHighway = isDrive && (upcomingManeuver.isHighwayRoad || timingSpeedMps >= 20f)
         val approachManeuver = route.maneuvers.getOrNull(upcomingManeuverIdx - 1)
         val spokenForManeuver = spokenStagesByManeuver.getOrPut(upcomingManeuver.index) { mutableSetOf() }
         val prevDistForManeuver = previousDistByManeuver[upcomingManeuver.index]
         val prevSignalPassed = previousSignalPassedByManeuver[upcomingManeuver.index]
         val voiceTrigger = NavigationVoiceTriggerPolicy.evaluateVoiceTrigger(
-            hasArrived = hasArrived, isWalkingMode = isWalk, speedMps = fix.speedMps, isHighway = isHighway,
+            hasArrived = hasArrived, isWalkingMode = isWalk, speedMps = timingSpeedMps, isHighway = isHighway,
             upcomingManeuver = upcomingManeuver, approachManeuver = approachManeuver,
-            distToNextManeuver = distToNextManeuver, unit = unit, spokenForManeuver = spokenForManeuver,
+            distToNextManeuver = timingDistToNext, unit = unit, spokenForManeuver = spokenForManeuver,
             eventTimeMs = eventTimeMs, lastSpokenManeuverIndex = lastSpokenManeuverIndex,
             lastSpokenManeuverTimeMs = lastSpokenManeuverTimeMs, travelMode = mode,
             route = route, upcomingManeuverIdx = upcomingManeuverIdx,
-            vehicleProgressMeters = vehicleProgressMeters, isUpcomingAlreadyPassed = isUpcomingAlreadyPassed,
+            vehicleProgressMeters = motion.compensatedProgressMeters, isUpcomingAlreadyPassed = timingIsUpcomingAlreadyPassed,
             previousDistMeters = prevDistForManeuver, previousSignalPassed = prevSignalPassed,
-            trafficSignals = dbHazards
+            trafficSignals = dbHazards, language = language
         )
-        previousDistByManeuver[upcomingManeuver.index] = distToNextManeuver
+        previousDistByManeuver[upcomingManeuver.index] = timingDistToNext
         if (voiceTrigger.matchedSignal.kind != ApproachSignalKind.NONE) {
             previousSignalPassedByManeuver[upcomingManeuver.index] = voiceTrigger.matchedSignal.hasPassedSignal
         }
@@ -226,16 +238,16 @@ class NavigationSessionController {
         lastSpokenManeuverTimeMs = voiceTrigger.lastSpokenManeuverTimeMs
         val maneuverToSpeak = voiceTrigger.maneuverToSpeak
         if (maneuverToSpeak != null && ExitGoreTimingHelper.isExitOrRampManeuver(maneuverToSpeak.first.type)) {
-            ExitGoreCueDiagnosticsStore.record(maneuverToSpeak.first, maneuverToSpeak.second, distToNextManeuver, eventTimeMs)
+            ExitGoreCueDiagnosticsStore.record(maneuverToSpeak.first, maneuverToSpeak.second, timingDistToNext, eventTimeMs)
         }
 
-        // 7. Lane guidance visibility (DRIVE only; always visible before any preparation or Turn Focus cue)
+        // 7. Lane guidance visibility (DRIVE only; timing uses smoothed speed & latency-compensated distance)
         val laneWindowMeters = ManeuverTimingPlanner.lanePanelLeadDistanceMeters(
-            maneuver = upcomingManeuver, approachManeuver = approachManeuver, speedMps = fix.speedMps,
+            maneuver = upcomingManeuver, approachManeuver = approachManeuver, speedMps = timingSpeedMps,
             isHighway = isHighway, baseLaneWindowMeters = laneStripWindowMeters(unit)
         )
         val showLaneStrip = isDrive && !hasArrived && !isOffRouteNow && !shouldReroute &&
-            !currentState.isRerouting && upcomingManeuver.lanes.isNotEmpty() && distToNextManeuver <= laneWindowMeters
+            !currentState.isRerouting && upcomingManeuver.lanes.isNotEmpty() && timingDistToNext <= laneWindowMeters
 
         val triggeredHalfMilePulse = isDrive && maneuverToSpeak != null && upcomingManeuver.lanes.isNotEmpty() &&
             maneuverToSpeak.second in setOf(STAGE_HW_500M, STAGE_HW_HALF_MI, STAGE_CITY_HALF_MI, STAGE_CITY_POST_SIGNAL)
@@ -244,10 +256,10 @@ class NavigationSessionController {
 
         // 8. Highway Junction View (DRIVE only, 800 m before to 50 m after ONLY if shown on approach)
         val distPastPrevMeters = approachManeuver?.let {
-            (vehicleProgressMeters - NavigationGeometryHelper.vertexProgressMeters(route.shape, it.beginShapeIndex)).coerceAtLeast(0.0)
+            (vehicleProgressMeters - geoIndex.vertexProgressMeters(it.beginShapeIndex)).coerceAtLeast(0.0)
         }
         val activeJunctionManeuver = JunctionSceneBuilder.resolveActiveJunctionManeuver(
-            route, upcomingManeuverIdx, distToNextManeuver, snappedLoc,
+            route, upcomingManeuverIdx, timingDistToNext, snappedLoc,
             isDrive, hasArrived, isOffRouteNow, settings.junctionPreviewEnabled, currentState.dismissedJunctionManeuverIndex,
             displayedOnApproachIndices = displayedJunctionManeuverIndices,
             distancePastPrevMeters = distPastPrevMeters,
@@ -274,22 +286,21 @@ class NavigationSessionController {
             speedLimitMph != null &&
             currentMph > (speedLimitMph + settings.speedWarningThresholdMph)
 
-        // 10. Ahead Alerts (WALK: none; BIKE: railroad & steep grade only; DRIVE: all enabled)
+        // 10. Ahead Alerts (WALK: none; BIKE: railroad & steep grade only; DRIVE: all enabled via corridor)
+        val corridorIndex = if (isWalk) null else hazardCorridorCache.getOrBuild(route, dbHazards)
         val activeAheadAlert = if (isWalk) {
             null
         } else {
             NavigationAlertEvaluator.findNearestAheadAlert(
-                fix = fix.copy(lat = snappedLoc.lat, lon = snappedLoc.lon, bearing = snappedBearing),
-                routeAlerts = route.roadAlerts,
-                dbHazards = dbHazards,
-                userReports = userReports,
-                settings = settings,
-                isHighway = isHighway,
-                travelMode = mode,
-                fraCrossings = fraCrossings
+                fix = fix.copy(lat = snappedLoc.lat, lon = snappedLoc.lon, bearing = motion.bearingDegrees, speedMps = timingSpeedMps),
+                routeAlerts = route.roadAlerts, dbHazards = dbHazards, userReports = userReports,
+                settings = settings, isHighway = isHighway, travelMode = mode, fraCrossings = fraCrossings,
+                corridorIndex = corridorIndex, vehicleProgressMeters = vehicleProgressMeters, geoIndex = geoIndex
             )
         }
-        val speakDistanceMax = if (activeAheadAlert?.kind == RoadAlertKind.STEEP_GRADE) 1_700.0 else 550.0
+        val baseAlertDist = if (activeAheadAlert?.kind == RoadAlertKind.STEEP_GRADE) 1_700.0 else 550.0
+        val alertDurSec = SpeechTimingEstimator.estimateDurationSecondsForWordCount(SpeechTimingEstimator.TYPICAL_ALERT_WORDS, language)
+        val speakDistanceMax = SpeechTimingEstimator.computeScheduledStartDistanceMeters(baseAlertDist, 0.0, timingSpeedMps, alertDurSec, language)
         val alertToSpeak = if (!isWalk &&
             activeAheadAlert != null &&
             activeAheadAlert.distanceMeters <= speakDistanceMax &&
@@ -322,7 +333,12 @@ class NavigationSessionController {
             lanePulseManeuverIndex = nextLanePulseManeuverIndex,
             lanePulseTriggerCount = nextLanePulseTriggerCount,
             showJunctionPreview = showJunctionPreview,
-            activeJunctionManeuverIndex = activeJunctionManeuver?.index ?: -1
+            activeJunctionManeuverIndex = activeJunctionManeuver?.index ?: -1,
+            smoothedSpeedMps = timingSpeedMps,
+            timingBearingDegrees = motion.bearingDegrees,
+            timingCompensatedProgressMeters = motion.compensatedProgressMeters,
+            timingLookaheadMeters = motion.lookaheadMeters,
+            timingDistanceToNextManeuverMeters = timingDistToNext
         )
 
         return UpdateResult(
