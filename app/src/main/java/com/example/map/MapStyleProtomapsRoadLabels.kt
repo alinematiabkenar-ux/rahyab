@@ -15,93 +15,104 @@ internal object MapStyleProtomapsRoadLabels {
         sourceId: String,
         palette: MapPalette,
         language: AppLanguage,
-        isCar: Boolean = false
+        isCar: Boolean = false,
+        displayMode: MapDisplayMode = MapDisplayMode.CITY
     ) {
-        val textScale = if (isCar) 1.15 else 1.0
-        val minorRoadMinZoom = if (isCar) 14 else 15
+        val isSimple = displayMode == MapDisplayMode.DRIVE_SIMPLE
+        val isSat = displayMode == MapDisplayMode.SATELLITE
+        val textScale = when {
+            isSimple && isCar -> 1.28
+            isSimple -> 1.22
+            isCar -> 1.15
+            else -> 1.0
+        }
+        val minorRoadMinZoom = if (isCar || isSimple) 14 else 15
+        val roadHaloWidth = if (isSat) 2.4 else 2.0
         val localizedName = MapStylePaletteAndExprs.localizedPlaceNameExpr(language)
         val englishStreet = MapStylePaletteAndExprs.englishStreetNameExpr()
         val highwayRef = MapStylePaletteAndExprs.highwayRefExpr()
 
-        layers.put(JSONObject().apply {
-            put("id", "${sourceId}_label_water")
-            put("type", "symbol")
-            put("source", sourceId)
-            put("source-layer", "water")
-            put("minzoom", 8)
-            put("filter", JSONArray().put("has").put("name"))
-            put("layout", JSONObject().apply {
-                put("text-field", localizedName)
-                put("text-font", JSONArray().put(MapStyleBuilder.FONT_ITALIC))
-                put("text-size", JSONArray()
-                    .put("interpolate").put(JSONArray().put("linear")).put(JSONArray().put("zoom"))
-                    .put(8).put(10.5 * textScale)
-                    .put(14).put(13.5 * textScale)
-                )
-                put("text-max-width", 8)
-            })
-            put("paint", JSONObject().apply {
-                put("text-color", palette.waterLabel)
-                put("text-halo-color", palette.labelHalo)
-                put("text-halo-width", 1.6)
-            })
-        })
-
-        layers.put(JSONObject().apply {
-            put("id", "${sourceId}_label_waterway")
-            put("type", "symbol")
-            put("source", sourceId)
-            put("source-layer", "physical_line")
-            put("minzoom", 12)
-            put("filter", JSONArray().put("has").put("name"))
-            put("layout", JSONObject().apply {
-                put("symbol-placement", "line")
-                put("text-field", localizedName)
-                put("text-font", JSONArray().put(MapStyleBuilder.FONT_ITALIC))
-                put("text-size", 11.5 * textScale)
-                put("text-max-angle", 35)
-            })
-            put("paint", JSONObject().apply {
-                put("text-color", palette.waterLabel)
-                put("text-halo-color", palette.labelHalo)
-                put("text-halo-width", 1.5)
-            })
-        })
-
-        layers.put(JSONObject().apply {
-            put("id", "${sourceId}_label_parks")
-            put("type", "symbol")
-            put("source", sourceId)
-            put("source-layer", "landuse")
-            put("minzoom", 13)
-            put(
-                "filter",
-                JSONArray()
-                    .put("all")
-                    .put(JSONArray().put("has").put("name"))
-                    .put(
-                        MapStylePaletteAndExprs.kindInFilter(
-                            "park", "national_park", "nature_reserve", "forest",
-                            "garden", "recreation_ground", "playground", "golf_course"
-                        )
+        if (!isSimple) {
+            layers.put(JSONObject().apply {
+                put("id", "${sourceId}_label_water")
+                put("type", "symbol")
+                put("source", sourceId)
+                put("source-layer", "water")
+                put("minzoom", 8)
+                put("filter", JSONArray().put("has").put("name"))
+                put("layout", JSONObject().apply {
+                    put("text-field", localizedName)
+                    put("text-font", JSONArray().put(MapStyleBuilder.FONT_ITALIC))
+                    put("text-size", JSONArray()
+                        .put("interpolate").put(JSONArray().put("linear")).put(JSONArray().put("zoom"))
+                        .put(8).put(10.5 * textScale)
+                        .put(14).put(13.5 * textScale)
                     )
-            )
-            put("layout", JSONObject().apply {
-                put("text-field", localizedName)
-                put("text-font", JSONArray().put(MapStyleBuilder.FONT_ITALIC))
-                put("text-size", JSONArray()
-                    .put("interpolate").put(JSONArray().put("linear")).put(JSONArray().put("zoom"))
-                    .put(13).put(10.5 * textScale)
-                    .put(16).put(12.5 * textScale)
+                    put("text-max-width", 8)
+                })
+                put("paint", JSONObject().apply {
+                    put("text-color", palette.waterLabel)
+                    put("text-halo-color", palette.labelHalo)
+                    put("text-halo-width", if (isSat) 2.0 else 1.6)
+                })
+            })
+
+            layers.put(JSONObject().apply {
+                put("id", "${sourceId}_label_waterway")
+                put("type", "symbol")
+                put("source", sourceId)
+                put("source-layer", "physical_line")
+                put("minzoom", 12)
+                put("filter", JSONArray().put("has").put("name"))
+                put("layout", JSONObject().apply {
+                    put("symbol-placement", "line")
+                    put("text-field", localizedName)
+                    put("text-font", JSONArray().put(MapStyleBuilder.FONT_ITALIC))
+                    put("text-size", 11.5 * textScale)
+                    put("text-max-angle", 35)
+                })
+                put("paint", JSONObject().apply {
+                    put("text-color", palette.waterLabel)
+                    put("text-halo-color", palette.labelHalo)
+                    put("text-halo-width", if (isSat) 2.0 else 1.5)
+                })
+            })
+
+            layers.put(JSONObject().apply {
+                put("id", "${sourceId}_label_parks")
+                put("type", "symbol")
+                put("source", sourceId)
+                put("source-layer", "landuse")
+                put("minzoom", 13)
+                put(
+                    "filter",
+                    JSONArray()
+                        .put("all")
+                        .put(JSONArray().put("has").put("name"))
+                        .put(
+                            MapStylePaletteAndExprs.kindInFilter(
+                                "park", "national_park", "nature_reserve", "forest",
+                                "garden", "recreation_ground", "playground", "golf_course"
+                            )
+                        )
                 )
-                put("text-max-width", 8)
+                put("layout", JSONObject().apply {
+                    put("text-field", localizedName)
+                    put("text-font", JSONArray().put(MapStyleBuilder.FONT_ITALIC))
+                    put("text-size", JSONArray()
+                        .put("interpolate").put(JSONArray().put("linear")).put(JSONArray().put("zoom"))
+                        .put(13).put(10.5 * textScale)
+                        .put(16).put(12.5 * textScale)
+                    )
+                    put("text-max-width", 8)
+                })
+                put("paint", JSONObject().apply {
+                    put("text-color", palette.parkLabel)
+                    put("text-halo-color", palette.labelHalo)
+                    put("text-halo-width", if (isSat) 2.0 else 1.6)
+                })
             })
-            put("paint", JSONObject().apply {
-                put("text-color", palette.parkLabel)
-                put("text-halo-color", palette.labelHalo)
-                put("text-halo-width", 1.6)
-            })
-        })
+        }
 
         layers.put(JSONObject().apply {
             put("id", "${sourceId}_label_roads_minor")
@@ -132,7 +143,7 @@ internal object MapStyleProtomapsRoadLabels {
             put("paint", JSONObject().apply {
                 put("text-color", palette.minorRoadLabel)
                 put("text-halo-color", palette.roadHalo)
-                put("text-halo-width", 2.0)
+                put("text-halo-width", roadHaloWidth)
             })
         })
 
@@ -165,7 +176,7 @@ internal object MapStyleProtomapsRoadLabels {
             put("paint", JSONObject().apply {
                 put("text-color", palette.majorRoadLabel)
                 put("text-halo-color", palette.roadHalo)
-                put("text-halo-width", 2.2)
+                put("text-halo-width", roadHaloWidth + 0.2)
             })
         })
 

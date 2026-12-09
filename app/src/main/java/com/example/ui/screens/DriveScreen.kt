@@ -101,6 +101,7 @@ fun DriveScreen(
     val weatherAlerts by viewModel.activeWeatherAlerts.collectAsStateWithLifecycle()
     val parkedCar by viewModel.parkedCar.collectAsStateWithLifecycle()
     val destParkingSpots by viewModel.destinationParkingOptions.collectAsStateWithLifecycle()
+    val installedImagery by viewModel.installedImageryPacks.collectAsStateWithLifecycle(); val terrainSummits by viewModel.terrainSummits.collectAsStateWithLifecycle()
     val isSimulationActive = navState.isSimulatingDrive || settings.simulateDriveEnabled
 
     val isNightMode = viewModel.resolveEffectiveNightMode(settings, gpsFix)
@@ -145,14 +146,21 @@ fun DriveScreen(
 
     val bottomRailPadding = if (navState.isNavigating) 118.dp else if (selectedPlace != null) 275.dp else 44.dp
 
+    val focusIdx = if (navState.turnFocusActive) navState.turnFocusManeuverIndex else -1
+    val laneStartDist = if (navState.turnFocusActive && navState.turnFocusTriggerDistanceMeters > 0.0) navState.turnFocusTriggerDistanceMeters else com.example.map.LaneOverlayBuilder.BEFORE_MANEUVER_METERS
+    val activeLaneOverlay = if (navState.isNavigating && !navState.hasArrived) {
+        remember(navState.route, navState.currentManeuverIndex, navState.snappedShapeIndex, (navState.distanceToNextManeuverMeters / 15.0).toInt(), navState.effectiveTravelMode, navState.isOffRoute, settings.laneHighlightOnMapEnabled, navState.turnFocusActive, laneStartDist.toInt(), focusIdx, navState.laneConfidence, navState.assumedLane, navState.laneSideHint) {
+            com.example.map.LaneOverlayBuilder.build(navState.route, navState.currentManeuverIndex, navState.snappedShapeIndex, navState.distanceToNextManeuverMeters, navState.effectiveTravelMode, navState.isOffRoute, settings.laneHighlightOnMapEnabled, startDistanceMeters = laneStartDist, isFocusMode = navState.turnFocusActive, focusManeuverIndex = focusIdx, laneConfidence = navState.laneConfidence, assumedLane = navState.assumedLane, sideHint = navState.laneSideHint)
+        }
+    } else null
+    val arrowDistBucket = if (navState.distanceToNextManeuverMeters <= com.example.map.ManeuverArrowGeometry.BEFORE_MANEUVER_METERS) (navState.snappedRouteProgressMeters / 1.5).toInt() else (navState.distanceToNextManeuverMeters / 10.0).toInt()
+
     Box(modifier = modifier.fillMaxSize()) {
         // 1. Full-bleed MapLibre Native Vector Map
         MapLibreMapContainer(
-            installedPmtiles = installedPmtiles,
-            isNightMode = isNightMode,
-            language = language,
-            useDevOnlineBasemap = settings.devOnlineOregonMode,
-            packsChangedTick = packsTick,
+            installedPmtiles = installedPmtiles, isNightMode = isNightMode, displayMode = settings.mapDisplayMode,
+            installedImageryPacks = installedImagery, terrainSummits = terrainSummits,
+            language = language, useDevOnlineBasemap = settings.devOnlineOregonMode, packsChangedTick = packsTick,
             gpsFix = if (navState.isSimulatingDrive) null else gpsFix,
             snappedNavLocation = if (navState.isNavigating) navState.snappedLocation else null,
             userHeadingDegrees = userHeadingDegrees,
@@ -170,24 +178,11 @@ fun DriveScreen(
             stopSigns = if (settings.showStopSignsOnMap) visibleStopSigns else emptyList(),
             parkedCarLocation = parkedCar?.let { com.example.navigation.LatLon(it.lat, it.lon) },
             maneuverArrow = if (navState.isNavigating && !navState.hasArrived) {
-                val focusIdx = if (navState.turnFocusActive) navState.turnFocusManeuverIndex else -1
-                remember(navState.route, navState.currentManeuverIndex, navState.snappedShapeIndex, (navState.distanceToNextManeuverMeters / 10.0).toInt(), navState.effectiveTravelMode, focusIdx) {
-                    com.example.map.ManeuverArrowGeometry.build(navState.route, navState.currentManeuverIndex, navState.snappedShapeIndex, navState.distanceToNextManeuverMeters, navState.effectiveTravelMode, focusManeuverIndex = focusIdx)
+                remember(navState.route, navState.currentManeuverIndex, navState.snappedShapeIndex, arrowDistBucket, navState.effectiveTravelMode, focusIdx, activeLaneOverlay) {
+                    com.example.map.ManeuverArrowGeometry.build(navState.route, navState.currentManeuverIndex, navState.snappedShapeIndex, navState.distanceToNextManeuverMeters, navState.effectiveTravelMode, focusManeuverIndex = focusIdx, laneOverlay = activeLaneOverlay, isLaneOverlayVisible = false, markerRouteProgressMeters = navState.snappedRouteProgressMeters)
                 }
             } else null,
-            laneOverlay = run {
-                val laneStartDist = if (navState.turnFocusActive && navState.turnFocusTriggerDistanceMeters > 0.0) {
-                    navState.turnFocusTriggerDistanceMeters
-                } else {
-                    com.example.map.LaneOverlayBuilder.BEFORE_MANEUVER_METERS
-                }
-                val focusIdx = if (navState.turnFocusActive) navState.turnFocusManeuverIndex else -1
-                if (navState.isNavigating && !navState.hasArrived) {
-                    remember(navState.route, navState.currentManeuverIndex, navState.snappedShapeIndex, (navState.distanceToNextManeuverMeters / 15.0).toInt(), navState.effectiveTravelMode, navState.isOffRoute, settings.laneHighlightOnMapEnabled, navState.turnFocusActive, laneStartDist.toInt(), focusIdx, navState.laneConfidence) {
-                        com.example.map.LaneOverlayBuilder.build(navState.route, navState.currentManeuverIndex, navState.snappedShapeIndex, navState.distanceToNextManeuverMeters, navState.effectiveTravelMode, navState.isOffRoute, settings.laneHighlightOnMapEnabled, startDistanceMeters = laneStartDist, isFocusMode = navState.turnFocusActive, focusManeuverIndex = focusIdx, laneConfidence = navState.laneConfidence)
-                    }
-                } else null
-            },
+            laneOverlay = activeLaneOverlay,
             enlargedManeuverArrow = navState.isNavigating && !navState.hasArrived && navState.turnFocusActive &&
                 (navState.laneConfidence == com.example.navigation.LaneConfidence.LOW ||
                     (navState.activeTurnFocusManeuver ?: navState.currentManeuver)?.let { m ->
@@ -196,7 +191,7 @@ fun DriveScreen(
             laneHighlightEnabled = settings.laneHighlightOnMapEnabled, laneHighlightColorHex = settings.laneHighlightColor.hex,
             laneConfidence = navState.laneConfidence,
             destinationParkingSpots = destParkingSpots, show3DBuildings = settings.show3DBuildings,
-            positionMarkerStyle = settings.positionMarkerStyle,
+            positionMarkerStyle = settings.positionMarkerStyle, hasArrived = navState.hasArrived,
             isGpsPoor = !navState.isSimulatingDrive && (navState.isGpsSignalLost || (gpsFix?.accuracyMeters ?: 0f) > 35f || gpsFix == null),
             cameraCommand = cameraCmd,
             cameraGeneration = cameraGeneration,
@@ -207,6 +202,7 @@ fun DriveScreen(
             onRouteTapped = { idx -> viewModel.selectCandidateRoute(idx) },
             onUserMovedMap = { viewModel.pauseCameraFollow() },
             onMapBearingChanged = { bearing -> mapCameraBearingDegrees = bearing },
+            onMapViewportChanged = { lat, lon, zoom -> viewModel.onMapViewportChanged(lat, lon, zoom) },
             modifier = Modifier.fillMaxSize()
         )
 
@@ -321,7 +317,7 @@ fun DriveScreen(
             onStartVoiceCommand = onStartVoiceCommand,
             onToggle3DView = { viewModel.toggle3DView() },
             onToggleCompassMode = { viewModel.toggleCompassHeadingMode() },
-            onRecenter = { viewModel.recenterCamera() },
+            onRecenter = { viewModel.recenterCamera() }, onOpenMapLayers = { viewModel.openMapModesSheet() },
             onOpenReportSheet = { showReportSheet = true },
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = if (showRouteProgressBar) 44.dp else 12.dp, bottom = bottomRailPadding)
         )

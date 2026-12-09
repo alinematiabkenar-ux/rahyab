@@ -327,4 +327,112 @@ object LaneWideningDemoScenarios {
         )
         return LaneSectionProfiler.enrichRouteWithProfiles(baseRoute, osmWays)
     }
+
+    const val OAK_ALLEY_RIGHT_TURN_ROUTE_ID = "demo_p6_eugene_oak_alley_right_turn"
+    private const val STEP_10M_DEG_LON_AT_EUGENE = 0.0001252
+
+    /**
+     * P6: Eugene two-way city street right-turn scenario onto Oak Alley (2 lanes: `straight | right`).
+     * Verifies vehicle marker, follow camera, maneuver arrow, S-curve connector, and US double yellow
+     * centerline in the right lane of a two-way city street.
+     */
+    fun buildOakAlleyRightTurnRoute(): OfflineRoute {
+        val approachPoints = (0..40).map { i ->
+            LatLon(44.0480 + i * STEP_10M_DEG_LAT, -123.0905)
+        }
+        val pivot = approachPoints.last()
+        val outgoingPoints = (1..15).map { i ->
+            LatLon(pivot.lat, pivot.lon + i * STEP_10M_DEG_LON_AT_EUGENE)
+        }
+        val shape = approachPoints + outgoingPoints
+        val pivotIndex = approachPoints.lastIndex // 40 (~400 m from start)
+        val endIndex = shape.lastIndex
+
+        val lanes = listOf(
+            LaneInfo(
+                directions = listOf(LaneDirection.THROUGH),
+                activeDirections = emptyList(),
+                isRecommended = false,
+                isActive = false,
+                isValid = false,
+                level = LaneHighlightTier.INACTIVE
+            ),
+            LaneInfo(
+                directions = listOf(LaneDirection.RIGHT),
+                activeDirections = listOf(LaneDirection.RIGHT),
+                isRecommended = true,
+                isActive = true,
+                isValid = true,
+                level = LaneHighlightTier.ACTIVE
+            )
+        )
+
+        val depart = RouteManeuver(
+            index = 0,
+            type = ManeuverType.DEPART,
+            instructionEn = "Head north on Oak Street",
+            streetNames = listOf("Oak St"),
+            lengthMeters = 400.0,
+            timeSeconds = 36.0,
+            beginShapeIndex = 0,
+            endShapeIndex = pivotIndex,
+            lat = shape.first().lat,
+            lon = shape.first().lon,
+            isHighwayRoad = false,
+            speedLimitMph = 25,
+            laneCount = 2,
+            isMultiLaneRoad = true
+        )
+        val turnRight = RouteManeuver(
+            index = 1,
+            type = ManeuverType.RIGHT,
+            instructionEn = "Turn right onto Oak Alley",
+            streetNames = listOf("Oak Alley"),
+            lengthMeters = 150.0,
+            timeSeconds = 18.0,
+            beginShapeIndex = pivotIndex,
+            endShapeIndex = endIndex,
+            lat = pivot.lat,
+            lon = pivot.lon,
+            lanes = lanes,
+            isHighwayRoad = false,
+            isHighwayExitOrSplit = false,
+            speedLimitMph = 25,
+            laneCount = 2,
+            isMultiLaneRoad = true,
+            hasRoadLaneGeometry = true,
+            laneSource = LaneSource.DIRECT,
+            rawLaneJson = """[{"directions":2},{"directions":4,"active":4,"valid":4}]"""
+        )
+        val arrive = RouteManeuver(
+            index = 2,
+            type = ManeuverType.ARRIVE,
+            instructionEn = "Arrive at Oak Alley",
+            streetNames = listOf("Oak Alley"),
+            lengthMeters = 0.0,
+            timeSeconds = 0.0,
+            beginShapeIndex = endIndex,
+            endShapeIndex = endIndex,
+            lat = shape.last().lat,
+            lon = shape.last().lon
+        )
+
+        val edgeLanes = buildMap {
+            for (i in 0 until pivotIndex) put(i, 2)
+            for (i in pivotIndex..endIndex) put(i, 1)
+        }
+        return OfflineRoute(
+            id = OAK_ALLEY_RIGHT_TURN_ROUTE_ID,
+            summaryLabel = "Eugene Oak Alley Right Turn (2-Lane Two-Way)",
+            distanceMeters = 550.0,
+            durationSeconds = 54.0,
+            shape = shape,
+            maneuvers = listOf(depart, turnRight, arrive),
+            speedLimitsByShapeIndex = shape.indices.associateWith { 25 },
+            oneWayByShapeIndex = shape.indices.associateWith { false },
+            edgeLaneCountsByShapeIndex = edgeLanes,
+            hasRoadLaneGeometry = true,
+            travelMode = TravelMode.DRIVE
+        )
+    }
 }

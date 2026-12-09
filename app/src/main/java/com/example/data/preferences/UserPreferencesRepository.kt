@@ -14,6 +14,7 @@ import com.example.i18n.AppLanguage
 import com.example.i18n.DistanceUnit
 import com.example.i18n.MapThemeMode
 import com.example.map.LaneHighlightColor
+import com.example.map.MapDisplayMode
 import com.example.navigation.CyclingSpeedPreset
 import com.example.navigation.LaneChangeTiming
 import com.example.navigation.PersianVoiceMode
@@ -97,6 +98,8 @@ class UserPreferencesRepository(private val context: Context) {
         val KEY_LANE_COLOR_MIGRATED_TO_BLUE = booleanPreferencesKey("lane_color_migrated_to_blue_v32")
         val KEY_LANE_COLOR_USER_MODIFIED = booleanPreferencesKey("lane_color_user_modified")
         val KEY_CAR_MAP_VIEW = stringPreferencesKey("car_map_view")
+        val KEY_MAP_DISPLAY_MODE = stringPreferencesKey("map_display_mode")
+        val KEY_CAR_MAP_DISPLAY_MODE = stringPreferencesKey("car_map_display_mode")
         val KEY_TURN_FOCUS_MODE = booleanPreferencesKey("turn_focus_mode_enabled")
         val KEY_TURN_FOCUS_BEEPS = booleanPreferencesKey("turn_focus_beeps_enabled")
         val KEY_TURN_FOCUS_CITY_DIST = intPreferencesKey("turn_focus_city_distance_m")
@@ -156,6 +159,8 @@ class UserPreferencesRepository(private val context: Context) {
                 language = AppLanguage.entries.find { it.code == prefs[Keys.LANGUAGE] } ?: AppLanguage.ENGLISH,
                 distanceUnit = DistanceUnit.entries.find { it.code == prefs[Keys.DISTANCE_UNIT] } ?: DistanceUnit.IMPERIAL,
                 themeMode = MapThemeMode.entries.find { it.code == prefs[Keys.THEME_MODE] } ?: MapThemeMode.AUTO,
+                mapDisplayMode = MapDisplayMode.fromCode(prefs[KEY_MAP_DISPLAY_MODE], MapDisplayMode.CITY),
+                carMapDisplayMode = MapDisplayMode.fromCode(prefs[KEY_CAR_MAP_DISPLAY_MODE], MapDisplayMode.DRIVE_SIMPLE),
                 carMapView = CarMapView.fromCode(prefs[KEY_CAR_MAP_VIEW]),
                 voiceGuidanceEnabled = prefs[Keys.VOICE_ENABLED] ?: true,
                 speedWarningAudioEnabled = prefs[Keys.SPEED_AUDIO_ENABLED] ?: true,
@@ -198,7 +203,7 @@ class UserPreferencesRepository(private val context: Context) {
                 alertSpeedBumpEnabled = prefs[Keys.ALERT_SPEED_BUMP] ?: true,
                 alertSteepGradeEnabled = prefs[Keys.ALERT_STEEP_GRADE] ?: true,
                 show3DBuildings = prefs[Keys.SHOW_3D_BUILDINGS] ?: true,
-                positionMarkerStyle = prefs[Keys.POSITION_MARKER_STYLE]?.takeIf { it == "car" || it == "arrow" } ?: "arrow",
+                positionMarkerStyle = com.example.map.VehicleMarkerBitmapFactory.normalizeStyle(prefs[Keys.POSITION_MARKER_STYLE]),
                 is3DView = prefs[Keys.IS_3D_VIEW] ?: true,
                 routePreference = RoutePreference.entries.find { it.code == prefs[Keys.ROUTE_PREFERENCE] }
                     ?: RoutePreference.FASTEST,
@@ -244,6 +249,8 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setLanguage(language: AppLanguage) { context.rahYabDataStore.edit { it[Keys.LANGUAGE] = language.code } }
     suspend fun setDistanceUnit(unit: DistanceUnit) { context.rahYabDataStore.edit { it[Keys.DISTANCE_UNIT] = unit.code } }
     suspend fun setThemeMode(mode: MapThemeMode) { context.rahYabDataStore.edit { it[Keys.THEME_MODE] = mode.code } }
+    suspend fun setMapDisplayMode(mode: MapDisplayMode) { context.rahYabDataStore.edit { it[KEY_MAP_DISPLAY_MODE] = mode.code } }
+    suspend fun setCarMapDisplayMode(mode: MapDisplayMode) { context.rahYabDataStore.edit { it[KEY_CAR_MAP_DISPLAY_MODE] = mode.code } }
     suspend fun setCarMapView(view: CarMapView) { context.rahYabDataStore.edit { it[KEY_CAR_MAP_VIEW] = view.code } }
     suspend fun setVoiceGuidanceEnabled(enabled: Boolean) { context.rahYabDataStore.edit { it[Keys.VOICE_ENABLED] = enabled } }
     suspend fun setSpeedWarningAudioEnabled(enabled: Boolean) { context.rahYabDataStore.edit { it[Keys.SPEED_AUDIO_ENABLED] = enabled } }

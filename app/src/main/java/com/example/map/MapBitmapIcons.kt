@@ -20,17 +20,7 @@ object MapBitmapIcons {
         style.addImage(MapStyleBuilder.IMAGE_SHIELD_INTERSTATE, createInterstateShieldBitmap())
         style.addImage(MapStyleBuilder.IMAGE_SHIELD_US_ROUTE, createUsRouteShieldBitmap(isNightMode))
         style.addImage(MapStyleBuilder.IMAGE_SHIELD_STATE, createStateRouteShieldBitmap(isNightMode))
-
-        style.addImage(MapStyleBuilder.IMAGE_POI_GAS, createPoiBadge("#0284C7", "G"))
-        style.addImage(MapStyleBuilder.IMAGE_POI_PARKING, createPoiBadge("#2563EB", "P"))
-        style.addImage(MapStyleBuilder.IMAGE_POI_RESTAURANT, createPoiBadge("#EA580C", "R"))
-        style.addImage(MapStyleBuilder.IMAGE_POI_CAFE, createPoiBadge("#92400E", "C"))
-        style.addImage(MapStyleBuilder.IMAGE_POI_GROCERY, createPoiBadge("#16A34A", "M"))
-        style.addImage(MapStyleBuilder.IMAGE_POI_PHARMACY, createPoiCrossBadge("#DC2626", isFilledCross = false))
-        style.addImage(MapStyleBuilder.IMAGE_POI_HOSPITAL, createPoiCrossBadge("#DC2626", isFilledCross = true))
-        style.addImage(MapStyleBuilder.IMAGE_POI_SCHOOL, createPoiBadge("#7C3AED", "S"))
-        style.addImage(MapStyleBuilder.IMAGE_POI_BANK, createPoiBadge("#0F766E", "$"))
-        style.addImage(MapStyleBuilder.IMAGE_POI_EV, createPoiEvBadge("#059669"))
+        MapPoiVectorIconFactory.registerAllPoiAndMapIcons(style, isNightMode)
     }
 
     private fun createInterstateShieldBitmap(): Bitmap {

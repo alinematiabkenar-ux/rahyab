@@ -297,6 +297,14 @@ internal fun RahYabViewModel.startHighwayExitWideningDemoImpl() {
     )
 }
 
+internal fun RahYabViewModel.startOakAlleyRightTurnDemoImpl() {
+    launchLaneDemoRouteImpl(
+        route = com.example.navigation.LaneWideningDemoScenarios.buildOakAlleyRightTurnRoute(),
+        destinationName = "Oak Alley (Right Turn 2-Lane)",
+        destinationAddress = "Eugene Two-Way Oak St -> Oak Alley"
+    )
+}
+
 private fun RahYabViewModel.launchLaneDemoRouteImpl(
     route: com.example.navigation.OfflineRoute,
     destinationName: String,

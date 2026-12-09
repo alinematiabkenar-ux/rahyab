@@ -35,25 +35,42 @@ object LaneMapLayerHelper {
     const val SOURCE_LANE_SEPARATORS = "rahyab_lane_separators_src"
     const val SOURCE_LANE_ARROWS = "rahyab_lane_arrows_src"
     const val SOURCE_OUTGOING_RAMP = "rahyab_outgoing_ramp_src"
+    const val SOURCE_LANE_CONNECTOR = "rahyab_lane_connector_src"
+    const val SOURCE_LANE_CENTERLINE_YELLOW = "rahyab_lane_centerline_yellow_src"
 
     const val LAYER_LANE_ROAD_BASE = "rahyab_lane_road_base_layer"
     const val LAYER_LANE_TARGET = "rahyab_lane_target_layer"
     const val LAYER_LANE_OUTER_EDGES = "rahyab_lane_outer_edges_layer"
+    const val LAYER_LANE_CENTERLINE_YELLOW_LEFT = "rahyab_lane_centerline_yellow_left_layer"
+    const val LAYER_LANE_CENTERLINE_YELLOW_RIGHT = "rahyab_lane_centerline_yellow_right_layer"
     const val LAYER_LANE_SEPARATORS = "rahyab_lane_separators_layer"
+    const val LAYER_LANE_CONNECTOR = "rahyab_lane_connector_layer"
     const val LAYER_OUTGOING_RAMP = "rahyab_outgoing_ramp_layer"
     const val LAYER_LANE_ARROWS = "rahyab_lane_arrows_layer"
 
-    /**
-     * L1: Single source of truth for the zoom level where on-road lane overlay layers appear
-     * and the complementary route-overlay-gap layer hides (maxZoom = LANE_OVERLAY_MIN_ZOOM).
-     */
+    /** L1: Single source of truth for lane overlay minZoom & complementary gap layer maxZoom. */
     const val LANE_OVERLAY_MIN_ZOOM = 15.0f
+
+    const val DOUBLE_YELLOW_DAY_HEX = "#F2C94C"
+    const val DOUBLE_YELLOW_NIGHT_HEX = "#C9A43A"
+    const val ONE_WAY_OUTER_EDGE_HEX = "#FFFFFF"
+    const val DOUBLE_YELLOW_LINE_WIDTH_PX = 1.5f
+    const val DOUBLE_YELLOW_SPACING_PX = 3.0f
+
+    fun centerlineColorHex(isOneWay: Boolean, isNightMode: Boolean): String = when {
+        isOneWay -> ONE_WAY_OUTER_EDGE_HEX
+        isNightMode -> DOUBLE_YELLOW_NIGHT_HEX
+        else -> DOUBLE_YELLOW_DAY_HEX
+    }
 
     val ALL_LANE_LAYER_IDS = listOf(
         LAYER_LANE_ROAD_BASE,
         LAYER_LANE_TARGET,
         LAYER_LANE_OUTER_EDGES,
+        LAYER_LANE_CENTERLINE_YELLOW_LEFT,
+        LAYER_LANE_CENTERLINE_YELLOW_RIGHT,
         LAYER_LANE_SEPARATORS,
+        LAYER_LANE_CONNECTOR,
         LAYER_OUTGOING_RAMP,
         LAYER_LANE_ARROWS
     )
@@ -73,7 +90,9 @@ object LaneMapLayerHelper {
             ensureSource(style, SOURCE_LANE_ROAD_BASE)
             ensureSource(style, SOURCE_LANE_STRIPS)
             ensureSource(style, SOURCE_LANE_OUTER_EDGES)
+            ensureSource(style, SOURCE_LANE_CENTERLINE_YELLOW)
             ensureSource(style, SOURCE_LANE_SEPARATORS)
+            ensureSource(style, SOURCE_LANE_CONNECTOR)
             ensureSource(style, SOURCE_LANE_ARROWS)
             ensureSource(style, SOURCE_OUTGOING_RAMP)
 
@@ -155,6 +174,30 @@ object LaneMapLayerHelper {
                 addBelowAnchor(style, outerLayer, anchorId)
             }
 
+            val halfYellowGap = DOUBLE_YELLOW_SPACING_PX * 0.5f
+            if (style.getLayer(LAYER_LANE_CENTERLINE_YELLOW_LEFT) == null) {
+                val leftYellow = LineLayer(LAYER_LANE_CENTERLINE_YELLOW_LEFT, SOURCE_LANE_CENTERLINE_YELLOW).apply {
+                    minZoom = LANE_OVERLAY_MIN_ZOOM
+                    setProperties(
+                        PropertyFactory.lineColor(Expression.get("color")), PropertyFactory.lineOpacity(0.96f),
+                        PropertyFactory.lineWidth(DOUBLE_YELLOW_LINE_WIDTH_PX), PropertyFactory.lineOffset(-halfYellowGap),
+                        PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+                    )
+                }
+                addBelowAnchor(style, leftYellow, anchorId)
+            }
+            if (style.getLayer(LAYER_LANE_CENTERLINE_YELLOW_RIGHT) == null) {
+                val rightYellow = LineLayer(LAYER_LANE_CENTERLINE_YELLOW_RIGHT, SOURCE_LANE_CENTERLINE_YELLOW).apply {
+                    minZoom = LANE_OVERLAY_MIN_ZOOM
+                    setProperties(
+                        PropertyFactory.lineColor(Expression.get("color")), PropertyFactory.lineOpacity(0.96f),
+                        PropertyFactory.lineWidth(DOUBLE_YELLOW_LINE_WIDTH_PX), PropertyFactory.lineOffset(halfYellowGap),
+                        PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+                    )
+                }
+                addBelowAnchor(style, rightYellow, anchorId)
+            }
+
             if (style.getLayer(LAYER_LANE_SEPARATORS) == null) {
                 val sepLayer = LineLayer(LAYER_LANE_SEPARATORS, SOURCE_LANE_SEPARATORS).apply {
                     minZoom = LANE_OVERLAY_MIN_ZOOM
@@ -166,6 +209,24 @@ object LaneMapLayerHelper {
                     )
                 }
                 addBelowAnchor(style, sepLayer, anchorId)
+            }
+
+            if (style.getLayer(LAYER_LANE_CONNECTOR) == null) {
+                val connectorWidthExpr = Expression.interpolate(
+                    Expression.linear(), Expression.zoom(),
+                    Expression.stop(15, 7.5f), Expression.stop(17, 9.5f), Expression.stop(19, 11.5f)
+                )
+                val connectorLayer = LineLayer(LAYER_LANE_CONNECTOR, SOURCE_LANE_CONNECTOR).apply {
+                    minZoom = LANE_OVERLAY_MIN_ZOOM
+                    setProperties(
+                        PropertyFactory.lineColor(Expression.get("color")),
+                        PropertyFactory.lineOpacity(0.95f),
+                        PropertyFactory.lineWidth(connectorWidthExpr),
+                        PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                        PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+                    )
+                }
+                addBelowAnchor(style, connectorLayer, anchorId)
             }
 
             if (style.getLayer(LAYER_OUTGOING_RAMP) == null) {
@@ -215,7 +276,9 @@ object LaneMapLayerHelper {
                 style.getSourceAs<GeoJsonSource>(SOURCE_LANE_ROAD_BASE)?.setGeoJson(emptyFc)
                 style.getSourceAs<GeoJsonSource>(SOURCE_LANE_STRIPS)?.setGeoJson(emptyFc)
                 style.getSourceAs<GeoJsonSource>(SOURCE_LANE_OUTER_EDGES)?.setGeoJson(emptyFc)
+                style.getSourceAs<GeoJsonSource>(SOURCE_LANE_CENTERLINE_YELLOW)?.setGeoJson(emptyFc)
                 style.getSourceAs<GeoJsonSource>(SOURCE_LANE_SEPARATORS)?.setGeoJson(emptyFc)
+                style.getSourceAs<GeoJsonSource>(SOURCE_LANE_CONNECTOR)?.setGeoJson(emptyFc)
                 style.getSourceAs<GeoJsonSource>(SOURCE_LANE_ARROWS)?.setGeoJson(emptyFc)
                 style.getSourceAs<GeoJsonSource>(SOURCE_OUTGOING_RAMP)?.setGeoJson(emptyFc)
             }
@@ -297,11 +360,31 @@ object LaneMapLayerHelper {
             emptyList()
         }
 
+        val connectorFeatures = if (overlay.laneChangeConnectorPoints.size >= 2) {
+            val pts = overlay.laneChangeConnectorPoints.map { Point.fromLngLat(it.lon, it.lat) }
+            listOf(
+                Feature.fromGeometry(LineString.fromLngLats(pts)).apply {
+                    addStringProperty("color", MapStyleBuilder.ROUTE_COLOR_0)
+                }
+            )
+        } else {
+            emptyList()
+        }
+
+        val yellowCenterlineFeatures = if (!overlay.isOneWay && overlay.centerlineYellowPoints.size >= 2) {
+            val pts = overlay.centerlineYellowPoints.map { Point.fromLngLat(it.lon, it.lat) }
+            listOf(Feature.fromGeometry(LineString.fromLngLats(pts)).apply {
+                addStringProperty("color", centerlineColorHex(isOneWay = false, isNightMode = isNightMode))
+            })
+        } else emptyList()
+
         runCatching {
             style.getSourceAs<GeoJsonSource>(SOURCE_LANE_ROAD_BASE)?.setGeoJson(FeatureCollection.fromFeatures(roadBaseFeatures))
             style.getSourceAs<GeoJsonSource>(SOURCE_LANE_STRIPS)?.setGeoJson(FeatureCollection.fromFeatures(stripFeatures))
             style.getSourceAs<GeoJsonSource>(SOURCE_LANE_OUTER_EDGES)?.setGeoJson(FeatureCollection.fromFeatures(outerEdgeFeatures))
+            style.getSourceAs<GeoJsonSource>(SOURCE_LANE_CENTERLINE_YELLOW)?.setGeoJson(FeatureCollection.fromFeatures(yellowCenterlineFeatures))
             style.getSourceAs<GeoJsonSource>(SOURCE_LANE_SEPARATORS)?.setGeoJson(FeatureCollection.fromFeatures(sepFeatures))
+            style.getSourceAs<GeoJsonSource>(SOURCE_LANE_CONNECTOR)?.setGeoJson(FeatureCollection.fromFeatures(connectorFeatures))
             style.getSourceAs<GeoJsonSource>(SOURCE_LANE_ARROWS)?.setGeoJson(FeatureCollection.fromFeatures(arrowFeatures))
             style.getSourceAs<GeoJsonSource>(SOURCE_OUTGOING_RAMP)?.setGeoJson(FeatureCollection.fromFeatures(rampFeatures))
         }

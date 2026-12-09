@@ -284,6 +284,7 @@ data class ActiveNavigationState(
     val laneConfidenceReasons: List<String> = emptyList(),
     val laneSideHint: LaneTargetSide? = null,
     val laneDecision: LaneGuidanceDecision? = null,
+    val assumedLane: AssumedLane = AssumedLane.UNKNOWN,
     val isCurrentExitSuppressed: Boolean = false,
     val travelMode: TravelMode = TravelMode.DRIVE,
     val isWalkingMode: Boolean = (travelMode == TravelMode.WALK),
@@ -353,17 +354,6 @@ data class ActiveNavigationState(
 }
 
 object SolarNightCalculator {
-    fun isNightTime(lat: Double, lon: Double, currentMillis: Long = System.currentTimeMillis()): Boolean {
-        val cal = java.util.Calendar.getInstance().apply { timeInMillis = currentMillis }
-        val dayOfYear = cal.get(java.util.Calendar.DAY_OF_YEAR)
-        val hourLocal = cal.get(java.util.Calendar.HOUR_OF_DAY) + cal.get(java.util.Calendar.MINUTE) / 60.0
-
-        val declinationRad = Math.toRadians(-23.44) * cos(2.0 * PI * (dayOfYear + 10) / 365.0)
-        val latRad = Math.toRadians(lat.coerceIn(-65.0, 65.0))
-        val cosH = (-tan(latRad) * tan(declinationRad)).coerceIn(-0.99, 0.99)
-        val halfDayHours = Math.toDegrees(kotlin.math.acos(cosH)) / 15.0
-        val sunrise = (12.0 - halfDayHours).coerceIn(4.5, 9.0)
-        val sunset = (12.0 + halfDayHours).coerceIn(15.5, 21.5)
-        return hourLocal < sunrise || hourLocal >= sunset
-    }
+    fun isNightTime(lat: Double, lon: Double, currentMillis: Long = System.currentTimeMillis()): Boolean =
+        NoaaSolarCalculator.isNightTime(lat, lon, currentMillis)
 }

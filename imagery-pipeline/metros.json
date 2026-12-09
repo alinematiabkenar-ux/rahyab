@@ -1,0 +1,108 @@
+{
+  "metros": [
+    {
+      "id": "eugene-springfield",
+      "state": "or",
+      "name": {"en": "Eugene - Springfield", "fa": "یوجین - اسپرینگفیلد"},
+      "bbox": [-123.22, 43.98, -122.90, 44.14],
+      "minzoom": 13,
+      "maxzoom": 16
+    },
+    {
+      "id": "salem",
+      "state": "or",
+      "name": {"en": "Salem", "fa": "سیلم"},
+      "bbox": [-123.14, 44.86, -122.92, 45.02],
+      "minzoom": 13,
+      "maxzoom": 16
+    },
+    {
+      "id": "portland",
+      "state": "or",
+      "name": {"en": "Portland Metro", "fa": "پورتلند"},
+      "bbox": [-122.96, 45.32, -122.38, 45.66],
+      "minzoom": 13,
+      "maxzoom": 16
+    },
+    {
+      "id": "corvallis-albany",
+      "state": "or",
+      "name": {"en": "Corvallis - Albany", "fa": "کوروالیس - آلبانی"},
+      "bbox": [-123.36, 44.52, -123.02, 44.68],
+      "minzoom": 13,
+      "maxzoom": 16
+    },
+    {
+      "id": "bend",
+      "state": "or",
+      "name": {"en": "Bend", "fa": "بند"},
+      "bbox": [-121.40, 43.99, -121.22, 44.13],
+      "minzoom": 13,
+      "maxzoom": 16
+    },
+    {
+      "id": "medford",
+      "state": "or",
+      "name": {"en": "Medford", "fa": "مدفورد"},
+      "bbox": [-122.98, 42.26, -122.78, 42.42],
+      "minzoom": 13,
+      "maxzoom": 16
+    },
+    {
+      "id": "seattle-tacoma",
+      "state": "wa",
+      "name": {"en": "Seattle - Tacoma", "fa": "سیاتل - تاکوما"},
+      "bbox": [-122.56, 47.16, -122.08, 47.82],
+      "minzoom": 13,
+      "maxzoom": 16
+    },
+    {
+      "id": "spokane",
+      "state": "wa",
+      "name": {"en": "Spokane", "fa": "اسپوکن"},
+      "bbox": [-117.56, 47.58, -117.22, 47.76],
+      "minzoom": 13,
+      "maxzoom": 16
+    },
+    {
+      "id": "olympia",
+      "state": "wa",
+      "name": {"en": "Olympia", "fa": "المپیا"},
+      "bbox": [-123.02, 46.96, -122.74, 47.12],
+      "minzoom": 13,
+      "maxzoom": 16
+    },
+    {
+      "id": "sf-bay-area",
+      "state": "ca-north",
+      "name": {"en": "SF Bay Area", "fa": "منطقه خلیج سان‌فرانسیسکو"},
+      "bbox": [-122.56, 37.22, -121.76, 38.04],
+      "minzoom": 13,
+      "maxzoom": 16
+    },
+    {
+      "id": "sacramento",
+      "state": "ca-north",
+      "name": {"en": "Sacramento", "fa": "ساکرامنتو"},
+      "bbox": [-121.62, 38.44, -121.20, 38.74],
+      "minzoom": 13,
+      "maxzoom": 16
+    },
+    {
+      "id": "los-angeles",
+      "state": "ca-south",
+      "name": {"en": "Los Angeles", "fa": "لس‌آنجلس"},
+      "bbox": [-118.68, 33.70, -117.74, 34.34],
+      "minzoom": 13,
+      "maxzoom": 16
+    },
+    {
+      "id": "san-diego",
+      "state": "ca-south",
+      "name": {"en": "San Diego", "fa": "سن‌دیگو"},
+      "bbox": [-117.30, 32.54, -116.90, 33.08],
+      "minzoom": 13,
+      "maxzoom": 16
+    }
+  ]
+}

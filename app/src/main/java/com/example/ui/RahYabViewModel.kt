@@ -56,6 +56,7 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     internal val app = application as RahYabApplication
     internal val prefs = app.preferencesRepository
     internal val packManager = app.packManager
+    internal val imageryPackManager = app.imageryPackManager
     internal val offlineSearch = app.offlineSearchEngine
     internal val devOnlineSearch = app.onlineOregonDevSearchClient
     internal val routingEngine = app.routingEngine
@@ -228,6 +229,28 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     val openDriveTabEvent: StateFlow<Long> = _openDriveTabEvent.asStateFlow()
     internal val _openMapsTabEvent = MutableStateFlow(0L)
     val openMapsTabEvent: StateFlow<Long> = _openMapsTabEvent.asStateFlow()
+
+    internal val _showMapModesSheet = MutableStateFlow(false)
+    val showMapModesSheet: StateFlow<Boolean> = _showMapModesSheet.asStateFlow()
+    fun openMapModesSheet() { _showMapModesSheet.value = true }
+    fun dismissMapModesSheet() { _showMapModesSheet.value = false }
+
+    val installedImageryPacks = imageryPackManager.installedImageryPacks
+    val imageryDownloadStates = imageryPackManager.downloadStates
+    val imageryTotalStorageBytes = imageryPackManager.totalStorageBytes
+    val isFetchingImageryManifest = imageryPackManager.isFetchingManifest
+    val imageryManifestError = imageryPackManager.manifestError
+    val imageryChangedTick = imageryPackManager.imageryChangedTick
+    internal val _imageryViewportStatus = MutableStateFlow(com.example.data.packs.ImageryViewportStatus())
+    val imageryViewportStatus: StateFlow<com.example.data.packs.ImageryViewportStatus> = _imageryViewportStatus.asStateFlow()
+    internal val _terrainSummits = MutableStateFlow<List<com.example.data.packs.GnisSummitPoint>>(emptyList())
+    val terrainSummits: StateFlow<List<com.example.data.packs.GnisSummitPoint>> = _terrainSummits.asStateFlow()
+    internal var lastViewportLat: Double = EUGENE_OR_LAT
+    internal var lastViewportLon: Double = EUGENE_OR_LON
+    internal var lastViewportZoom: Double = 14.0
+    internal var lastSummitQueryLat: Double? = null
+    internal var lastSummitQueryLon: Double? = null
+    internal var summitQueryJob: Job? = null
 
     fun requestOpenMapsTab() {
         _openMapsTabEvent.value = System.currentTimeMillis()
@@ -408,6 +431,7 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     fun startFourLaneTwoBlueHovDemo() = startFourLaneTwoBlueHovDemoImpl()
     fun startCityWideningDemo() = startCityWideningDemoImpl()
     fun startHighwayExitWideningDemo() = startHighwayExitWideningDemoImpl()
+    fun startOakAlleyRightTurnDemo() = startOakAlleyRightTurnDemoImpl()
     fun updateParkedCarNote(note: String) = updateParkedCarNoteImpl(note)
     fun clearParkedCar() = clearParkedCarImpl()
     fun startWalkToCar() = startWalkToCarImpl()
@@ -458,6 +482,18 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     fun dismissPersianTtsNotice() = dismissPersianTtsNoticeImpl()
     fun setDistanceUnit(unit: DistanceUnit) { viewModelScope.launch { prefs.setDistanceUnit(unit) } }
     fun setThemeMode(mode: MapThemeMode) { viewModelScope.launch { prefs.setThemeMode(mode) } }
+    fun setMapDisplayMode(mode: com.example.map.MapDisplayMode) {
+        viewModelScope.launch { prefs.setMapDisplayMode(mode) }
+        onMapViewportChangedImpl(lastViewportLat, lastViewportLon, lastViewportZoom)
+    }
+    fun setCarMapDisplayMode(mode: com.example.map.MapDisplayMode) { viewModelScope.launch { prefs.setCarMapDisplayMode(mode) } }
+    fun onMapViewportChanged(lat: Double, lon: Double, zoom: Double) = onMapViewportChangedImpl(lat, lon, zoom)
+    fun refreshImageryManifest() = refreshImageryManifestImpl()
+    fun downloadImageryPack(entry: com.example.data.packs.ImageryPackEntry) = downloadImageryPackImpl(entry)
+    fun pauseImageryDownload(packId: String) = pauseImageryDownloadImpl(packId)
+    fun deleteImageryPack(entry: com.example.data.packs.ImageryPackEntry) = deleteImageryPackImpl(entry)
+    fun getImageryCatalog() = getImageryCatalogForInstalledStates()
+    fun computeModeBadges() = computeModeBadgesImpl()
     fun setCarMapView(view: com.example.car.CarMapView) { viewModelScope.launch { prefs.setCarMapView(view) } }
     fun setVoiceEnabled(enabled: Boolean) { viewModelScope.launch { prefs.setVoiceGuidanceEnabled(enabled) } }
     fun setSpeedAudioEnabled(enabled: Boolean) { viewModelScope.launch { prefs.setSpeedWarningAudioEnabled(enabled) } }

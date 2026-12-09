@@ -100,7 +100,6 @@ internal fun RahYabViewModel.applyNavigationStepResultImpl(
     } else {
         validatedState
     }
-    _navigationState.value = effectiveState
     val curMForLane = effectiveState.currentManeuver
     val isHighwayNow = isDriveMode && (curMForLane?.isHighwayRoad == true || curMForLane?.isHighwayExitOrSplit == true || speedMps >= 20f)
     currentAssumedLane = if (isDriveMode) {
@@ -117,6 +116,7 @@ internal fun RahYabViewModel.applyNavigationStepResultImpl(
     } else {
         com.example.navigation.AssumedLane.UNKNOWN
     }
+    _navigationState.value = effectiveState.copy(assumedLane = currentAssumedLane)
     if (prevNav.route?.id != effectiveState.route?.id ||
         prevNav.currentManeuverIndex != effectiveState.currentManeuverIndex ||
         (effectiveState.isOffRoute && !prevNav.isOffRoute)

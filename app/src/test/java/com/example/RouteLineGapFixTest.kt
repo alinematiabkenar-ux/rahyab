@@ -202,7 +202,8 @@ class RouteLineGapFixTest {
     @Test
     fun zoomThresholdConsistency_laneOverlayMinZoomMatchesGapLayerMaxZoomOnPhoneAndCar() {
         assertEquals(15.0f, LaneMapLayerHelper.LANE_OVERLAY_MIN_ZOOM, 0.0001f)
-        assertEquals(6, LaneMapLayerHelper.ALL_LANE_LAYER_IDS.size)
+        assertTrue(LaneMapLayerHelper.ALL_LANE_LAYER_IDS.size >= 7)
+        assertTrue(LaneMapLayerHelper.LAYER_LANE_CONNECTOR in LaneMapLayerHelper.ALL_LANE_LAYER_IDS)
 
         val expectedZoom = LaneMapLayerHelper.LANE_OVERLAY_MIN_ZOOM.toDouble()
         for (profile in listOf(MapStyleBuilder.StyleProfile.PHONE, MapStyleBuilder.StyleProfile.CAR)) {
@@ -246,7 +247,7 @@ class RouteLineGapFixTest {
         assertNotNull("Expected LaneMapLayerHelper.kt on disk", helperFile)
         val helperSource = helperFile!!.readText()
         val minZoomAssignments = Regex("""minZoom\s*=\s*LANE_OVERLAY_MIN_ZOOM""").findAll(helperSource).count()
-        assertEquals("All 6 lane overlay layers must use LANE_OVERLAY_MIN_ZOOM", 6, minZoomAssignments)
+        assertEquals("All lane overlay layers must use LANE_OVERLAY_MIN_ZOOM", LaneMapLayerHelper.ALL_LANE_LAYER_IDS.size, minZoomAssignments)
         assertTrue(!helperSource.contains("minZoom = 14.5f"))
     }
 

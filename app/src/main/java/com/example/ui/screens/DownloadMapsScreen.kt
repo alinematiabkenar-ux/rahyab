@@ -92,6 +92,15 @@ fun DownloadMapsScreen(
     val mismatchedBuilds by viewModel.mismatchedBuildVersions.collectAsStateWithLifecycle()
     val packsTick by viewModel.packsChangedTick.collectAsStateWithLifecycle()
     val indexingStatus by viewModel.indexingStatusMessage.collectAsStateWithLifecycle()
+    val installedImagery by viewModel.installedImageryPacks.collectAsStateWithLifecycle()
+    val imageryDownloads by viewModel.imageryDownloadStates.collectAsStateWithLifecycle()
+    val imageryTotalBytes by viewModel.imageryTotalStorageBytes.collectAsStateWithLifecycle()
+    val isFetchingImagery by viewModel.isFetchingImageryManifest.collectAsStateWithLifecycle()
+    val imageryError by viewModel.imageryManifestError.collectAsStateWithLifecycle()
+    val imageryTick by viewModel.imageryChangedTick.collectAsStateWithLifecycle()
+    val imageryCatalog = remember(statePacks, imageryTick, settings.githubOwner, settings.githubRepo) {
+        viewModel.getImageryCatalog()
+    }
 
     var filterText by remember { mutableStateOf("") }
     var showInstalledOnly by remember { mutableStateOf(false) }
@@ -366,6 +375,23 @@ fun DownloadMapsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (filterText.isBlank()) {
+                item(key = "imagery_downloads_section") {
+                    ImageryDownloadsSection(
+                        catalogEntries = imageryCatalog,
+                        installedPacks = installedImagery,
+                        downloadStates = imageryDownloads,
+                        totalImageryBytes = imageryTotalBytes,
+                        isFetchingManifest = isFetchingImagery,
+                        manifestError = imageryError,
+                        wifiOnlyEnabled = settings.wifiOnlyLargeDownloads,
+                        onRefreshManifest = { viewModel.refreshImageryManifest() },
+                        onDownloadOrResume = { viewModel.downloadImageryPack(it) },
+                        onPause = { viewModel.pauseImageryDownload(it) },
+                        onDelete = { viewModel.deleteImageryPack(it) }
+                    )
+                }
+            }
             items(filteredTopLevelStates, key = { it.stateCode }) { pack ->
                 val childRegions = regionalByParent[pack.stateCode].orEmpty()
                 val showRegionalSplit = childRegions.any {

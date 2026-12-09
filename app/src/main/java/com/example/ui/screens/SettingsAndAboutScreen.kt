@@ -566,30 +566,43 @@ fun SettingsScreen(
                     onCheckedChange = { viewModel.setShow3DBuildings(it) },
                     testTag = "switch_show_3d_buildings"
                 )
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = strings.positionMarkerStyleLabel,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f)
+                        style = MaterialTheme.typography.bodyMedium
                     )
+                    val curStyle = com.example.map.VehicleMarkerBitmapFactory.normalizeStyle(settings.positionMarkerStyle)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
-                            selected = settings.positionMarkerStyle != "car",
+                            selected = curStyle == "arrow",
                             onClick = { viewModel.setPositionMarkerStyle("arrow") },
                             label = { Text(strings.positionMarkerArrow) },
                             modifier = Modifier.testTag("chip_marker_arrow")
                         )
                         FilterChip(
-                            selected = settings.positionMarkerStyle == "car",
-                            onClick = { viewModel.setPositionMarkerStyle("car") },
-                            label = { Text(strings.positionMarkerCar) },
+                            selected = curStyle == "car" || curStyle == "sedan",
+                            onClick = { viewModel.setPositionMarkerStyle("sedan") },
+                            label = { Text(strings.positionMarkerSedan) },
                             modifier = Modifier.testTag("chip_marker_car")
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = curStyle == "suv",
+                            onClick = { viewModel.setPositionMarkerStyle("suv") },
+                            label = { Text(strings.positionMarkerSuv) },
+                            modifier = Modifier.testTag("chip_marker_suv")
+                        )
+                        FilterChip(
+                            selected = curStyle == "motorcycle",
+                            onClick = { viewModel.setPositionMarkerStyle("motorcycle") },
+                            label = { Text(strings.positionMarkerMotorcycle) },
+                            modifier = Modifier.testTag("chip_marker_motorcycle")
                         )
                     }
                 }
@@ -1083,6 +1096,29 @@ fun SettingsScreen(
                                 .testTag("run_highway_exit_widening_demo_button")
                         ) {
                             Text(strings.simHighwayExitWideningButton)
+                        }
+                    }
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = strings.simOakAlleyRightTurnTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f).padding(end = 12.dp)
+                        )
+                        Button(
+                            onClick = {
+                                viewModel.startOakAlleyRightTurnDemo()
+                                onNavigateToDrive()
+                            },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("run_oak_alley_right_turn_demo_button")
+                        ) {
+                            Text(strings.simOakAlleyRightTurnButton)
                         }
                     }
                 }

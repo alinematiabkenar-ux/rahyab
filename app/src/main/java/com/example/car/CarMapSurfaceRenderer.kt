@@ -56,6 +56,7 @@ class CarMapSurfaceRenderer(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val followController = CameraFollowController()
     private val syncAnimator = SynchronizedFollowAnimator()
+    private val laneShiftController = com.example.map.LaneDisplayShiftController()
     private var choreographer: Choreographer? = null
     private var isFrameLoopPosted: Boolean = false
     private var scope: CoroutineScope? = null
@@ -82,14 +83,16 @@ class CarMapSurfaceRenderer(
     private var lastFocusManeuverIndex: Int = -1
     private var lastFocusStage = TurnFocusStage.NONE
     private var lastFocusSnapshot: CarCameraSnapshot? = null
+    private var activeLaneOverlay: com.example.map.LaneOverlayData? = null
+    private var lastOverlayZoomVisible: Boolean = false
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             isFrameLoopPosted = false
             val nowMs = SystemClock.uptimeMillis()
             val pose = syncAnimator.sample(nowMs) ?: return
-            applySynchronizedPose(pose)
-            if (!syncAnimator.isAnimationFinishedAt(nowMs)) {
+            val fadeActive = applySynchronizedPose(pose, nowMs)
+            if (!syncAnimator.isAnimationFinishedAt(nowMs) || fadeActive) {
                 isFrameLoopPosted = true
                 choreographer?.postFrameCallback(this)
             }
@@ -115,21 +118,16 @@ class CarMapSurfaceRenderer(
 
     fun zoomIn() = mainHandler.post {
         pauseFollowWithTimer()
-        val map = mapLibreMap ?: return@post
-        map.animateCamera(CameraUpdateFactory.zoomTo((map.cameraPosition.zoom + 1.0).coerceAtMost(19.0)), 250)
+        mapLibreMap?.let { it.animateCamera(CameraUpdateFactory.zoomTo((it.cameraPosition.zoom + 1.0).coerceAtMost(19.0)), 250) }
     }
 
     fun zoomOut() = mainHandler.post {
         pauseFollowWithTimer()
-        val map = mapLibreMap ?: return@post
-        map.animateCamera(CameraUpdateFactory.zoomTo((map.cameraPosition.zoom - 1.0).coerceAtLeast(4.0)), 250)
+        mapLibreMap?.let { it.animateCamera(CameraUpdateFactory.zoomTo((it.cameraPosition.zoom - 1.0).coerceAtLeast(4.0)), 250) }
     }
 
     fun recenter() = mainHandler.post {
-        mainHandler.removeCallbacks(autoRecenterRunnable)
-        userPannedDuringFocus = false
-        isFollowing = true
-        followCurrentLocation(forceImmediate = true)
+        mainHandler.removeCallbacks(autoRecenterRunnable); userPannedDuringFocus = false; isFollowing = true; followCurrentLocation(forceImmediate = true)
     }
 
     override fun onSurfaceAvailable(surfaceContainer: SurfaceContainer) {
@@ -172,6 +170,12 @@ class CarMapSurfaceRenderer(
                 map.uiSettings.isCompassEnabled = false
                 val ref = app.navigationHub.getCurrentReferenceLocation()
                 map.cameraPosition = CameraPosition.Builder().target(LatLng(ref.lat, ref.lon)).zoom(14.5).build()
+                map.addOnCameraMoveListener {
+                    val z = map.cameraPosition.zoom
+                    val zVis = z >= com.example.map.LaneDisplayShiftController.MIN_VISIBLE_ZOOM
+                    if (zVis != lastOverlayZoomVisible) { lastOverlayZoomVisible = zVis; updatePositionAndRoutes(updatePuck = false) }
+                    if (laneShiftController.onZoomObserved(z, activeLaneOverlay != null) && syncAnimator.hasPose()) ensureFrameLoopRunning()
+                }
                 reloadMapStyleIfNeeded(force = true)
                 startObservers()
             }
@@ -229,25 +233,24 @@ class CarMapSurfaceRenderer(
         mainHandler.postDelayed(autoRecenterRunnable, CameraFollowController.AUTO_RECENTER_DELAY_MS)
     }
 
-    private fun applySynchronizedPose(pose: SynchronizedMapPose) {
-        CarMapStyleHelper.updatePuckPose(loadedStyle, pose.markerLat, pose.markerLon, pose.markerBearing)
+    private fun applySynchronizedPose(pose: SynchronizedMapPose, nowMs: Long = SystemClock.uptimeMillis()): Boolean {
+        val nav = app.navigationHub.navigationState.value
+        val liveZoom = if (pose.updateCamera && isFollowing) pose.camZoom else (mapLibreMap?.cameraPosition?.zoom ?: pose.camZoom)
+        val shift = laneShiftController.computeShift(nowMs, liveZoom, nav.route, activeLaneOverlay, pose.markerLat, pose.markerLon, pose.markerBearing, nav.snappedShapeIndex)
+        CarMapStyleHelper.updatePuckPose(loadedStyle, pose.markerLat + shift.dLat, pose.markerLon + shift.dLon, pose.markerBearing, currentSettings.positionMarkerStyle)
         if (pose.updateCamera && isFollowing) {
-            val map = mapLibreMap ?: return
-            val camPos = CameraPosition.Builder()
-                .target(LatLng(pose.camLat, pose.camLon))
-                .zoom(pose.camZoom).tilt(pose.camTilt).bearing(pose.camBearing)
-                .padding(pose.paddingArray()).build()
+            val map = mapLibreMap ?: return shift.isAnimatingFade
+            val camPos = CameraPosition.Builder().target(LatLng(pose.camLat + shift.dLat, pose.camLon + shift.dLon))
+                .zoom(pose.camZoom).tilt(pose.camTilt).bearing(pose.camBearing).padding(pose.paddingArray()).build()
             runCatching { map.moveCamera(CameraUpdateFactory.newCameraPosition(camPos)) }
         }
+        return shift.isAnimatingFade
     }
 
     private fun ensureFrameLoopRunning() {
         val nowMs = SystemClock.uptimeMillis()
-        syncAnimator.sample(nowMs)?.let { applySynchronizedPose(it) }
-        if (!syncAnimator.isAnimationFinishedAt(nowMs) && !isFrameLoopPosted) {
-            isFrameLoopPosted = true
-            choreographer?.postFrameCallback(frameCallback)
-        }
+        val fadeActive = syncAnimator.sample(nowMs)?.let { applySynchronizedPose(it, nowMs) } ?: false
+        if ((!syncAnimator.isAnimationFinishedAt(nowMs) || fadeActive) && !isFrameLoopPosted) { isFrameLoopPosted = true; choreographer?.postFrameCallback(frameCallback) }
     }
 
     private fun startObservers() {
@@ -263,7 +266,7 @@ class CarMapSurfaceRenderer(
                 if (cameraChanged && isFollowing) followCurrentLocation(forceImmediate = true)
             }
         }
-        s.launch { app.packManager.packsChangedTick.collectLatest { reloadMapStyleIfNeeded(force = true); refreshSpeedOverlay() } }
+        s.launch { combine(app.packManager.packsChangedTick, app.imageryPackManager.imageryChangedTick) { a, b -> a to b }.collectLatest { reloadMapStyleIfNeeded(force = true); refreshSpeedOverlay() } }
         s.launch {
             combine(hub.navigationState, app.locationTracker.currentFix, hub.userHeadingDegrees) { nav, fix, heading -> Triple(nav, fix, heading) }
                 .collectLatest { (nav, fix, heading) ->
@@ -297,7 +300,8 @@ class CarMapSurfaceRenderer(
         val styleJson = MapStyleBuilder.buildOfflineStyleJson(
             installedPmtiles = app.packManager.getInstalledPmtilesFiles(), isNightMode = isDarkMode,
             useDevOnlineBasemap = currentSettings.devOnlineOregonMode, language = currentSettings.language,
-            styleProfile = MapStyleBuilder.StyleProfile.CAR
+            styleProfile = MapStyleBuilder.StyleProfile.CAR, displayMode = currentSettings.carMapDisplayMode,
+            installedImageryPacks = app.imageryPackManager.installedImageryPacks.value
         )
         if (!force && styleJson == lastLoadedStyleJson) return
         lastLoadedStyleJson = styleJson; loadedStyle = null; laneLayersReady = false
@@ -310,14 +314,15 @@ class CarMapSurfaceRenderer(
 
     private var laneLayersReady: Boolean = false
 
-    private fun updatePositionAndRoutes(updatePuck: Boolean = true) = CarMapStyleHelper.updatePositionAndRoutes(
-        app, loadedStyle, currentSettings.laneHighlightOnMapEnabled, currentSettings.laneHighlightColor.hex,
-        updatePuck = updatePuck, isNightMode = isDarkMode, laneLayersReady = laneLayersReady
-    )
+    private fun updatePositionAndRoutes(updatePuck: Boolean = true) {
+        activeLaneOverlay = CarMapStyleHelper.updatePositionAndRoutes(
+            app, loadedStyle, currentSettings.laneHighlightOnMapEnabled, currentSettings.laneHighlightColor.hex,
+            updatePuck = updatePuck, isNightMode = isDarkMode, laneLayersReady = laneLayersReady,
+            currentZoom = mapLibreMap?.cameraPosition?.zoom ?: 0.0, positionMarkerStyle = currentSettings.positionMarkerStyle
+        )
+    }
 
-    private fun updateExtraLayers() = CarMapStyleHelper.updateExtraLayers(
-        app, loadedStyle, currentSettings.showTrafficLights, currentSettings.showStopSignsOnMap
-    )
+    private fun updateExtraLayers() = CarMapStyleHelper.updateExtraLayers(app, loadedStyle, currentSettings.showTrafficLights, currentSettings.showStopSignsOnMap)
 
     private fun followCurrentLocation(forceImmediate: Boolean) {
         val hub = app.navigationHub
@@ -426,7 +431,7 @@ class CarMapSurfaceRenderer(
     private fun tearDownSurface() {
         mainHandler.removeCallbacks(autoRecenterRunnable)
         choreographer?.removeFrameCallback(frameCallback)
-        choreographer = null; isFrameLoopPosted = false; syncAnimator.reset()
+        choreographer = null; isFrameLoopPosted = false; syncAnimator.reset(); laneShiftController.reset(); activeLaneOverlay = null
         scope?.cancel(); scope = null; loadedStyle = null; mapLibreMap = null; lastLoadedStyleJson = null
         wasFocusCameraActive = false; userPannedDuringFocus = false; lastFocusStage = TurnFocusStage.NONE; lastFocusSnapshot = null; speedOverlay = null
         runCatching { mapView?.onPause(); mapView?.onStop(); mapView?.onDestroy() }; mapView = null

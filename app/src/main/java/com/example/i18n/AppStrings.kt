@@ -609,6 +609,8 @@ interface AppStrings {
     val simCityWideningButton: String
     val simHighwayExitWideningTitle: String
     val simHighwayExitWideningButton: String
+    val simOakAlleyRightTurnTitle: String
+    val simOakAlleyRightTurnButton: String
     // S7: Lane voice log diagnostics
     val diagSectionLaneVoiceLog: String
     val diagNoLaneVoiceLogs: String
@@ -632,6 +634,38 @@ interface AppStrings {
     val offlineFileMissingSearch: String
     val offlineFileMissingRouting: String
     val offlineFileUnreadableFormat: String
+    // M1-M9: Map Display Modes, Satellite & Terrain Imagery, Vehicle Markers
+    val mapLayersButtonDesc: String
+    val mapModesSheetTitle: String
+    val mapModeCityName: String
+    val mapModeCityDesc: String
+    val mapModeSatelliteName: String
+    val mapModeSatelliteDesc: String
+    val mapModeTerrainName: String
+    val mapModeTerrainDesc: String
+    val mapModeDriveSimpleName: String
+    val mapModeDriveSimpleDesc: String
+    val mapModeNeedsDownload: String
+    val mapModeNeedsDownloadWithSize: String
+    val carMapDisplayModeLabel: String
+    val bannerDownloadSatellite: String
+    val bannerDownloadMetroTemplate: String
+    val bannerDownloadTerrain: String
+    val bannerOpenMapsAction: String
+    val imagerySectionTitle: String
+    val imagerySectionSubtitle: String
+    val imageryWifiOnlyHint: String
+    val imageryStorageUsedLabel: String
+    val imageryCheckUpdatesButton: String
+    val imageryKindSatBase: String
+    val imageryKindSatMetro: String
+    val imageryKindRelief: String
+    val imageryNoInstalledStatesHint: String
+    val imageryAttributionSatellite: String
+    val imageryAttributionRelief: String
+    val positionMarkerSedan: String
+    val positionMarkerSuv: String
+    val positionMarkerMotorcycle: String
 }
 
 val LocalAppStrings = compositionLocalOf<AppStrings> { EnglishStrings }

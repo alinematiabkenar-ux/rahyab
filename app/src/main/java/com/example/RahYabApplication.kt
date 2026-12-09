@@ -30,6 +30,9 @@ class RahYabApplication : Application() {
     private val packManagerDelegate = lazy { StatePackManager(this, database.installedPackDao()) }
     val packManager: StatePackManager by packManagerDelegate
 
+    private val imageryPackManagerDelegate = lazy { com.example.data.packs.ImageryPackManager(this) }
+    val imageryPackManager: com.example.data.packs.ImageryPackManager by imageryPackManagerDelegate
+
     private val extrasDbReaderDelegate = lazy { com.example.data.packs.ExtrasDbReader(packManager) }
     val extrasDbReader: com.example.data.packs.ExtrasDbReader by extrasDbReaderDelegate
 

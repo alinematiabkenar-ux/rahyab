@@ -1,0 +1,200 @@
+name: Build imagery packs
+
+on:
+  workflow_dispatch:
+    inputs:
+      states:
+        description: "Comma-separated state codes for sat_base + relief (e.g. or or or,wa)"
+        required: false
+        default: "or"
+        type: string
+      metros:
+        description: "Comma-separated metro IDs (e.g. eugene-springfield), 'all-in-state', or empty"
+        required: false
+        default: "eugene-springfield"
+        type: string
+  schedule:
+    # Quarterly refresh on the 1st of Jan, Apr, Jul, Oct at 06:00 UTC
+    - cron: "0 6 1 1,4,7,10 *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-imagery-packs
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.build_matrix.outputs.matrix }}
+      has_items: ${{ steps.build_matrix.outputs.has_items }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run imagery pipeline unit tests
+        run: |
+          python3 -m pip install --upgrade pip pillow
+          python3 -m py_compile imagery-pipeline/*.py
+          python3 -m unittest discover -s imagery-pipeline -v
+
+      - name: Expand build matrix
+        id: build_matrix
+        env:
+          INPUT_STATES: ${{ github.event_name == 'schedule' && 'or' || inputs.states }}
+          INPUT_METROS: ${{ github.event_name == 'schedule' && 'eugene-springfield' || inputs.metros }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          states_cfg = json.loads(Path("imagery-pipeline/state_bboxes.json").read_text(encoding="utf-8"))["states"]
+          metros_cfg = json.loads(Path("imagery-pipeline/metros.json").read_text(encoding="utf-8"))["metros"]
+          metros_by_id = {m["id"]: m for m in metros_cfg}
+
+          raw_states = [s.strip().lower() for s in os.environ.get("INPUT_STATES", "").split(",") if s.strip()]
+          raw_metros = [m.strip().lower() for m in os.environ.get("INPUT_METROS", "").split(",") if m.strip()]
+
+          items = []
+          for st in raw_states:
+              if st not in states_cfg:
+                  raise SystemExit(f"Unknown state code: {st}")
+              items.append({
+                  "product": "sat_base",
+                  "state": st,
+                  "metro": "",
+                  "filename": f"{st}_sat_base.pmtiles",
+                  "artifact_name": f"imagery-{st}-sat-base",
+              })
+              items.append({
+                  "product": "relief",
+                  "state": st,
+                  "metro": "",
+                  "filename": f"{st}_relief.pmtiles",
+                  "artifact_name": f"imagery-{st}-relief",
+              })
+
+          selected_metros = []
+          if "all-in-state" in raw_metros:
+              st_set = set(raw_states)
+              selected_metros = [m for m in metros_cfg if m["state"] in st_set]
+          else:
+              for mid in raw_metros:
+                  if mid not in metros_by_id:
+                      raise SystemExit(f"Unknown metro id: {mid}")
+                  selected_metros.append(metros_by_id[mid])
+
+          seen_metro = set()
+          for m in selected_metros:
+              if m["id"] in seen_metro:
+                  continue
+              seen_metro.add(m["id"])
+              items.append({
+                  "product": "sat_metro",
+                  "state": m["state"],
+                  "metro": m["id"],
+                  "filename": f"{m['id']}_sat.pmtiles",
+                  "artifact_name": f"imagery-metro-{m['id']}",
+              })
+
+          matrix_json = json.dumps({"include": items}, separators=(",", ":"))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"matrix={matrix_json}\n")
+              fh.write(f"has_items={'true' if items else 'false'}\n")
+          print(f"Planned {len(items)} imagery build item(s): {matrix_json}")
+          PY
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.has_items == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Pillow
+        run: python3 -m pip install --upgrade pip pillow
+
+      - name: Build imagery PMTiles archive
+        run: |
+          mkdir -p dist
+          CMD=(python3 imagery-pipeline/build_imagery_pmtiles.py
+            --product "${{ matrix.product }}"
+            --state "${{ matrix.state }}"
+            --out "dist/${{ matrix.filename }}")
+          if [ -n "${{ matrix.metro }}" ]; then
+            CMD+=(--metro "${{ matrix.metro }}")
+          fi
+          "${CMD[@]}"
+          ls -lh "dist/${{ matrix.filename }}"
+
+      - name: Upload built PMTiles artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: dist/${{ matrix.filename }}
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built imagery artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Fetch existing imagery_manifest.json if present
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p existing
+          gh release download imagery-latest -p imagery_manifest.json -D existing --clobber || true
+
+      - name: Generate combined imagery_manifest.json
+        run: |
+          OWNER="${GITHUB_REPOSITORY%%/*}"
+          REPO="${GITHUB_REPOSITORY#*/}"
+          EXISTING_ARG=()
+          if [ -f existing/imagery_manifest.json ]; then
+            EXISTING_ARG=(--existing existing/imagery_manifest.json)
+          fi
+          python3 imagery-pipeline/generate_manifest.py \
+            --artifacts-dir release-assets \
+            --out release-assets/imagery_manifest.json \
+            --owner "$OWNER" \
+            --repo "$REPO" \
+            "${EXISTING_ARG[@]}"
+          cat release-assets/imagery_manifest.json
+
+      - name: Publish to imagery-latest GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view imagery-latest >/dev/null 2>&1; then
+            gh release upload imagery-latest release-assets/*.pmtiles release-assets/imagery_manifest.json --clobber
+          else
+            gh release create imagery-latest \
+              release-assets/*.pmtiles release-assets/imagery_manifest.json \
+              --title "RahYab Offline Satellite & Terrain Imagery" \
+              --notes "Free public-domain offline USGS / USDA NAIP satellite imagery and USGS 3DEP shaded relief PMTiles packs for RahYab."
+          fi

@@ -85,6 +85,9 @@ private const val COMPASS_MAP_MIN_DELTA_DEG = 2.0f   // Only update when heading
 fun MapLibreMapContainer(
     installedPmtiles: List<Pair<String, File>>,
     isNightMode: Boolean,
+    displayMode: com.example.map.MapDisplayMode = com.example.map.MapDisplayMode.CITY,
+    installedImageryPacks: List<com.example.data.packs.InstalledImageryPack> = emptyList(),
+    terrainSummits: List<com.example.data.packs.GnisSummitPoint> = emptyList(),
     language: AppLanguage,
     useDevOnlineBasemap: Boolean,
     packsChangedTick: Long,
@@ -114,6 +117,7 @@ fun MapLibreMapContainer(
     show3DBuildings: Boolean = true,
     positionMarkerStyle: String = "arrow",
     isGpsPoor: Boolean = false,
+    hasArrived: Boolean = false,
     cameraCommand: CameraTargetCommand?,
     cameraGeneration: Long = 0L,
     viewportTopInsetPx: Int = 0,
@@ -123,6 +127,7 @@ fun MapLibreMapContainer(
     onRouteTapped: (Int) -> Unit,
     onUserMovedMap: () -> Unit,
     onMapBearingChanged: (Float) -> Unit,
+    onMapViewportChanged: ((Double, Double, Double) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -137,6 +142,10 @@ fun MapLibreMapContainer(
     val currentOnRouteTapped by rememberUpdatedState(onRouteTapped)
     val currentOnUserMovedMap by rememberUpdatedState(onUserMovedMap)
     val currentOnMapBearingChanged by rememberUpdatedState(onMapBearingChanged)
+    val currentOnMapViewportChanged by rememberUpdatedState(onMapViewportChanged)
+    val currentLaneOverlay by rememberUpdatedState(laneOverlay)
+    val currentLaneHighlightEnabled by rememberUpdatedState(laneHighlightEnabled)
+    val currentSnappedShapeIndex by rememberUpdatedState(snappedShapeIndex)
 
     val routeGeoJsonCache = remember { RouteGeoJsonCache(maxEntries = 24) }
 
@@ -151,6 +160,7 @@ fun MapLibreMapContainer(
     var laneLayersReady by remember { mutableStateOf(false) }
     var lastAppliedHeadingBearing by remember { mutableFloatStateOf(Float.NaN) }
     var isMapTilted by remember { mutableStateOf(false) }
+    var isAtLaneOverlayZoom by remember { mutableStateOf(false) }
     var autoReduced3DForPerformance by remember { mutableStateOf(false) }
 
     // Throttled heading state for the map (at most 10 Hz and only when heading changes > 2 deg)
@@ -191,25 +201,25 @@ fun MapLibreMapContainer(
         }
     }
 
-    val styleJson = remember(installedPmtiles, isNightMode, useDevOnlineBasemap, packsChangedTick, language) {
+    val styleJson = remember(installedPmtiles, installedImageryPacks, isNightMode, displayMode, useDevOnlineBasemap, packsChangedTick, language) {
         MapStyleBuilder.buildOfflineStyleJson(
             installedPmtiles = installedPmtiles,
             isNightMode = isNightMode,
             useDevOnlineBasemap = useDevOnlineBasemap,
-            language = language
+            language = language,
+            displayMode = displayMode,
+            installedImageryPacks = installedImageryPacks
         )
     }
 
     LaunchedEffect(mapLibreMap, styleJson) {
         val map = mapLibreMap ?: return@LaunchedEffect
+        val preservedCamera = map.cameraPosition
         loadedStyle = null
         laneLayersReady = false
         map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
             val layersOk = runCatching {
-                style.addImage(MapStyleBuilder.IMAGE_USER_ARROW, createUserArrowBitmap(isPoorGps = false))
-                style.addImage(MapStyleBuilder.IMAGE_USER_ARROW_GRAY, createUserArrowBitmap(isPoorGps = true))
-                style.addImage(MapStyleBuilder.IMAGE_USER_CAR, createUserCarBitmap(isPoorGps = false))
-                style.addImage(MapStyleBuilder.IMAGE_USER_CAR_GRAY, createUserCarBitmap(isPoorGps = true))
+                com.example.map.VehicleMarkerBitmapFactory.registerAllVehicleMarkers(style, isNightMode)
                 style.addImage(MapStyleBuilder.IMAGE_ROUTE_CHEVRON, createRouteChevronBitmap())
                 style.addImage(MapStyleBuilder.IMAGE_HIGHWAY_SHIELD, createHighwayShieldBitmap(isNightMode))
                 com.example.map.MapBitmapIcons.registerShieldsAndPoiIcons(style, isNightMode)
@@ -221,6 +231,9 @@ fun MapLibreMapContainer(
                 com.example.map.MapExtraLayersHelper.registerExtraOverlayLayers(context, style)
                 com.example.map.LaneMapLayerHelper.areLaneOverlayLayersReady(style)
             }.getOrDefault(false)
+            if (preservedCamera.target != null) {
+                runCatching { map.moveCamera(CameraUpdateFactory.newCameraPosition(preservedCamera)) }
+            }
             laneLayersReady = layersOk
             loadedStyle = style
         }
@@ -418,6 +431,51 @@ fun MapLibreMapContainer(
         }
     }
 
+    // 2b. ARRIVAL DESTINATION PULSE — 60 fps layer paint animation with zero style reloads
+    LaunchedEffect(loadedStyle, hasArrived) {
+        val style = loadedStyle ?: return@LaunchedEffect
+        if (!style.isFullyLoaded) return@LaunchedEffect
+        val pulseLayer = style.getLayer(MapStyleBuilder.LAYER_DESTINATION_PULSE) ?: return@LaunchedEffect
+        if (!hasArrived) {
+            runCatching {
+                pulseLayer.setProperties(
+                    PropertyFactory.circleRadius(0f),
+                    PropertyFactory.circleOpacity(0f),
+                    PropertyFactory.circleStrokeOpacity(0f)
+                )
+            }
+            return@LaunchedEffect
+        }
+        repeat(3) {
+            androidx.compose.animation.core.animate(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = androidx.compose.animation.core.tween(
+                    durationMillis = 850,
+                    easing = androidx.compose.animation.core.FastOutSlowInEasing
+                )
+            ) { t, _ ->
+                if (!style.isFullyLoaded) return@animate
+                val radius = 11f + 26f * t
+                val alpha = (0.78f * (1f - t)).coerceIn(0f, 1f)
+                runCatching {
+                    pulseLayer.setProperties(
+                        PropertyFactory.circleRadius(radius),
+                        PropertyFactory.circleOpacity(alpha * 0.45f),
+                        PropertyFactory.circleStrokeOpacity(alpha)
+                    )
+                }
+            }
+        }
+        runCatching {
+            pulseLayer.setProperties(
+                PropertyFactory.circleRadius(0f),
+                PropertyFactory.circleOpacity(0f),
+                PropertyFactory.circleStrokeOpacity(0f)
+            )
+        }
+    }
+
     // 3. USER REPORTS EFFECT — runs ONLY when userReports changes
     LaunchedEffect(loadedStyle, userReports) {
         val style = loadedStyle ?: return@LaunchedEffect
@@ -507,9 +565,11 @@ fun MapLibreMapContainer(
         val style = loadedStyle ?: return@LaunchedEffect
         com.example.map.MapExtraLayersHelper.updateParkedCar(style, parkedCarLocation)
     }
-    LaunchedEffect(loadedStyle, maneuverArrow, enlargedManeuverArrow) {
+    LaunchedEffect(loadedStyle, maneuverArrow, enlargedManeuverArrow, isAtLaneOverlayZoom, laneHighlightEnabled, laneOverlay) {
         val style = loadedStyle ?: return@LaunchedEffect
-        com.example.map.MapExtraLayersHelper.updateManeuverArrow(style, maneuverArrow, enlargedManeuverArrow)
+        val laneAligned = maneuverArrow?.laneAlignedVariant
+        val arrowToDraw = if (isAtLaneOverlayZoom && laneHighlightEnabled && laneOverlay != null && laneAligned != null) laneAligned else maneuverArrow
+        com.example.map.MapExtraLayersHelper.updateManeuverArrow(style, arrowToDraw, enlargedManeuverArrow)
     }
     LaunchedEffect(loadedStyle, laneOverlay, laneHighlightEnabled, laneHighlightColorHex, laneConfidence, isNightMode) {
         val style = loadedStyle ?: return@LaunchedEffect
@@ -519,6 +579,17 @@ fun MapLibreMapContainer(
     LaunchedEffect(loadedStyle, destinationParkingSpots) {
         val style = loadedStyle ?: return@LaunchedEffect
         com.example.map.ParkingOverlayLayerHelper.updateDestinationParkingIcons(style, destinationParkingSpots)
+    }
+    LaunchedEffect(loadedStyle, displayMode, terrainSummits) {
+        val style = loadedStyle ?: return@LaunchedEffect
+        if (!style.isFullyLoaded || displayMode != com.example.map.MapDisplayMode.TERRAIN) return@LaunchedEffect
+        val fc = withContext(Dispatchers.Default) {
+            if (terrainSummits.isEmpty()) RouteGeoJsonCache.EMPTY_FEATURE_COLLECTION
+            else FeatureCollection.fromFeatures(terrainSummits.map { s ->
+                Feature.fromGeometry(Point.fromLngLat(s.lon, s.lat)).apply { addStringProperty("name", s.name) }
+            })
+        }
+        runCatching { style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_TERRAIN_SUMMITS)?.setGeoJson(fc) }
     }
 
     // 4. POSITION ARROW & ACCURACY CIRCLE EFFECT — runs ONLY when position or throttled heading changes
@@ -545,17 +616,16 @@ fun MapLibreMapContainer(
     }
 
     val syncAnimator = remember { SynchronizedFollowAnimator() }
+    val laneShiftController = remember { com.example.map.LaneDisplayShiftController() }
     val choreographer = remember { Choreographer.getInstance() }
     var isFrameLoopPosted by remember { mutableStateOf(false) }
 
     fun applyPuckPose(style: Style?, lat: Double, lon: Double, bearingDeg: Float) {
         if (style == null || !style.isFullyLoaded) return
-        val iconId = when {
-            currentPositionMarkerStyle == "car" && currentIsGpsPoor -> MapStyleBuilder.IMAGE_USER_CAR_GRAY
-            currentPositionMarkerStyle == "car" -> MapStyleBuilder.IMAGE_USER_CAR
-            currentIsGpsPoor -> MapStyleBuilder.IMAGE_USER_ARROW_GRAY
-            else -> MapStyleBuilder.IMAGE_USER_ARROW
-        }
+        val iconId = com.example.map.VehicleMarkerBitmapFactory.resolveIconId(
+            style = currentPositionMarkerStyle,
+            isPoorGps = currentIsGpsPoor
+        )
         val haloHex = if (currentIsGpsPoor) "#94A3B8" else "#38BDF8"
         val feat = Feature.fromGeometry(Point.fromLngLat(lon, lat)).apply {
             addNumberProperty("bearing", bearingDeg)
@@ -568,12 +638,32 @@ fun MapLibreMapContainer(
         }
     }
 
-    fun applySynchronizedPose(pose: SynchronizedMapPose) {
-        applyPuckPose(loadedStyle, pose.markerLat, pose.markerLon, pose.markerBearing)
+    fun applySynchronizedPose(pose: SynchronizedMapPose, nowMs: Long = SystemClock.uptimeMillis()): Boolean {
+        val activeOverlay = if (currentLaneHighlightEnabled && currentActiveRoute != null) currentLaneOverlay else null
+        val liveZoom = if (pose.updateCamera && currentIsCameraFollowing) {
+            pose.camZoom
+        } else {
+            mapLibreMap?.cameraPosition?.zoom ?: pose.camZoom
+        }
+        val overlayZoomNow = liveZoom >= com.example.map.LaneDisplayShiftController.MIN_VISIBLE_ZOOM
+        if (overlayZoomNow != isAtLaneOverlayZoom) {
+            isAtLaneOverlayZoom = overlayZoomNow
+        }
+        val shift = laneShiftController.computeShift(
+            nowMs = nowMs,
+            zoom = liveZoom,
+            route = currentActiveRoute,
+            overlay = activeOverlay,
+            markerLat = pose.markerLat,
+            markerLon = pose.markerLon,
+            markerBearingDeg = pose.markerBearing,
+            snappedShapeIndex = currentSnappedShapeIndex
+        )
+        applyPuckPose(loadedStyle, pose.markerLat + shift.dLat, pose.markerLon + shift.dLon, pose.markerBearing)
         if (pose.updateCamera && currentIsCameraFollowing) {
-            val map = mapLibreMap ?: return
+            val map = mapLibreMap ?: return shift.isAnimatingFade
             val camPos = CameraPosition.Builder()
-                .target(LatLng(pose.camLat, pose.camLon))
+                .target(LatLng(pose.camLat + shift.dLat, pose.camLon + shift.dLon))
                 .zoom(pose.camZoom)
                 .tilt(pose.camTilt)
                 .bearing(pose.camBearing)
@@ -581,6 +671,7 @@ fun MapLibreMapContainer(
                 .build()
             runCatching { map.moveCamera(CameraUpdateFactory.newCameraPosition(camPos)) }
         }
+        return shift.isAnimatingFade
     }
 
     val frameCallback = remember {
@@ -589,8 +680,8 @@ fun MapLibreMapContainer(
                 isFrameLoopPosted = false
                 val nowMs = SystemClock.uptimeMillis()
                 val pose = syncAnimator.sample(nowMs) ?: return
-                applySynchronizedPose(pose)
-                if (!syncAnimator.isAnimationFinishedAt(nowMs)) {
+                val fadeActive = applySynchronizedPose(pose, nowMs)
+                if (!syncAnimator.isAnimationFinishedAt(nowMs) || fadeActive) {
                     isFrameLoopPosted = true
                     choreographer.postFrameCallback(this)
                 }
@@ -600,8 +691,8 @@ fun MapLibreMapContainer(
 
     fun ensureSyncFrameLoopRunning() {
         val nowMs = SystemClock.uptimeMillis()
-        syncAnimator.sample(nowMs)?.let { applySynchronizedPose(it) }
-        if (!syncAnimator.isAnimationFinishedAt(nowMs) && !isFrameLoopPosted) {
+        val fadeActive = syncAnimator.sample(nowMs)?.let { applySynchronizedPose(it, nowMs) } ?: false
+        if ((!syncAnimator.isAnimationFinishedAt(nowMs) || fadeActive) && !isFrameLoopPosted) {
             isFrameLoopPosted = true
             choreographer.postFrameCallback(frameCallback)
         }
@@ -612,6 +703,13 @@ fun MapLibreMapContainer(
             choreographer.removeFrameCallback(frameCallback)
             isFrameLoopPosted = false
             syncAnimator.reset()
+            laneShiftController.reset()
+        }
+    }
+
+    LaunchedEffect(loadedStyle, laneOverlay, laneHighlightEnabled, activeNavRoute) {
+        if (syncAnimator.hasPose()) {
+            ensureSyncFrameLoopRunning()
         }
     }
 
@@ -798,9 +896,18 @@ fun MapLibreMapContainer(
                     map.addOnCameraMoveListener {
                         val cam = map.cameraPosition
                         currentOnMapBearingChanged(cam.bearing.toFloat())
+                        cam.target?.let { t -> currentOnMapViewportChanged?.invoke(t.latitude, t.longitude, cam.zoom) }
                         val tiltedNow = cam.tilt > 5.0
                         if (tiltedNow != isMapTilted) {
                             isMapTilted = tiltedNow
+                        }
+                        val overlayZoomNow = cam.zoom >= com.example.map.LaneDisplayShiftController.MIN_VISIBLE_ZOOM
+                        if (overlayZoomNow != isAtLaneOverlayZoom) {
+                            isAtLaneOverlayZoom = overlayZoomNow
+                        }
+                        val hasOverlay = currentLaneHighlightEnabled && currentActiveRoute != null && currentLaneOverlay != null
+                        if (laneShiftController.onZoomObserved(cam.zoom, hasOverlay) && syncAnimator.hasPose()) {
+                            ensureSyncFrameLoopRunning()
                         }
                     }
 

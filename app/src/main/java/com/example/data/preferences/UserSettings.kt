@@ -5,6 +5,7 @@ import com.example.i18n.AppLanguage
 import com.example.i18n.DistanceUnit
 import com.example.i18n.MapThemeMode
 import com.example.map.LaneHighlightColor
+import com.example.map.MapDisplayMode
 import com.example.navigation.CyclingSpeedPreset
 import com.example.navigation.LaneChangeTiming
 import com.example.navigation.PersianVoiceMode
@@ -16,6 +17,8 @@ data class UserSettings(
     val language: AppLanguage = AppLanguage.ENGLISH,
     val distanceUnit: DistanceUnit = DistanceUnit.IMPERIAL,
     val themeMode: MapThemeMode = MapThemeMode.AUTO,
+    val mapDisplayMode: MapDisplayMode = MapDisplayMode.CITY,
+    val carMapDisplayMode: MapDisplayMode = MapDisplayMode.DRIVE_SIMPLE,
     val carMapView: CarMapView = CarMapView.NORMAL,
     val voiceGuidanceEnabled: Boolean = true,
     val speedWarningAudioEnabled: Boolean = true,

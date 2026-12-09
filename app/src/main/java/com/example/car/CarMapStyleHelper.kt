@@ -32,10 +32,7 @@ internal object CarMapStyleHelper {
 
     fun registerAllCarStyleImages(context: Context, style: Style, isNightMode: Boolean): Boolean {
         return runCatching {
-            style.addImage(MapStyleBuilder.IMAGE_USER_ARROW, createArrowBitmap(isPoorGps = false))
-            style.addImage(MapStyleBuilder.IMAGE_USER_ARROW_GRAY, createArrowBitmap(isPoorGps = true))
-            style.addImage(MapStyleBuilder.IMAGE_USER_CAR, createArrowBitmap(isPoorGps = false))
-            style.addImage(MapStyleBuilder.IMAGE_USER_CAR_GRAY, createArrowBitmap(isPoorGps = true))
+            com.example.map.VehicleMarkerBitmapFactory.registerAllVehicleMarkers(style, isNightMode)
             style.addImage(MapStyleBuilder.IMAGE_ROUTE_CHEVRON, createChevronBitmap())
             style.addImage(MapStyleBuilder.IMAGE_HIGHWAY_SHIELD, createShieldBitmap(isNightMode))
             MapBitmapIcons.registerShieldsAndPoiIcons(style, isNightMode)
@@ -56,9 +53,11 @@ internal object CarMapStyleHelper {
         laneHighlightColorHex: String = com.example.map.LaneHighlightColor.BLUE.hex,
         updatePuck: Boolean = true,
         isNightMode: Boolean = false,
-        laneLayersReady: Boolean = true
-    ) {
-        if (style == null || !style.isFullyLoaded) return
+        laneLayersReady: Boolean = true,
+        currentZoom: Double = 0.0,
+        positionMarkerStyle: String = "arrow"
+    ): com.example.map.LaneOverlayData? {
+        if (style == null || !style.isFullyLoaded) return null
         val hub = app.navigationHub
         val nav = hub.navigationState.value
         val fix = app.locationTracker.currentFix.value
@@ -83,7 +82,9 @@ internal object CarMapStyleHelper {
                     startDistanceMeters = laneStartDist,
                     isFocusMode = nav.turnFocusActive,
                     focusManeuverIndex = focusIdx,
-                    laneConfidence = nav.laneConfidence
+                    laneConfidence = nav.laneConfidence,
+                    assumedLane = nav.assumedLane,
+                    sideHint = nav.laneSideHint
                 )
             } else null
 
@@ -164,11 +165,18 @@ internal object CarMapStyleHelper {
                 val displayLoc = nav.snappedLocation ?: fix?.let { LatLon(it.lat, it.lon) }
                 val bearing = if (nav.isNavigating) nav.snappedBearing else hub.userHeadingDegrees.value
                 if (displayLoc != null) {
-                    updatePuckPose(style, displayLoc.lat, displayLoc.lon, bearing)
+                    val activeOverlay = if (nav.isNavigating && laneHighlightEnabled) laneOverlay else null
+                    val shifted = if (activeOverlay != null && nav.route != null && currentZoom >= com.example.map.LaneDisplayShiftController.MIN_VISIBLE_ZOOM) {
+                        val proj = com.example.map.LaneDisplayShiftController.projectOnRouteLocal(nav.route, displayLoc, nav.snappedShapeIndex, activeOverlay)
+                        val offset = com.example.map.LaneDisplayShiftController.computeOverlayLateralOffsetMeters(activeOverlay, proj?.progressMeters ?: nav.snappedRouteProgressMeters)
+                        com.example.map.LaneDisplayShiftController.shiftPointPerpendicular(displayLoc, proj?.routeBearingDeg ?: bearing.toDouble(), activeOverlay.origin ?: displayLoc, offset)
+                    } else displayLoc
+                    updatePuckPose(style, shifted.lat, shifted.lon, bearing, positionMarkerStyle)
                 } else {
                     style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_GPS_PUCK)?.setGeoJson(emptyFc)
                 }
             }
+            val activeOverlay = if (nav.isNavigating && laneHighlightEnabled) laneOverlay else null
             val arrow = if (nav.isNavigating && !nav.hasArrived) {
                 com.example.map.ManeuverArrowGeometry.build(
                     route = nav.route,
@@ -176,7 +184,10 @@ internal object CarMapStyleHelper {
                     snappedShapeIndex = nav.snappedShapeIndex,
                     distanceToNextManeuverMeters = nav.distanceToNextManeuverMeters,
                     travelMode = nav.effectiveTravelMode,
-                    focusManeuverIndex = focusIdx
+                    focusManeuverIndex = focusIdx,
+                    laneOverlay = activeOverlay,
+                    isLaneOverlayVisible = currentZoom >= com.example.map.LaneDisplayShiftController.MIN_VISIBLE_ZOOM,
+                    markerRouteProgressMeters = nav.snappedRouteProgressMeters
                 )
             } else {
                 null
@@ -194,15 +205,23 @@ internal object CarMapStyleHelper {
                 laneConfidence = nav.laneConfidence,
                 isNightMode = isNightMode
             )
+            return if (nav.isNavigating && laneHighlightEnabled) laneOverlay else null
         }
+        return null
     }
 
-    fun updatePuckPose(style: Style?, lat: Double, lon: Double, bearingDeg: Float) {
+    fun updatePuckPose(
+        style: Style?,
+        lat: Double,
+        lon: Double,
+        bearingDeg: Float,
+        positionMarkerStyle: String = "arrow"
+    ) {
         if (style == null || !style.isFullyLoaded) return
         runCatching {
             val feat = Feature.fromGeometry(Point.fromLngLat(lon, lat)).apply {
                 addNumberProperty("bearing", bearingDeg)
-                addStringProperty("icon", MapStyleBuilder.IMAGE_USER_ARROW)
+                addStringProperty("icon", com.example.map.VehicleMarkerBitmapFactory.resolveIconId(positionMarkerStyle, isPoorGps = false))
                 addStringProperty("haloColor", "#38BDF8")
             }
             style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_GPS_PUCK)

@@ -4,92 +4,147 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Pure mechanical extraction from [MapStyleBuilder] (R2):
- * builds Protomaps v4/v3 base geometry layers (earth, parks, water, buildings, 3D buildings, roads, boundaries).
+ * M2/M3/M4/M5: Protomaps v4/v3 geometry layers:
+ * - Base landuse fills (13+ kinds in CITY/TERRAIN; water & parks only in DRIVE_SIMPLE)
+ * - Water fill, darker outline, and zoom-scaled rivers (`physical_line` + `water` waterways)
+ * - 2D buildings from z15 and 3D extruded buildings from z16 (default 6 m, vertical gradient)
+ * - Delegates road network hierarchy, casings, bridges, tunnels, railways, and one-way arrows to [MapStyleCityRoadLayers]
  */
 internal object MapStyleProtomapsGeometry {
 
-    fun addProtomapsBaseGeometryLayers(
+    fun addProtomapsBaseLandAndWaterLayers(
         layers: JSONArray,
         sourceId: String,
         palette: MapPalette,
-        isCar: Boolean = false
+        displayMode: MapDisplayMode
     ) {
-        val roadScale = if (isCar) 1.3 else 1.0
-        layers.put(
-            JSONObject().apply {
-                put("id", "${sourceId}_earth")
-                put("type", "fill")
-                put("source", sourceId)
-                put("source-layer", "earth")
-                put("paint", JSONObject().put("fill-color", palette.land))
-            }
-        )
-        layers.put(
-            JSONObject().apply {
-                put("id", "${sourceId}_landuse_park")
-                put("type", "fill")
-                put("source", sourceId)
-                put("source-layer", "landuse")
-                put(
-                    "filter",
-                    MapStylePaletteAndExprs.kindInFilter(
-                        "park", "national_park", "nature_reserve", "forest",
-                        "wood", "grass", "garden", "recreation_ground", "golf_course"
-                    )
-                )
-                put("paint", JSONObject().apply {
-                    put("fill-color", palette.park)
-                    put("fill-opacity", 0.58)
-                })
-            }
-        )
-        layers.put(
-            JSONObject().apply {
-                put("id", "${sourceId}_water")
-                put("type", "fill")
-                put("source", sourceId)
-                put("source-layer", "water")
-                put("paint", JSONObject().put("fill-color", palette.water))
-            }
-        )
-        layers.put(
-            JSONObject().apply {
+        if (displayMode == MapDisplayMode.SATELLITE) return
+
+        layers.put(JSONObject().apply {
+            put("id", "${sourceId}_earth")
+            put("type", "fill")
+            put("source", sourceId)
+            put("source-layer", "earth")
+            put("paint", JSONObject().put("fill-color", palette.land))
+        })
+
+        if (displayMode == MapDisplayMode.DRIVE_SIMPLE) {
+            addLanduseFill(
+                layers, "${sourceId}_landuse_park", sourceId,
+                MapStylePaletteAndExprs.kindInFilter("park", "national_park", "nature_reserve", "forest", "wood", "garden"),
+                palette.park, 0.50
+            )
+        } else {
+            val isTerrain = displayMode == MapDisplayMode.TERRAIN
+            val forestOpacity = if (isTerrain) 0.78 else 0.62
+            addLanduseFill(layers, "${sourceId}_landuse_farmland", sourceId,
+                MapStylePaletteAndExprs.kindInFilter("farmland", "farmyard", "orchard", "vineyard"), palette.farmland, 0.65)
+            addLanduseFill(layers, "${sourceId}_landuse_industrial", sourceId,
+                MapStylePaletteAndExprs.kindInFilter("industrial", "quarry", "military"), palette.industrial, 0.65)
+            addLanduseFill(layers, "${sourceId}_landuse_commercial", sourceId,
+                MapStylePaletteAndExprs.kindInFilter("commercial", "retail", "residential"), palette.commercial, 0.58)
+            addLanduseFill(layers, "${sourceId}_landuse_airport", sourceId,
+                MapStylePaletteAndExprs.kindInFilter("aerodrome", "airport", "runway", "taxiway"), palette.airport, 0.72)
+            addLanduseFill(layers, "${sourceId}_landuse_education", sourceId,
+                MapStylePaletteAndExprs.kindInFilter("school", "college", "university"), palette.education, 0.72)
+            addLanduseFill(layers, "${sourceId}_landuse_hospital", sourceId,
+                MapStylePaletteAndExprs.kindInFilter("hospital", "clinic"), palette.hospital, 0.72)
+            addLanduseFill(layers, "${sourceId}_landuse_cemetery", sourceId,
+                MapStylePaletteAndExprs.kindEqFilter("cemetery"), palette.cemetery, 0.70)
+            addLanduseFill(layers, "${sourceId}_landuse_beach", sourceId,
+                MapStylePaletteAndExprs.kindInFilter("beach", "sand"), palette.beach, 0.75)
+            addLanduseFill(layers, "${sourceId}_landuse_grass", sourceId,
+                MapStylePaletteAndExprs.kindInFilter("grass", "meadow", "scrub"), palette.grass, 0.62)
+            addLanduseFill(layers, "${sourceId}_landuse_forest", sourceId,
+                MapStylePaletteAndExprs.kindInFilter("forest", "wood"), palette.forest, forestOpacity)
+            addLanduseFill(layers, "${sourceId}_landuse_park", sourceId,
+                MapStylePaletteAndExprs.kindInFilter("park", "national_park", "nature_reserve", "garden"), palette.park, 0.68)
+            addLanduseFill(layers, "${sourceId}_landuse_golf", sourceId,
+                MapStylePaletteAndExprs.kindEqFilter("golf_course"), palette.golf, 0.70)
+            addLanduseFill(layers, "${sourceId}_landuse_pitch", sourceId,
+                MapStylePaletteAndExprs.kindInFilter("pitch", "playground", "stadium", "recreation_ground"), palette.pitch, 0.72)
+        }
+
+        // Water polygons + subtle darker outline
+        layers.put(JSONObject().apply {
+            put("id", "${sourceId}_water")
+            put("type", "fill")
+            put("source", sourceId)
+            put("source-layer", "water")
+            put("paint", JSONObject().put("fill-color", palette.water))
+        })
+        layers.put(JSONObject().apply {
+            put("id", "${sourceId}_water_outline")
+            put("type", "line")
+            put("source", sourceId)
+            put("source-layer", "water")
+            put("minzoom", 10)
+            put("paint", JSONObject().apply {
+                put("line-color", palette.waterOutline)
+                put("line-width", 0.9)
+                put("line-opacity", 0.75)
+            })
+        })
+
+        // Rivers & streams with width scaling by zoom
+        layers.put(JSONObject().apply {
+            put("id", "${sourceId}_waterway_rivers")
+            put("type", "line")
+            put("source", sourceId)
+            put("source-layer", "physical_line")
+            put("minzoom", 8)
+            put("filter", MapStylePaletteAndExprs.kindInFilter("river", "stream", "canal", "waterway"))
+            put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
+            put("paint", JSONObject().apply {
+                put("line-color", palette.water)
+                put("line-width", JSONArray()
+                    .put("interpolate").put(JSONArray().put("linear")).put(JSONArray().put("zoom"))
+                    .put(8).put(0.8)
+                    .put(12).put(2.2)
+                    .put(16).put(5.5))
+            })
+        })
+    }
+
+    fun addProtomapsBuildingsAndRoadsLayers(
+        layers: JSONArray,
+        sourceId: String,
+        palette: MapPalette,
+        isCar: Boolean = false,
+        displayMode: MapDisplayMode = MapDisplayMode.CITY
+    ) {
+        if (displayMode == MapDisplayMode.CITY || displayMode == MapDisplayMode.TERRAIN) {
+            layers.put(JSONObject().apply {
                 put("id", "${sourceId}_buildings")
                 put("type", "fill")
                 put("source", sourceId)
                 put("source-layer", "buildings")
-                put("minzoom", 13)
+                put("minzoom", 15)
                 put("paint", JSONObject().apply {
                     put("fill-color", palette.building)
-                    put("fill-opacity", 0.7)
+                    put("fill-outline-color", palette.buildingOutline)
+                    put("fill-opacity", 0.80)
                 })
-            }
-        )
-        layers.put(
-            JSONObject().apply {
+            })
+            layers.put(JSONObject().apply {
                 put("id", "${sourceId}${MapStyleBuilder.LAYER_BUILDINGS_3D_SUFFIX}")
                 put("type", "fill-extrusion")
                 put("source", sourceId)
                 put("source-layer", "buildings")
-                put("minzoom", 15)
-                put("layout", JSONObject().apply {
-                    put("visibility", "none")
-                })
+                put("minzoom", 16)
+                put("layout", JSONObject().put("visibility", "none"))
                 put("paint", JSONObject().apply {
                     put("fill-extrusion-color", palette.building3d)
                     put(
                         "fill-extrusion-height",
                         JSONArray()
-                            .put("interpolate")
-                            .put(JSONArray().put("linear"))
-                            .put(JSONArray().put("zoom"))
-                            .put(15.0).put(0.0)
-                            .put(15.7).put(
+                            .put("interpolate").put(JSONArray().put("linear")).put(JSONArray().put("zoom"))
+                            .put(16.0).put(0.0)
+                            .put(16.5).put(
                                 JSONArray()
                                     .put("coalesce")
                                     .put(JSONArray().put("to-number").put(JSONArray().put("get").put("height")))
-                                    .put(8.0)
+                                    .put(6.0)
                             )
                     )
                     put(
@@ -102,100 +157,50 @@ internal object MapStyleProtomapsGeometry {
                     put(
                         "fill-extrusion-opacity",
                         JSONArray()
-                            .put("interpolate")
-                            .put(JSONArray().put("linear"))
-                            .put(JSONArray().put("zoom"))
-                            .put(15.0).put(0.0)
-                            .put(15.8).put(0.82)
+                            .put("interpolate").put(JSONArray().put("linear")).put(JSONArray().put("zoom"))
+                            .put(16.0).put(0.0)
+                            .put(16.6).put(0.84)
                     )
                     put("fill-extrusion-vertical-gradient", true)
                 })
-            }
-        )
-        layers.put(
-            JSONObject().apply {
-                put("id", "${sourceId}_roads_minor")
-                put("type", "line")
-                put("source", sourceId)
-                put("source-layer", "roads")
-                put("filter", MapStylePaletteAndExprs.kindInFilter("minor_road", "other"))
-                put("layout", JSONObject().apply {
-                    put("line-cap", "round")
-                    put("line-join", "round")
-                })
-                put("paint", JSONObject().apply {
-                    put("line-color", palette.minorRoad)
-                    put(
-                        "line-width",
-                        JSONArray()
-                            .put("interpolate").put(JSONArray().put("linear")).put(JSONArray().put("zoom"))
-                            .put(12).put(0.8 * roadScale)
-                            .put(15).put(2.4 * roadScale)
-                            .put(18).put(6.0 * roadScale)
-                    )
-                })
-            }
-        )
-        layers.put(
-            JSONObject().apply {
-                put("id", "${sourceId}_roads_major")
-                put("type", "line")
-                put("source", sourceId)
-                put("source-layer", "roads")
-                put("filter", MapStylePaletteAndExprs.kindInFilter("major_road", "medium_road"))
-                put("layout", JSONObject().apply {
-                    put("line-cap", "round")
-                    put("line-join", "round")
-                })
-                put("paint", JSONObject().apply {
-                    put("line-color", palette.majorRoad)
-                    put(
-                        "line-width",
-                        JSONArray()
-                            .put("interpolate").put(JSONArray().put("linear")).put(JSONArray().put("zoom"))
-                            .put(8).put(1.2 * roadScale)
-                            .put(13).put(3.6 * roadScale)
-                            .put(17).put(8.5 * roadScale)
-                    )
-                })
-            }
-        )
-        layers.put(
-            JSONObject().apply {
-                put("id", "${sourceId}_roads_highway")
-                put("type", "line")
-                put("source", sourceId)
-                put("source-layer", "roads")
-                put("filter", MapStylePaletteAndExprs.kindEqFilter("highway"))
-                put("layout", JSONObject().apply {
-                    put("line-cap", "round")
-                    put("line-join", "round")
-                })
-                put("paint", JSONObject().apply {
-                    put("line-color", palette.highway)
-                    put(
-                        "line-width",
-                        JSONArray()
-                            .put("interpolate").put(JSONArray().put("linear")).put(JSONArray().put("zoom"))
-                            .put(6).put(1.5)
-                            .put(12).put(4.5)
-                            .put(16).put(9.5)
-                    )
-                })
-            }
-        )
-        layers.put(
-            JSONObject().apply {
+            })
+        }
+
+        MapStyleCityRoadLayers.addRoadNetworkLayers(layers, sourceId, palette, isCar, displayMode)
+
+        if (displayMode != MapDisplayMode.SATELLITE) {
+            layers.put(JSONObject().apply {
                 put("id", "${sourceId}_boundaries")
                 put("type", "line")
                 put("source", sourceId)
                 put("source-layer", "boundaries")
                 put("paint", JSONObject().apply {
                     put("line-color", palette.boundary)
-                    put("line-width", 1.5)
+                    put("line-width", 1.3)
                     put("line-dasharray", JSONArray().put(3).put(2))
                 })
-            }
-        )
+            })
+        }
+    }
+
+    private fun addLanduseFill(
+        layers: JSONArray,
+        id: String,
+        sourceId: String,
+        filter: JSONArray,
+        color: String,
+        opacity: Double
+    ) {
+        layers.put(JSONObject().apply {
+            put("id", id)
+            put("type", "fill")
+            put("source", sourceId)
+            put("source-layer", "landuse")
+            put("filter", filter)
+            put("paint", JSONObject().apply {
+                put("fill-color", color)
+                put("fill-opacity", opacity)
+            })
+        })
     }
 }

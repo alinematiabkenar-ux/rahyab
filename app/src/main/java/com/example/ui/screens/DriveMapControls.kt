@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PlayArrow
@@ -76,6 +77,7 @@ internal fun DriveControlRail(
     onToggle3DView: () -> Unit,
     onToggleCompassMode: () -> Unit,
     onRecenter: () -> Unit,
+    onOpenMapLayers: () -> Unit,
     onOpenReportSheet: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -162,6 +164,15 @@ internal fun DriveControlRail(
         SmallCockpitButton(
             icon = Icons.Filled.Mic, contentDescription = strings.voiceCommandMicDesc,
             onClick = onStartVoiceCommand, testTag = "drive_voice_command_mic_button", tint = MaterialTheme.colorScheme.primary
+        )
+
+        // Map display mode layers picker button
+        SmallCockpitButton(
+            icon = Icons.Filled.Layers,
+            contentDescription = strings.mapLayersButtonDesc,
+            onClick = onOpenMapLayers,
+            highlight = settings.mapDisplayMode != com.example.map.MapDisplayMode.CITY,
+            testTag = "map_layers_button"
         )
 
         // 3D / 2D camera toggle

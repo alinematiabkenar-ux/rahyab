@@ -252,6 +252,19 @@ internal object MapStyleOverlayLayers {
         })
 
         layers.put(JSONObject().apply {
+            put("id", MapStyleBuilder.LAYER_DESTINATION_PULSE)
+            put("type", "circle")
+            put("source", MapStyleBuilder.SOURCE_DESTINATION)
+            put("paint", JSONObject().apply {
+                put("circle-radius", 0.0)
+                put("circle-color", "#EF4444")
+                put("circle-opacity", 0.0)
+                put("circle-stroke-width", 2.0)
+                put("circle-stroke-color", "#FFFFFF")
+                put("circle-stroke-opacity", 0.0)
+            })
+        })
+        layers.put(JSONObject().apply {
             put("id", MapStyleBuilder.LAYER_DESTINATION_CIRCLE)
             put("type", "circle")
             put("source", MapStyleBuilder.SOURCE_DESTINATION)
@@ -313,7 +326,15 @@ internal object MapStyleOverlayLayers {
                         .put(JSONArray().put("get").put("icon"))
                         .put(MapStyleBuilder.IMAGE_USER_ARROW)
                 )
-                put("icon-size", 0.92)
+                put(
+                    "icon-size",
+                    JSONArray()
+                        .put("interpolate").put(JSONArray().put("linear")).put(JSONArray().put("zoom"))
+                        .put(10).put(0.62)
+                        .put(14).put(0.85)
+                        .put(17).put(1.02)
+                        .put(19).put(1.15)
+                )
                 put("icon-rotate", JSONArray().put("get").put("bearing"))
                 put("icon-rotation-alignment", "map")
                 put("icon-pitch-alignment", "map")

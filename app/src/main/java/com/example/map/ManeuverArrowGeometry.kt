@@ -10,17 +10,21 @@ import com.example.navigation.ValhallaResponseParser
 data class ManeuverArrowData(
     val points: List<LatLon>,
     val tip: LatLon,
-    val tipBearingDegrees: Float
+    val tipBearingDegrees: Float,
+    val laneAlignedVariant: ManeuverArrowData? = null
 )
 
 /**
- * V1: Pure Kotlin geometry builder for the crisp white-with-dark-outline maneuver arrow rendered
- * directly on the map around the upcoming turn or highway exit (40 m before to 25 m after).
+ * V1 / P3: Pure Kotlin geometry builder for the crisp white-with-dark-outline maneuver arrow
+ * rendered directly on the map around the upcoming turn or highway exit (40 m before to 25 m after).
  *
  * Visibility rules:
  * - Active ONLY in [TravelMode.DRIVE] and [TravelMode.BIKE] (never [TravelMode.WALK]).
  * - Shown only when upcoming maneuver is within 500 m (city) or 1000 m (highway).
  * - Hidden once passed (`snappedShapeIndex >= maneuver.beginShapeIndex`) or for non-turn maneuvers.
+ * - P3: When the lane overlay is visible (`zoom >= LANE_OVERLAY_MIN_ZOOM`), offsets the approach
+ *   into the display lane (starting at the displayed marker when inside the approach window) and
+ *   the outgoing leg into the outgoing lane with a short round join at the pivot.
  */
 object ManeuverArrowGeometry {
 
@@ -35,7 +39,10 @@ object ManeuverArrowGeometry {
         snappedShapeIndex: Int,
         distanceToNextManeuverMeters: Double,
         travelMode: TravelMode,
-        focusManeuverIndex: Int = -1
+        focusManeuverIndex: Int = -1,
+        laneOverlay: LaneOverlayData? = null,
+        isLaneOverlayVisible: Boolean = false,
+        markerRouteProgressMeters: Double? = null
     ): ManeuverArrowData? {
         if (travelMode == TravelMode.WALK) return null
         if (route == null || route.shape.size < 2) return null
@@ -77,10 +84,40 @@ object ManeuverArrowGeometry {
         val tip = combined.last()
         val prev = combined[combined.lastIndex - 1]
         val bearing = ValhallaResponseParser.bearingDegrees(prev, tip).toFloat()
+
+        val matchingOverlay = laneOverlay?.takeIf {
+            it.maneuverIndex == maneuver.index && it.displayLaneIndex >= 0
+        }
+        val laneAligned = if (matchingOverlay != null) {
+            val pivotProgress = matchingOverlay.pivotProgressMeters
+            val approachMeters = when {
+                markerRouteProgressMeters != null && markerRouteProgressMeters < pivotProgress -> {
+                    val distToPivot = pivotProgress - markerRouteProgressMeters
+                    if (distToPivot <= BEFORE_MANEUVER_METERS) distToPivot.coerceAtLeast(2.0) else BEFORE_MANEUVER_METERS
+                }
+                distanceToNextManeuverMeters in 2.0..BEFORE_MANEUVER_METERS -> distanceToNextManeuverMeters
+                else -> BEFORE_MANEUVER_METERS
+            }
+            val laneBeforePts = collectDistancePointsBackward(route.shape, pivotIdx, approachMeters)
+            LaneAlignedArrowHelper.buildLaneAlignedArrow(
+                route = route,
+                pivotIdx = pivotIdx,
+                beforePts = laneBeforePts,
+                afterPts = afterPts,
+                overlay = matchingOverlay
+            )
+        } else {
+            null
+        }
+
+        if (isLaneOverlayVisible && laneAligned != null) {
+            return laneAligned
+        }
         return ManeuverArrowData(
             points = combined,
             tip = tip,
-            tipBearingDegrees = bearing
+            tipBearingDegrees = bearing,
+            laneAlignedVariant = laneAligned
         )
     }
 

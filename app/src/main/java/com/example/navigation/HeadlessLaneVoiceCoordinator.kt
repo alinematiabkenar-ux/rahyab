@@ -113,7 +113,7 @@ class HeadlessLaneVoiceCoordinator(
                 isRerouting = enriched.isRerouting
             )
         } else AssumedLane.UNKNOWN
-        return HeadlessFocusResult(enriched, tfDecision)
+        return HeadlessFocusResult(enriched.copy(assumedLane = currentAssumedLane), tfDecision)
     }
 
     fun dispatchVoiceForStep(
