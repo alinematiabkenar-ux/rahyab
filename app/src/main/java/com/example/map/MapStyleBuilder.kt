@@ -175,13 +175,15 @@ object MapStyleBuilder {
                 )
                 MapStyleProtomapsGeometry.addProtomapsBaseLandAndWaterLayers(layers, sourceId, palette, effectiveMode)
             }
-            // M5: Terrain shaded relief hillshade sits over landuse/water and UNDER roads & labels
-            if (effectiveMode == MapDisplayMode.TERRAIN && reliefPacks.isNotEmpty()) {
+            // M5/S4: Shaded relief hillshade sits over landuse/water/satellite and UNDER roads & labels.
+            // Included (initially hidden) in CITY & SATELLITE when relief packs are installed so toggling Relief shading never reloads the style.
+            if (reliefPacks.isNotEmpty() && effectiveMode != MapDisplayMode.DRIVE_SIMPLE) {
                 MapStyleRasterOverlayHelper.addTerrainReliefSourcesAndLayers(
                     sources = sources,
                     layers = layers,
                     reliefPacks = reliefPacks,
-                    isNightMode = isNightMode
+                    isNightMode = isNightMode,
+                    initiallyVisible = effectiveMode == MapDisplayMode.TERRAIN
                 )
             }
             for (sourceId in sourceIds) {

@@ -27,5 +27,8 @@ enum class MapDisplayMode(val code: String) {
  */
 data class MapModePackBadge(
     val needsDownload: Boolean = false,
-    val estimatedSizeLabel: String = ""
+    val estimatedSizeLabel: String = "",
+    val packId: String? = null,
+    val isDownloading: Boolean = false,
+    val downloadProgress: Float = 0f
 )

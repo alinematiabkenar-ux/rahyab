@@ -262,7 +262,7 @@ class CarMapSurfaceRenderer(
         s.launch {
             app.preferencesRepository.settingsFlow.collectLatest { settings ->
                 val cameraChanged = settings.carMapView != currentSettings.carMapView || settings.is3DView != currentSettings.is3DView
-                currentSettings = settings; reloadMapStyleIfNeeded(force = false); updatePositionAndRoutes(updatePuck = false); updateExtraLayers(); refreshSpeedOverlay()
+                currentSettings = settings; reloadMapStyleIfNeeded(force = false); com.example.map.MapDetailsLayerController.applyVisibilityToStyle(loadedStyle, settings.carMapDisplayMode, settings.carMapDetails, isMapTilted = false); updatePositionAndRoutes(updatePuck = false); updateExtraLayers(); refreshSpeedOverlay()
                 if (cameraChanged && isFollowing) followCurrentLocation(forceImmediate = true)
             }
         }
@@ -307,7 +307,7 @@ class CarMapSurfaceRenderer(
         lastLoadedStyleJson = styleJson; loadedStyle = null; laneLayersReady = false
         map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
             laneLayersReady = CarMapStyleHelper.registerAllCarStyleImages(carContext, style, isDarkMode)
-            loadedStyle = style
+            loadedStyle = style; com.example.map.MapDetailsLayerController.applyVisibilityToStyle(style, currentSettings.carMapDisplayMode, currentSettings.carMapDetails, isMapTilted = false)
             updatePositionAndRoutes(updatePuck = true); updateExtraLayers(); followCurrentLocation(forceImmediate = true)
         }
     }

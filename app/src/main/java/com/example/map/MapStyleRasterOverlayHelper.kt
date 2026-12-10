@@ -46,7 +46,8 @@ internal object MapStyleRasterOverlayHelper {
         sources: JSONObject,
         layers: JSONArray,
         reliefPacks: List<InstalledImageryPack>,
-        isNightMode: Boolean
+        isNightMode: Boolean,
+        initiallyVisible: Boolean = true
     ) {
         val opacity = if (isNightMode) TERRAIN_HILLSHADE_OPACITY_NIGHT else TERRAIN_HILLSHADE_OPACITY_DAY
         for (pack in reliefPacks) {
@@ -56,6 +57,9 @@ internal object MapStyleRasterOverlayHelper {
                 put("id", "${sourceId}_hillshade")
                 put("type", "raster")
                 put("source", sourceId)
+                if (!initiallyVisible) {
+                    put("layout", JSONObject().put("visibility", "none"))
+                }
                 put("paint", JSONObject().apply {
                     put("raster-opacity", opacity)
                     put("raster-resampling", "linear")

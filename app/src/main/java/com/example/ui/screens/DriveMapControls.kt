@@ -166,14 +166,16 @@ internal fun DriveControlRail(
             onClick = onStartVoiceCommand, testTag = "drive_voice_command_mic_button", tint = MaterialTheme.colorScheme.primary
         )
 
-        // Map display mode layers picker button
-        SmallCockpitButton(
-            icon = Icons.Filled.Layers,
-            contentDescription = strings.mapLayersButtonDesc,
-            onClick = onOpenMapLayers,
-            highlight = settings.mapDisplayMode != com.example.map.MapDisplayMode.CITY,
-            testTag = "map_layers_button"
-        )
+        // Map display mode layers picker button (right control column during active navigation; top-right under search bar in browse mode)
+        if (navState.isNavigating) {
+            SmallCockpitButton(
+                icon = Icons.Filled.Layers,
+                contentDescription = strings.mapLayersButtonDesc,
+                onClick = onOpenMapLayers,
+                highlight = settings.mapDisplayMode != com.example.map.MapDisplayMode.CITY,
+                testTag = "map_layers_button"
+            )
+        }
 
         // 3D / 2D camera toggle
         Surface(

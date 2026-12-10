@@ -161,6 +161,8 @@ class UserPreferencesRepository(private val context: Context) {
                 themeMode = MapThemeMode.entries.find { it.code == prefs[Keys.THEME_MODE] } ?: MapThemeMode.AUTO,
                 mapDisplayMode = MapDisplayMode.fromCode(prefs[KEY_MAP_DISPLAY_MODE], MapDisplayMode.CITY),
                 carMapDisplayMode = MapDisplayMode.fromCode(prefs[KEY_CAR_MAP_DISPLAY_MODE], MapDisplayMode.DRIVE_SIMPLE),
+                mapDetails = com.example.map.MapDetailsPreferencesHelper.readPhoneDetails(prefs),
+                carMapDetails = com.example.map.MapDetailsPreferencesHelper.readCarDetails(prefs),
                 carMapView = CarMapView.fromCode(prefs[KEY_CAR_MAP_VIEW]),
                 voiceGuidanceEnabled = prefs[Keys.VOICE_ENABLED] ?: true,
                 speedWarningAudioEnabled = prefs[Keys.SPEED_AUDIO_ENABLED] ?: true,
@@ -251,6 +253,12 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setThemeMode(mode: MapThemeMode) { context.rahYabDataStore.edit { it[Keys.THEME_MODE] = mode.code } }
     suspend fun setMapDisplayMode(mode: MapDisplayMode) { context.rahYabDataStore.edit { it[KEY_MAP_DISPLAY_MODE] = mode.code } }
     suspend fun setCarMapDisplayMode(mode: MapDisplayMode) { context.rahYabDataStore.edit { it[KEY_CAR_MAP_DISPLAY_MODE] = mode.code } }
+    suspend fun setMapDetail(toggle: com.example.map.MapDetailToggle, enabled: Boolean) {
+        context.rahYabDataStore.edit { com.example.map.MapDetailsPreferencesHelper.writeToggle(it, isCar = false, toggle = toggle, enabled = enabled) }
+    }
+    suspend fun setCarMapDetail(toggle: com.example.map.MapDetailToggle, enabled: Boolean) {
+        context.rahYabDataStore.edit { com.example.map.MapDetailsPreferencesHelper.writeToggle(it, isCar = true, toggle = toggle, enabled = enabled) }
+    }
     suspend fun setCarMapView(view: CarMapView) { context.rahYabDataStore.edit { it[KEY_CAR_MAP_VIEW] = view.code } }
     suspend fun setVoiceGuidanceEnabled(enabled: Boolean) { context.rahYabDataStore.edit { it[Keys.VOICE_ENABLED] = enabled } }
     suspend fun setSpeedWarningAudioEnabled(enabled: Boolean) { context.rahYabDataStore.edit { it[Keys.SPEED_AUDIO_ENABLED] = enabled } }

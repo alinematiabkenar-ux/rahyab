@@ -154,13 +154,30 @@ internal fun DriveNextBatchOverlays(
         }
 
         if (showMapModesSheet) {
-            val badges = androidx.compose.runtime.remember(installedImagery, imageryTick, settings.language) {
+            val imageryDownloads by viewModel.imageryDownloadStates.collectAsStateWithLifecycle()
+            val packsTick by viewModel.packsChangedTick.collectAsStateWithLifecycle()
+            val installedPmtiles = androidx.compose.runtime.remember(packsTick) { viewModel.getInstalledPmtilesFiles() }
+            val isNightMode = viewModel.resolveEffectiveNightMode(settings, gpsFix)
+            val badges = androidx.compose.runtime.remember(installedImagery, imageryTick, imageryDownloads, settings.language) {
                 viewModel.computeModeBadges()
             }
+            val reliefBadge = androidx.compose.runtime.remember(installedImagery, imageryTick, imageryDownloads, settings.language) {
+                viewModel.getReliefBadge()
+            }
+            val center = viewModel.getCurrentViewportCenter()
             com.example.ui.components.MapDisplayModeSheet(
                 selectedMode = settings.mapDisplayMode,
+                mapDetails = settings.mapDetails,
                 badges = badges,
-                onSelectMode = { viewModel.setMapDisplayMode(it) },
+                reliefBadge = reliefBadge,
+                isNightMode = isNightMode,
+                installedPmtiles = installedPmtiles,
+                installedImageryPacks = installedImagery,
+                useDevOnlineBasemap = settings.devOnlineOregonMode,
+                centerLat = center.lat,
+                centerLon = center.lon,
+                onSelectMode = { viewModel.selectMapModeOrStartDownload(it) },
+                onToggleDetail = { viewModel.toggleMapDetail(it) },
                 onDismiss = { viewModel.dismissMapModesSheet() }
             )
         }

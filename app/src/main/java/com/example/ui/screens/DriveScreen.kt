@@ -101,7 +101,7 @@ fun DriveScreen(
     val weatherAlerts by viewModel.activeWeatherAlerts.collectAsStateWithLifecycle()
     val parkedCar by viewModel.parkedCar.collectAsStateWithLifecycle()
     val destParkingSpots by viewModel.destinationParkingOptions.collectAsStateWithLifecycle()
-    val installedImagery by viewModel.installedImageryPacks.collectAsStateWithLifecycle(); val terrainSummits by viewModel.terrainSummits.collectAsStateWithLifecycle()
+    val installedImagery by viewModel.installedImageryPacks.collectAsStateWithLifecycle(); val terrainSummits by viewModel.terrainSummits.collectAsStateWithLifecycle(); val viewportRoadAlerts by viewModel.viewportRoadAlerts.collectAsStateWithLifecycle()
     val isSimulationActive = navState.isSimulatingDrive || settings.simulateDriveEnabled
 
     val isNightMode = viewModel.resolveEffectiveNightMode(settings, gpsFix)
@@ -190,7 +190,7 @@ fun DriveScreen(
                     } != false),
             laneHighlightEnabled = settings.laneHighlightOnMapEnabled, laneHighlightColorHex = settings.laneHighlightColor.hex,
             laneConfidence = navState.laneConfidence,
-            destinationParkingSpots = destParkingSpots, show3DBuildings = settings.show3DBuildings,
+            destinationParkingSpots = destParkingSpots, show3DBuildings = settings.show3DBuildings, mapDetails = settings.mapDetails, viewportRoadAlerts = viewportRoadAlerts,
             positionMarkerStyle = settings.positionMarkerStyle, hasArrived = navState.hasArrived,
             isGpsPoor = !navState.isSimulatingDrive && (navState.isGpsSignalLost || (gpsFix?.accuracyMeters ?: 0f) > 35f || gpsFix == null),
             cameraCommand = cameraCmd,
@@ -249,7 +249,7 @@ fun DriveScreen(
                 isApiKeyConfigured = viewModel.isGoogleMapsKeyConfigured(),
                 isLiveGroundingAvailable = true, groundingState = mapsGroundingState
             ),
-            onSearchGoogleMapsOnline = { viewModel.searchGoogleMapsLive(searchQuery) },
+            onSearchGoogleMapsOnline = { viewModel.searchGoogleMapsLive(searchQuery) }, onOpenMapLayers = { viewModel.openMapModesSheet() },
             modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 10.dp)
                 .onGloballyPositioned { topOverlayBottomPx = (it.positionInRoot().y + it.size.height).toInt() }

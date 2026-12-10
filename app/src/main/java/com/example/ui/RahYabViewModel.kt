@@ -245,12 +245,19 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     val imageryViewportStatus: StateFlow<com.example.data.packs.ImageryViewportStatus> = _imageryViewportStatus.asStateFlow()
     internal val _terrainSummits = MutableStateFlow<List<com.example.data.packs.GnisSummitPoint>>(emptyList())
     val terrainSummits: StateFlow<List<com.example.data.packs.GnisSummitPoint>> = _terrainSummits.asStateFlow()
+    internal val _viewportRoadAlerts = MutableStateFlow<List<RoadHazardPoint>>(emptyList())
+    val viewportRoadAlerts: StateFlow<List<RoadHazardPoint>> = _viewportRoadAlerts.asStateFlow()
     internal var lastViewportLat: Double = EUGENE_OR_LAT
     internal var lastViewportLon: Double = EUGENE_OR_LON
     internal var lastViewportZoom: Double = 14.0
     internal var lastSummitQueryLat: Double? = null
     internal var lastSummitQueryLon: Double? = null
     internal var summitQueryJob: Job? = null
+    internal var lastRoadAlertQueryLat: Double? = null
+    internal var lastRoadAlertQueryLon: Double? = null
+    internal var roadAlertQueryJob: Job? = null
+    internal var pendingSelectModeAfterPackId: Pair<String, com.example.map.MapDisplayMode>? = null
+    internal var pendingEnableReliefAfterPackId: String? = null
 
     fun requestOpenMapsTab() {
         _openMapsTabEvent.value = System.currentTimeMillis()
@@ -486,14 +493,26 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { prefs.setMapDisplayMode(mode) }
         onMapViewportChangedImpl(lastViewportLat, lastViewportLon, lastViewportZoom)
     }
+    fun selectMapModeOrStartDownload(mode: com.example.map.MapDisplayMode) = selectMapModeOrStartDownloadImpl(mode)
+    fun toggleMapDetail(toggle: com.example.map.MapDetailToggle) = toggleMapDetailImpl(toggle)
+    fun setMapDetail(toggle: com.example.map.MapDetailToggle, enabled: Boolean) {
+        viewModelScope.launch { prefs.setMapDetail(toggle, enabled) }
+        if (toggle == com.example.map.MapDetailToggle.ROAD_ALERTS) {
+            onMapViewportChangedImpl(lastViewportLat, lastViewportLon, lastViewportZoom)
+        }
+    }
     fun setCarMapDisplayMode(mode: com.example.map.MapDisplayMode) { viewModelScope.launch { prefs.setCarMapDisplayMode(mode) } }
+    fun setCarMapDetail(toggle: com.example.map.MapDetailToggle, enabled: Boolean) { viewModelScope.launch { prefs.setCarMapDetail(toggle, enabled) } }
     fun onMapViewportChanged(lat: Double, lon: Double, zoom: Double) = onMapViewportChangedImpl(lat, lon, zoom)
+    fun getCurrentViewportCenter(): LatLon = LatLon(lastViewportLat, lastViewportLon)
     fun refreshImageryManifest() = refreshImageryManifestImpl()
     fun downloadImageryPack(entry: com.example.data.packs.ImageryPackEntry) = downloadImageryPackImpl(entry)
     fun pauseImageryDownload(packId: String) = pauseImageryDownloadImpl(packId)
     fun deleteImageryPack(entry: com.example.data.packs.ImageryPackEntry) = deleteImageryPackImpl(entry)
     fun getImageryCatalog() = getImageryCatalogForInstalledStates()
     fun computeModeBadges() = computeModeBadgesImpl()
+    fun hasAnyInstalledReliefPack(): Boolean = imageryPackManager.installedImageryPacks.value.any { it.entry.kind == com.example.data.packs.ImageryPackKind.RELIEF }
+    fun getReliefBadge(): com.example.map.MapModePackBadge = computeReliefDetailBadgeImpl()
     fun setCarMapView(view: com.example.car.CarMapView) { viewModelScope.launch { prefs.setCarMapView(view) } }
     fun setVoiceEnabled(enabled: Boolean) { viewModelScope.launch { prefs.setVoiceGuidanceEnabled(enabled) } }
     fun setSpeedAudioEnabled(enabled: Boolean) { viewModelScope.launch { prefs.setSpeedWarningAudioEnabled(enabled) } }

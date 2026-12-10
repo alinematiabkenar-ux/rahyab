@@ -121,6 +121,52 @@ internal object MapStyleProtomapsPlaceLabels {
             })
         })
 
+        // 2b. S4 Transit stations & stops (visibility controlled by Transit detail toggle)
+        layers.put(JSONObject().apply {
+            put("id", "${sourceId}${MapDetailsLayerController.SUFFIX_TRANSIT_STATIONS}")
+            put("type", "symbol")
+            put("source", sourceId)
+            put("source-layer", "pois")
+            put("minzoom", 13)
+            put(
+                "filter",
+                MapStylePaletteAndExprs.kindInFilter(
+                    "train_station", "subway_entrance", "station",
+                    "bus_station", "bus_stop", "tram_stop", "ferry_terminal", "light_rail"
+                )
+            )
+            put("layout", JSONObject().apply {
+                put("visibility", "none")
+                put("text-field", localizedName)
+                put("text-font", JSONArray().put(MapStyleBuilder.FONT_MEDIUM))
+                put("text-size", 11.0 * textScale)
+                put("text-max-width", 8)
+                put("text-padding", 4)
+            })
+            put("paint", JSONObject().apply {
+                put("text-color", "#0EA5E9")
+                put("text-halo-color", palette.labelHalo)
+                put("text-halo-width", haloWidth)
+            })
+        })
+
+        // 2c. S4 Parking POIs (visibility controlled by Parking detail toggle)
+        layers.put(JSONObject().apply {
+            put("id", "${sourceId}${MapDetailsLayerController.SUFFIX_DETAIL_PARKING_POIS}")
+            put("type", "symbol")
+            put("source", sourceId)
+            put("source-layer", "pois")
+            put("minzoom", 14)
+            put("filter", MapStylePaletteAndExprs.kindEqFilter("parking"))
+            put("layout", JSONObject().apply {
+                put("visibility", "none")
+                put("icon-image", MapStyleBuilder.IMAGE_POI_PARKING)
+                put("icon-size", 0.72)
+                put("icon-allow-overlap", false)
+                put("icon-padding", 4)
+            })
+        })
+
         // 3. Terrain peaks from Protomaps pois (kind == peak)
         if (isTerrain) {
             layers.put(JSONObject().apply {

@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LocalCafe
 import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.LocalHospital
@@ -107,6 +108,7 @@ internal fun DriveTopOverlay(
     onReportWrongExit: () -> Unit = {},
     googleMapsSearchState: GoogleMapsSearchUiState = GoogleMapsSearchUiState(),
     onSearchGoogleMapsOnline: () -> Unit = {},
+    onOpenMapLayers: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -305,52 +307,68 @@ internal fun DriveTopOverlay(
                 }
             }
 
-            // Free-drive status badges row
+            // Free-drive status badges row + top-right floating Layers button directly under search bar
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
             ) {
-                if (settings.simulateDriveEnabled) {
-                    SimulationModeBadge(label = strings.simulationModeBadge)
-                }
-                if (settings.showTrafficLights && aheadTrafficLightMeters != null && !isSearchExpanded) {
-                    TrafficLightAheadPill(
-                        distanceMeters = aheadTrafficLightMeters,
-                        unit = settings.distanceUnit,
-                        language = language,
-                        contentDescription = strings.trafficLightAheadLabel
-                    )
-                }
-                if (settings.devOnlineOregonMode && installedPmtilesCount == 0) {
-                    Surface(shape = RoundedCornerShape(12.dp), color = AlertAmber, shadowElevation = 4.dp, modifier = Modifier.testTag("dev_online_badge")) {
-                        Text(strings.devOnlineBadge, color = Color(0xFF0F172A), fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (settings.simulateDriveEnabled) {
+                        SimulationModeBadge(label = strings.simulationModeBadge)
                     }
-                } else if (installedPmtilesCount > 0) {
-                    Surface(shape = RoundedCornerShape(12.dp), color = CockpitMidnight.copy(alpha = 0.86f), border = BorderStroke(1.dp, CyanBeacon.copy(alpha = 0.5f))) {
-                        Text(
-                            text = "${strings.offlineReadyBadge} • ${BilingualFormatter.formatNumber(installedPmtilesCount, language)}",
-                            color = CyanBeacon, fontWeight = FontWeight.SemiBold, fontSize = 11.sp,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    if (settings.showTrafficLights && aheadTrafficLightMeters != null && !isSearchExpanded) {
+                        TrafficLightAheadPill(
+                            distanceMeters = aheadTrafficLightMeters,
+                            unit = settings.distanceUnit,
+                            language = language,
+                            contentDescription = strings.trafficLightAheadLabel
                         )
                     }
-                }
-                if (!hasLocationPermission) {
-                    Surface(shape = RoundedCornerShape(12.dp), color = AlertRed, modifier = Modifier.clickable(onClick = onRequestLocationPermission).testTag("grant_gps_chip")) {
-                        Text(strings.grantLocationPermission, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
-                    }
-                } else if (gpsFix == null && !settings.simulateDriveEnabled) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = CockpitMidnight.copy(alpha = 0.90f),
-                        border = BorderStroke(1.dp, CyanBeacon.copy(alpha = 0.55f)),
-                        shadowElevation = 4.dp,
-                        modifier = Modifier.testTag("finding_location_pill")
-                    ) {
-                        Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp, color = CyanBeacon)
-                            Text(strings.gpsWaiting, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
+                    if (settings.devOnlineOregonMode && installedPmtilesCount == 0) {
+                        Surface(shape = RoundedCornerShape(12.dp), color = AlertAmber, shadowElevation = 4.dp, modifier = Modifier.testTag("dev_online_badge")) {
+                            Text(strings.devOnlineBadge, color = Color(0xFF0F172A), fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                        }
+                    } else if (installedPmtilesCount > 0) {
+                        Surface(shape = RoundedCornerShape(12.dp), color = CockpitMidnight.copy(alpha = 0.86f), border = BorderStroke(1.dp, CyanBeacon.copy(alpha = 0.5f))) {
+                            Text(
+                                text = "${strings.offlineReadyBadge} • ${BilingualFormatter.formatNumber(installedPmtilesCount, language)}",
+                                color = CyanBeacon, fontWeight = FontWeight.SemiBold, fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
                         }
                     }
+                    if (!hasLocationPermission) {
+                        Surface(shape = RoundedCornerShape(12.dp), color = AlertRed, modifier = Modifier.clickable(onClick = onRequestLocationPermission).testTag("grant_gps_chip")) {
+                            Text(strings.grantLocationPermission, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                        }
+                    } else if (gpsFix == null && !settings.simulateDriveEnabled) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = CockpitMidnight.copy(alpha = 0.90f),
+                            border = BorderStroke(1.dp, CyanBeacon.copy(alpha = 0.55f)),
+                            shadowElevation = 4.dp,
+                            modifier = Modifier.testTag("finding_location_pill")
+                        ) {
+                            Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp, color = CyanBeacon)
+                                Text(strings.gpsWaiting, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+                if (!isSearchExpanded) {
+                    SmallCockpitButton(
+                        icon = Icons.Filled.Layers,
+                        contentDescription = strings.mapLayersButtonDesc,
+                        onClick = onOpenMapLayers,
+                        highlight = settings.mapDisplayMode != com.example.map.MapDisplayMode.CITY,
+                        testTag = "map_layers_button"
+                    )
                 }
             }
 

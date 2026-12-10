@@ -384,6 +384,7 @@ class CarNavigationScreen(
             .addAction(stopAction)
             .addAction(voiceAction)
             .addAction(closureAction)
+            .addAction(CarMapTypeCycler.buildMapTypeAction(carContext, app, settings, scope))
             .build()
 
         val templateBuilder = NavigationTemplate.Builder()

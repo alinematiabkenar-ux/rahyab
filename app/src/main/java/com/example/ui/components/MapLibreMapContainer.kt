@@ -115,6 +115,8 @@ fun MapLibreMapContainer(
     laneConfidence: com.example.navigation.LaneConfidence = com.example.navigation.LaneConfidence.HIGH,
     destinationParkingSpots: List<com.example.navigation.DestinationParkingOption> = emptyList(),
     show3DBuildings: Boolean = true,
+    mapDetails: com.example.map.MapDetailsState = com.example.map.MapDetailsState.PHONE_DEFAULT,
+    viewportRoadAlerts: List<RoadHazardPoint> = emptyList(),
     positionMarkerStyle: String = "arrow",
     isGpsPoor: Boolean = false,
     hasArrived: Boolean = false,
@@ -239,19 +241,22 @@ fun MapLibreMapContainer(
         }
     }
 
-    // 0. 3D BUILDINGS VISIBILITY + AUTOMATIC FPS FALLBACK
-    val shouldShow3DBuildings = show3DBuildings && isMapTilted && !autoReduced3DForPerformance
-    LaunchedEffect(loadedStyle, shouldShow3DBuildings) {
-        val style = loadedStyle ?: return@LaunchedEffect
-        if (!style.isFullyLoaded) return@LaunchedEffect
-        val visValue = if (shouldShow3DBuildings) Property.VISIBLE else Property.NONE
-        runCatching {
-            style.layers.forEach { layer ->
-                if (layer.id.endsWith(MapStyleBuilder.LAYER_BUILDINGS_3D_SUFFIX)) {
-                    layer.setProperties(PropertyFactory.visibility(visValue))
-                }
-            }
-        }
+    // 0. S4 MAP DETAILS VISIBILITY-ONLY ENGINE (zero full style reloads) + 3D BUILDINGS FPS FALLBACK
+    val effectiveMapDetails = remember(mapDetails, show3DBuildings) {
+        mapDetails.copy(buildings3d = mapDetails.buildings3d && show3DBuildings)
+    }
+    val shouldShow3DBuildings = effectiveMapDetails.buildings3d &&
+        displayMode != com.example.map.MapDisplayMode.DRIVE_SIMPLE &&
+        isMapTilted &&
+        !autoReduced3DForPerformance
+    LaunchedEffect(loadedStyle, displayMode, effectiveMapDetails, isMapTilted, autoReduced3DForPerformance) {
+        com.example.map.MapDetailsLayerController.applyVisibilityToStyle(
+            style = loadedStyle,
+            displayMode = displayMode,
+            details = effectiveMapDetails,
+            isMapTilted = isMapTilted,
+            autoReduced3D = autoReduced3DForPerformance
+        )
     }
 
     // Monitor UI frame intervals while 3D buildings are active; automatically reduce detail if FPS drops persistently (< 18 fps)
@@ -579,6 +584,9 @@ fun MapLibreMapContainer(
     LaunchedEffect(loadedStyle, destinationParkingSpots) {
         val style = loadedStyle ?: return@LaunchedEffect
         com.example.map.ParkingOverlayLayerHelper.updateDestinationParkingIcons(style, destinationParkingSpots)
+    }
+    LaunchedEffect(loadedStyle, viewportRoadAlerts) {
+        com.example.map.MapDetailsLayerController.updateRoadAlertsOverlay(loadedStyle, viewportRoadAlerts)
     }
     LaunchedEffect(loadedStyle, displayMode, terrainSummits) {
         val style = loadedStyle ?: return@LaunchedEffect

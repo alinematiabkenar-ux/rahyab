@@ -666,6 +666,27 @@ interface AppStrings {
     val positionMarkerSedan: String
     val positionMarkerSuv: String
     val positionMarkerMotorcycle: String
+    // S1-S7: Map Type / Map Details sheet & Android Auto cycle action
+    val mapSheetSectionType: String
+    val mapSheetSectionDetails: String
+    val mapTypeDefaultLabel: String
+    val mapTypeSatelliteLabel: String
+    val mapTypeTerrainLabel: String
+    val mapTypeSimpleLabel: String
+    val mapTypeDownloadSizeFormat: String
+    val mapDetailBuildings3d: String
+    val mapDetailPlaces: String
+    val mapDetailTransit: String
+    val mapDetailBiking: String
+    val mapDetailRoadAlerts: String
+    val mapDetailParking: String
+    val mapDetailReliefShading: String
+    val mapDetailLabels: String
+    val mapDetailHiddenInSimpleMode: String
+    val mapDetailSelectedState: String
+    val mapDetailOffState: String
+    val carActionMapType: String
+    val carToastMapTypeFormat: String
 }
 
 val LocalAppStrings = compositionLocalOf<AppStrings> { EnglishStrings }

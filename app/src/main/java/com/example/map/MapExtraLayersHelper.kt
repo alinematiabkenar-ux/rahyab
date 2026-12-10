@@ -61,6 +61,7 @@ object MapExtraLayersHelper {
             registerManeuverArrowLayers(style)
             LaneMapLayerHelper.registerLaneOverlayLayers(style)
             ParkingOverlayLayerHelper.registerDestinationParkingLayer(style)
+            MapDetailsLayerController.registerRoadAlertsOverlay(style)
 
             if (style.getSource(SOURCE_SPEED_BUMPS) == null) {
                 style.addSource(GeoJsonSource(SOURCE_SPEED_BUMPS))

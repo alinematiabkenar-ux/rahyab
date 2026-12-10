@@ -122,34 +122,71 @@ internal object MapStyleCityRoadLayers {
                 palette.highway, zoomWidth(6 to 1.5 * roadScale, 12 to 4.8 * roadScale, 16 to 10.0 * roadScale))
         }
 
-        // 5. Railways (gray line + cross ticks at z15+)
-        if (!isSat && !isSimple) {
-            layers.put(JSONObject().apply {
-                put("id", "${sourceId}_railways")
-                put("type", "line")
-                put("source", sourceId)
-                put("source-layer", "roads")
-                put("minzoom", 11)
-                put("filter", MapStylePaletteAndExprs.kindInFilter("rail", "railway", "light_rail", "tram", "subway"))
-                put("paint", JSONObject().apply {
-                    put("line-color", palette.railway)
-                    put("line-width", zoomWidth(11 to 1.0, 15 to 1.8))
-                })
+        // 5. Transit railways (gray line + cross ticks at z15+, controlled by Transit detail toggle)
+        layers.put(JSONObject().apply {
+            put("id", "${sourceId}_railways")
+            put("type", "line")
+            put("source", sourceId)
+            put("source-layer", "roads")
+            put("minzoom", 11)
+            put("filter", MapStylePaletteAndExprs.kindInFilter("rail", "railway", "light_rail", "tram", "subway"))
+            if (isSat || isSimple) put("layout", JSONObject().put("visibility", "none"))
+            put("paint", JSONObject().apply {
+                put("line-color", palette.railway)
+                put("line-width", zoomWidth(11 to 1.2, 15 to 2.2))
             })
-            layers.put(JSONObject().apply {
-                put("id", "${sourceId}_railways_ticks")
-                put("type", "line")
-                put("source", sourceId)
-                put("source-layer", "roads")
-                put("minzoom", 15)
-                put("filter", MapStylePaletteAndExprs.kindInFilter("rail", "railway", "light_rail", "tram", "subway"))
-                put("paint", JSONObject().apply {
-                    put("line-color", palette.railway)
-                    put("line-width", 4.5)
-                    put("line-dasharray", JSONArray().put(0.35).put(2.4))
-                })
+        })
+        layers.put(JSONObject().apply {
+            put("id", "${sourceId}_railways_ticks")
+            put("type", "line")
+            put("source", sourceId)
+            put("source-layer", "roads")
+            put("minzoom", 15)
+            put("filter", MapStylePaletteAndExprs.kindInFilter("rail", "railway", "light_rail", "tram", "subway"))
+            if (isSat || isSimple) put("layout", JSONObject().put("visibility", "none"))
+            put("paint", JSONObject().apply {
+                put("line-color", palette.railway)
+                put("line-width", 4.5)
+                put("line-dasharray", JSONArray().put(0.35).put(2.4))
             })
-        }
+        })
+
+        // 5b. S4 Biking overlay (cycleways in solid green, shared paths in dashed green, z13+, toggled via visibility only)
+        layers.put(JSONObject().apply {
+            put("id", "${sourceId}${MapDetailsLayerController.SUFFIX_BIKING_CYCLEWAYS}")
+            put("type", "line")
+            put("source", sourceId)
+            put("source-layer", "roads")
+            put("minzoom", 13)
+            put("filter", MapStylePaletteAndExprs.kindEqFilter("cycleway"))
+            put("layout", JSONObject().apply {
+                put("visibility", "none")
+                put("line-cap", "round")
+                put("line-join", "round")
+            })
+            put("paint", JSONObject().apply {
+                put("line-color", "#16A34A")
+                put("line-width", zoomWidth(13 to 2.0, 16 to 3.8))
+            })
+        })
+        layers.put(JSONObject().apply {
+            put("id", "${sourceId}${MapDetailsLayerController.SUFFIX_BIKING_SHARED_PATHS}")
+            put("type", "line")
+            put("source", sourceId)
+            put("source-layer", "roads")
+            put("minzoom", 13)
+            put("filter", MapStylePaletteAndExprs.kindInFilter("path", "footway", "bridleway", "track"))
+            put("layout", JSONObject().apply {
+                put("visibility", "none")
+                put("line-cap", "round")
+                put("line-join", "round")
+            })
+            put("paint", JSONObject().apply {
+                put("line-color", "#22C55E")
+                put("line-dasharray", JSONArray().put(2.2).put(1.8))
+                put("line-width", zoomWidth(13 to 1.6, 16 to 3.0))
+            })
+        })
 
         // 6. Bridges (darker casing + fill on top of standard roads and rivers)
         if (!isSat) {

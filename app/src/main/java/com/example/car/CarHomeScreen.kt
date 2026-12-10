@@ -97,6 +97,7 @@ class CarHomeScreen(
                     }
                     .build()
             )
+            .addAction(CarMapTypeCycler.buildMapTypeAction(carContext, app, settings, scope))
             .build()
 
         val builder = NavigationTemplate.Builder()
