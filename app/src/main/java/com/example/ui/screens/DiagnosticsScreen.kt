@@ -115,6 +115,7 @@ fun DiagnosticsScreen(
     val wrongLaneReports by viewModel.wrongLaneReports.collectAsStateWithLifecycle()
     val wrongExitReports by viewModel.wrongExitReports.collectAsStateWithLifecycle()
     val carScreenDiag by com.example.car.CarScreenDiagnosticsStore.state.collectAsStateWithLifecycle()
+    val mapDisplayDiag by com.example.map.MapDisplayDiagnosticsStore.state.collectAsStateWithLifecycle()
     val exitGoreCues by com.example.navigation.ExitGoreCueDiagnosticsStore.records.collectAsStateWithLifecycle()
     val laneVoiceLogs by com.example.navigation.LaneVoiceLogStore.entries.collectAsStateWithLifecycle()
     val candidateRoutes by viewModel.candidateRoutes.collectAsStateWithLifecycle()
@@ -176,6 +177,10 @@ fun DiagnosticsScreen(
         wrongLaneReports,
         wrongExitReports,
         carScreenDiag,
+        mapDisplayDiag,
+        settings.mapDisplayMode,
+        settings.carMapDisplayMode,
+        settings.carFollowsPhoneMapDisplayMode,
         exitGoreCues,
         laneVoiceLogs,
         routingSelfTests,
@@ -206,7 +211,9 @@ fun DiagnosticsScreen(
             carScreenDiag = carScreenDiag,
             routingSelfTests = routingSelfTests,
             distanceUnit = settings.distanceUnit,
-            laneVoiceLogs = laneVoiceLogs
+            laneVoiceLogs = laneVoiceLogs,
+            mapDisplaySettings = settings,
+            mapDisplayDiag = mapDisplayDiag
         )
     }
 
@@ -305,6 +312,16 @@ fun DiagnosticsScreen(
             // 1b. Android Auto Car Screen Diagnostics (A4)
             item {
                 DiagnosticsCarScreenCard(diag = carScreenDiag, strings = strings)
+            }
+
+            // 1c. Map Display Diagnostics (T5)
+            item {
+                DiagnosticsMapDisplayCard(
+                    settings = settings,
+                    diag = mapDisplayDiag,
+                    strings = strings,
+                    language = language
+                )
             }
 
             // 2. Installed Map Packs
@@ -832,7 +849,9 @@ fun formatDiagnosticsReport(
     carScreenDiag: com.example.car.CarScreenDiagnosticsSnapshot = com.example.car.CarScreenDiagnosticsSnapshot(),
     routingSelfTests: Map<String, com.example.navigation.RoutingPackSelfTestResult> = emptyMap(),
     distanceUnit: com.example.i18n.DistanceUnit = com.example.i18n.DistanceUnit.IMPERIAL,
-    laneVoiceLogs: List<com.example.navigation.LaneVoiceLogEntry> = emptyList()
+    laneVoiceLogs: List<com.example.navigation.LaneVoiceLogEntry> = emptyList(),
+    mapDisplaySettings: com.example.data.preferences.UserSettings = com.example.data.preferences.UserSettings(),
+    mapDisplayDiag: com.example.map.MapDisplayDiagnosticsSnapshot = com.example.map.MapDisplayDiagnosticsSnapshot()
 ): String = buildString {
     appendLine("=== ${strings.appName} — ${strings.diagnosticsTitle} ===")
     appendLine()
@@ -842,6 +861,8 @@ fun formatDiagnosticsReport(
     appendLine("${strings.diagPhoneModel}: ${Build.MANUFACTURER} ${Build.MODEL}".trim())
     appendLine()
     appendLine(formatCarScreenDiagnosticsSection(carScreenDiag, strings))
+    appendLine()
+    appendLine(formatMapDisplayDiagnosticsSection(mapDisplaySettings, mapDisplayDiag, strings, language))
     appendLine()
     appendLine("[${strings.diagSectionPacks}]")
     if (installedPacks.isEmpty()) {

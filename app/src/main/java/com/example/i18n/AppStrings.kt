@@ -687,6 +687,23 @@ interface AppStrings {
     val mapDetailOffState: String
     val carActionMapType: String
     val carToastMapTypeFormat: String
+    // T1-T5: Settings Map type section, coverage toasts & Map display diagnostics
+    val settingsMapTypeSectionTitle: String
+    val settingsMapTypePhoneLabel: String
+    val settingsMapTypeCarLabel: String
+    val settingsCarFollowsPhoneMapType: String
+    val carToastSatelliteNotDownloaded: String
+    val carToastTerrainNotDownloaded: String
+    val diagSectionMapDisplay: String
+    val diagMapPhoneMode: String
+    val diagMapCarMode: String
+    val diagMapCarFollowsPhone: String
+    val diagMapEffectivePhone: String
+    val diagMapEffectiveCar: String
+    val diagMapCoveringPacks: String
+    val diagMapLastPhoneReload: String
+    val diagMapLastCarReload: String
+    val diagMapNone: String
 }
 
 val LocalAppStrings = compositionLocalOf<AppStrings> { EnglishStrings }

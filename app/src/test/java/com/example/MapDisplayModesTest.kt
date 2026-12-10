@@ -140,17 +140,27 @@ class MapDisplayModesTest {
             val layers = parseLayers(simpleJson)
             val ids = layers.map { it.getString("id") }
 
-            assertTrue("DRIVE_SIMPLE keeps water & parks", ids.any { it.contains("water") } && ids.any { it.contains("landuse_park") })
+            if (night) {
+                assertTrue("DRIVE_SIMPLE night keeps water", ids.any { it.contains("water") })
+                assertFalse("DRIVE_SIMPLE night omits water outline", ids.any { it.endsWith("_water_outline") })
+                assertFalse("DRIVE_SIMPLE night omits all landuse layers", ids.any { it.contains("_landuse_") })
+            } else {
+                assertTrue("DRIVE_SIMPLE day keeps water & parks", ids.any { it.contains("water") } && ids.any { it.contains("landuse_park") })
+            }
             assertFalse("DRIVE_SIMPLE omits residential/commercial landuse clutter", ids.any { it.contains("landuse_residential") || it.contains("landuse_commercial") })
             assertFalse("DRIVE_SIMPLE omits house numbers", ids.any { it.contains("housenumbers") })
             val poiLayer = layers.first { it.getString("id").endsWith("_label_pois") }
             val poiFilterText = poiLayer.getJSONArray("filter").toString()
-            assertTrue("DRIVE_SIMPLE keeps essential fuel/EV/parking/hospital POIs",
+            assertTrue("DRIVE_SIMPLE keeps essential fuel/EV/parking POIs",
                 poiFilterText.contains("fuel") &&
                     poiFilterText.contains("charging_station") &&
-                    poiFilterText.contains("parking") &&
-                    poiFilterText.contains("hospital")
+                    poiFilterText.contains("parking")
             )
+            if (night) {
+                assertFalse("DRIVE_SIMPLE night excludes hospital POIs", poiFilterText.contains("hospital"))
+            } else {
+                assertTrue("DRIVE_SIMPLE day keeps hospital POIs", poiFilterText.contains("hospital"))
+            }
             assertFalse("DRIVE_SIMPLE excludes restaurant/cafe/hotel/mall from POI filter",
                 poiFilterText.contains("restaurant") || poiFilterText.contains("cafe") || poiFilterText.contains("hotel")
             )

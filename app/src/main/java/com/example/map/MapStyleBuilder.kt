@@ -173,7 +173,7 @@ object MapStyleBuilder {
                         put("url", "pmtiles://file://${pmtilesFile.absolutePath}")
                     }
                 )
-                MapStyleProtomapsGeometry.addProtomapsBaseLandAndWaterLayers(layers, sourceId, palette, effectiveMode)
+                MapStyleProtomapsGeometry.addProtomapsBaseLandAndWaterLayers(layers, sourceId, palette, effectiveMode, isNightMode)
             }
             // M5/S4: Shaded relief hillshade sits over landuse/water/satellite and UNDER roads & labels.
             // Included (initially hidden) in CITY & SATELLITE when relief packs are installed so toggling Relief shading never reloads the style.
@@ -191,7 +191,7 @@ object MapStyleBuilder {
             }
             for (sourceId in sourceIds) {
                 MapStyleProtomapsRoadLabels.addRoadAndNaturalLabels(layers, sourceId, palette, language, isCar, effectiveMode)
-                MapStyleProtomapsPlaceLabels.addPlaceAndPoiLabels(layers, sourceId, palette, language, isCar, effectiveMode)
+                MapStyleProtomapsPlaceLabels.addPlaceAndPoiLabels(layers, sourceId, palette, language, isCar, effectiveMode, isNightMode)
             }
         } else if (useDevOnlineBasemap) {
             val sourceId = "openfreemap_dev"

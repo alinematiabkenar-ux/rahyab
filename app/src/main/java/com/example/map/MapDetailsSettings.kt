@@ -175,4 +175,22 @@ object MapDetailsPreferencesHelper {
             MapDetailToggle.LABELS -> PHONE_LABELS
         }
     }
+
+    val KEY_CAR_FOLLOWS_PHONE_MAP_MODE = booleanPreferencesKey("car_follows_phone_map_mode")
+    val KEY_CAR_MAP_MODE_USER_MODIFIED = booleanPreferencesKey("car_map_mode_user_modified")
+
+    /**
+     * T1 migration: defaults ON (`true`) for new users and existing users who never changed
+     * `carMapDisplayMode`. Existing users who previously saved `carMapDisplayMode` before
+     * `carFollowsPhoneMapDisplayMode` existed get OFF (`false`) so their explicit car choice stays intact.
+     */
+    fun resolveCarFollowsPhoneMapMode(
+        prefs: Preferences,
+        carMapModeKey: Preferences.Key<String>
+    ): Boolean {
+        prefs[KEY_CAR_FOLLOWS_PHONE_MAP_MODE]?.let { return it }
+        val previouslyModifiedCarMode =
+            prefs[KEY_CAR_MAP_MODE_USER_MODIFIED] == true || prefs[carMapModeKey] != null
+        return !previouslyModifiedCarMode
+    }
 }

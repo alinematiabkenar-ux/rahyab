@@ -62,6 +62,13 @@ object CarMapTypeCycler {
         return MapDisplayMode.CITY
     }
 
+    @Volatile
+    var lastCycleToastEpochMs: Long = 0L
+        private set
+
+    fun wasRecentlyToasted(nowMs: Long = System.currentTimeMillis()): Boolean =
+        (nowMs - lastCycleToastEpochMs) in 0L..1500L
+
     fun formatModeToastText(mode: MapDisplayMode, language: AppLanguage): String {
         val str = stringsFor(language)
         return str.carToastMapTypeFormat.format(mapTypeShortLabel(mode, str))
@@ -79,11 +86,16 @@ object CarMapTypeCycler {
             .setTitle(str.carActionMapType)
             .setOnClickListener {
                 val installed = app.imageryPackManager.installedImageryPacks.value
-                val nextMode = nextAvailableMode(settings.carMapDisplayMode, installed)
+                val nextMode = nextAvailableMode(settings.effectiveCarMapDisplayMode, installed)
                 val launchScope = scope ?: CoroutineScope(Dispatchers.IO)
                 launchScope.launch {
-                    app.preferencesRepository.setCarMapDisplayMode(nextMode)
+                    if (settings.carFollowsPhoneMapDisplayMode) {
+                        app.preferencesRepository.setMapDisplayMode(nextMode)
+                    } else {
+                        app.preferencesRepository.setCarMapDisplayMode(nextMode)
+                    }
                 }
+                lastCycleToastEpochMs = System.currentTimeMillis()
                 runCatching {
                     CarToast.makeText(
                         carContext,

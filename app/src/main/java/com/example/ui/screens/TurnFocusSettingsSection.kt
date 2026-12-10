@@ -97,37 +97,6 @@ fun TurnFocusSettingsSection(
                 }
             }
 
-            // M1: Android Auto independent map display mode (defaults to DRIVE_SIMPLE)
-            Spacer(Modifier.height(2.dp))
-            Text(strings.carMapDisplayModeLabel, style = MaterialTheme.typography.labelLarge)
-            val carModes = listOf(
-                listOf(
-                    com.example.map.MapDisplayMode.DRIVE_SIMPLE to strings.mapModeDriveSimpleName,
-                    com.example.map.MapDisplayMode.CITY to strings.mapModeCityName
-                ),
-                listOf(
-                    com.example.map.MapDisplayMode.SATELLITE to strings.mapModeSatelliteName,
-                    com.example.map.MapDisplayMode.TERRAIN to strings.mapModeTerrainName
-                )
-            )
-            carModes.forEach { row ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    row.forEach { (mode, label) ->
-                        FilterChip(
-                            selected = settings.carMapDisplayMode == mode,
-                            onClick = { viewModel.setCarMapDisplayMode(mode) },
-                            label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("car_map_mode_${mode.code}_chip")
-                        )
-                    }
-                }
-            }
-
             HorizontalDivider()
 
             // F7: Turn Focus master toggle

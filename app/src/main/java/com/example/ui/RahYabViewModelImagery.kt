@@ -96,10 +96,23 @@ internal fun RahYabViewModel.selectMapModeOrStartDownloadImpl(mode: MapDisplayMo
             pendingSelectModeAfterPackId = entry.id to mode
             downloadImageryPackImpl(entry)
             observePendingImageryInstall()
-            return
         }
     }
     setMapDisplayMode(mode)
+}
+
+internal fun RahYabViewModel.selectCarMapModeOrStartDownloadImpl(mode: MapDisplayMode) {
+    val badges = computeModeBadgesImpl()
+    val badge = badges[mode]
+    if (badge != null && badge.needsDownload) {
+        val catalog = getImageryCatalogForInstalledStates()
+        val entry = badge.packId?.let { id -> catalog.firstOrNull { it.id == id } }
+            ?: findMatchingImageryEntryForMode(mode, catalog)
+        if (entry != null) {
+            downloadImageryPackImpl(entry)
+        }
+    }
+    setCarMapDisplayMode(mode, showConfirmation = true)
 }
 
 internal fun RahYabViewModel.toggleMapDetailImpl(toggle: MapDetailToggle) {
@@ -135,13 +148,19 @@ private fun RahYabViewModel.observePendingImageryInstall() {
     }
 }
 
-internal fun RahYabViewModel.onMapViewportChangedImpl(lat: Double, lon: Double, zoom: Double) {
+internal fun RahYabViewModel.onMapViewportChangedImpl(
+    lat: Double,
+    lon: Double,
+    zoom: Double,
+    explicitModeOverride: MapDisplayMode? = null
+) {
     lastViewportLat = lat
     lastViewportLon = lon
     lastViewportZoom = zoom
-    recomputeImageryViewportStatusImpl()
+    recomputeImageryViewportStatusImpl(explicitModeOverride)
 
-    if (settings.value.mapDisplayMode == MapDisplayMode.TERRAIN) {
+    val activeMode = explicitModeOverride ?: settings.value.mapDisplayMode
+    if (activeMode == MapDisplayMode.TERRAIN) {
         val movedEnough = lastSummitQueryLat == null ||
             abs(lat - (lastSummitQueryLat ?: 0.0)) > 0.05 ||
             abs(lon - (lastSummitQueryLon ?: 0.0)) > 0.05
@@ -217,12 +236,39 @@ internal fun RahYabViewModel.onMapViewportChangedImpl(lat: Double, lon: Double, 
     }
 }
 
-internal fun RahYabViewModel.recomputeImageryViewportStatusImpl() {
-    val s = settings.value
+internal fun RahYabViewModel.startEffectiveMapModeObserverImpl() {
+    viewModelScope.launch {
+        kotlinx.coroutines.flow.combine(
+            settings,
+            imageryPackManager.installedImageryPacks,
+            navigationState
+        ) { s, _, nav -> s.mapDisplayMode to nav.snappedLocation }
+            .collect { (requestedMode, snappedLoc) ->
+                if (snappedLoc != null) {
+                    lastViewportLat = snappedLoc.lat
+                    lastViewportLon = snappedLoc.lon
+                }
+                recomputeImageryViewportStatusImpl(explicitModeOverride = requestedMode)
+            }
+    }
+}
+
+internal fun RahYabViewModel.recomputeImageryViewportStatusImpl(
+    explicitModeOverride: MapDisplayMode? = null
+) {
+    val activeMode = explicitModeOverride ?: settings.value.mapDisplayMode
     val catalog = getImageryCatalogForInstalledStates()
     val installed = imageryPackManager.installedImageryPacks.value
+    val effective = com.example.map.MapEffectiveModeResolver.resolve(
+        requestedMode = activeMode,
+        centerLat = lastViewportLat,
+        centerLon = lastViewportLon,
+        installedImageryPacks = installed
+    )
+    _effectivePhoneMapMode.value = effective
+    com.example.map.MapDisplayDiagnosticsStore.updatePhoneCoverage(effective)
     _imageryViewportStatus.value = ImageryCoverageResolver.resolveForViewport(
-        displayMode = s.mapDisplayMode,
+        displayMode = activeMode,
         viewLat = lastViewportLat,
         viewLon = lastViewportLon,
         viewZoom = lastViewportZoom,

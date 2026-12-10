@@ -126,7 +126,9 @@ internal fun DriveNextBatchOverlays(
         val bannerKey = "${settings.mapDisplayMode}_${imageryStatus.needsSatelliteFallbackBanner}_${imageryStatus.needsTerrainFallbackBanner}_${imageryStatus.offeredMetroPack?.id}"
         var dismissedBannerKey by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
 
-        if (!navState.isNavigating && dismissedBannerKey != bannerKey) {
+        val showFallbackBanner = dismissedBannerKey != bannerKey &&
+            (!navState.isNavigating || imageryStatus.needsSatelliteFallbackBanner || imageryStatus.needsTerrainFallbackBanner)
+        if (showFallbackBanner) {
             com.example.ui.components.MapImageryFallbackBanner(
                 status = imageryStatus,
                 onOpenMaps = { viewModel.requestOpenMapsTab() },
@@ -134,7 +136,7 @@ internal fun DriveNextBatchOverlays(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(start = 12.dp, end = 12.dp, top = 74.dp)
+                    .padding(start = 12.dp, end = 12.dp, top = if (navState.isNavigating) 172.dp else 74.dp)
             )
         }
 

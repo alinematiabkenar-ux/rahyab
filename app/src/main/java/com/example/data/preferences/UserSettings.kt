@@ -20,6 +20,7 @@ data class UserSettings(
     val themeMode: MapThemeMode = MapThemeMode.AUTO,
     val mapDisplayMode: MapDisplayMode = MapDisplayMode.CITY,
     val carMapDisplayMode: MapDisplayMode = MapDisplayMode.DRIVE_SIMPLE,
+    val carFollowsPhoneMapDisplayMode: Boolean = true,
     val mapDetails: MapDetailsState = MapDetailsState.PHONE_DEFAULT,
     val carMapDetails: MapDetailsState = MapDetailsState.CAR_DEFAULT,
     val carMapView: CarMapView = CarMapView.NORMAL,
@@ -110,6 +111,12 @@ data class UserSettings(
                 ""
             }
         }
+
+    /**
+     * T1: Effective requested map type for the car screen (follows phone when switch is ON).
+     */
+    val effectiveCarMapDisplayMode: MapDisplayMode
+        get() = if (carFollowsPhoneMapDisplayMode) mapDisplayMode else carMapDisplayMode
 
     companion object {
         const val DEFAULT_GITHUB_OWNER = "alinematiabkenar-ux"

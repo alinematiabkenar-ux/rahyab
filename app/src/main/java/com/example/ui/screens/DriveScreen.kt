@@ -101,7 +101,7 @@ fun DriveScreen(
     val weatherAlerts by viewModel.activeWeatherAlerts.collectAsStateWithLifecycle()
     val parkedCar by viewModel.parkedCar.collectAsStateWithLifecycle()
     val destParkingSpots by viewModel.destinationParkingOptions.collectAsStateWithLifecycle()
-    val installedImagery by viewModel.installedImageryPacks.collectAsStateWithLifecycle(); val terrainSummits by viewModel.terrainSummits.collectAsStateWithLifecycle(); val viewportRoadAlerts by viewModel.viewportRoadAlerts.collectAsStateWithLifecycle()
+    val installedImagery by viewModel.installedImageryPacks.collectAsStateWithLifecycle(); val terrainSummits by viewModel.terrainSummits.collectAsStateWithLifecycle(); val viewportRoadAlerts by viewModel.viewportRoadAlerts.collectAsStateWithLifecycle(); val effectivePhoneMode by viewModel.effectivePhoneMapMode.collectAsStateWithLifecycle()
     val isSimulationActive = navState.isSimulatingDrive || settings.simulateDriveEnabled
 
     val isNightMode = viewModel.resolveEffectiveNightMode(settings, gpsFix)
@@ -158,7 +158,7 @@ fun DriveScreen(
     Box(modifier = modifier.fillMaxSize()) {
         // 1. Full-bleed MapLibre Native Vector Map
         MapLibreMapContainer(
-            installedPmtiles = installedPmtiles, isNightMode = isNightMode, displayMode = settings.mapDisplayMode,
+            installedPmtiles = installedPmtiles, isNightMode = isNightMode, displayMode = effectivePhoneMode.effectiveMode,
             installedImageryPacks = installedImagery, terrainSummits = terrainSummits,
             language = language, useDevOnlineBasemap = settings.devOnlineOregonMode, packsChangedTick = packsTick,
             gpsFix = if (navState.isSimulatingDrive) null else gpsFix,

@@ -243,6 +243,17 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     val imageryChangedTick = imageryPackManager.imageryChangedTick
     internal val _imageryViewportStatus = MutableStateFlow(com.example.data.packs.ImageryViewportStatus())
     val imageryViewportStatus: StateFlow<com.example.data.packs.ImageryViewportStatus> = _imageryViewportStatus.asStateFlow()
+    internal val _effectivePhoneMapMode = MutableStateFlow(
+        com.example.map.EffectiveMapModeResult(
+            requestedMode = com.example.map.MapDisplayMode.CITY,
+            effectiveMode = com.example.map.MapDisplayMode.CITY,
+            hasCoveringSatellite = false,
+            hasCoveringRelief = false,
+            coveringPackIds = emptyList(),
+            isUncoveredFallback = false
+        )
+    )
+    val effectivePhoneMapMode: StateFlow<com.example.map.EffectiveMapModeResult> = _effectivePhoneMapMode.asStateFlow()
     internal val _terrainSummits = MutableStateFlow<List<com.example.data.packs.GnisSummitPoint>>(emptyList())
     val terrainSummits: StateFlow<List<com.example.data.packs.GnisSummitPoint>> = _terrainSummits.asStateFlow()
     internal val _viewportRoadAlerts = MutableStateFlow<List<RoadHazardPoint>>(emptyList())
@@ -367,6 +378,7 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     init {
         navigationHub.attachPhoneDelegate(hubDelegate)
         initializeViewModel()
+        startEffectiveMapModeObserverImpl()
     }
 
     // --- LOCATION, CAMERA & PACK INFO ---
@@ -489,11 +501,20 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     fun dismissPersianTtsNotice() = dismissPersianTtsNoticeImpl()
     fun setDistanceUnit(unit: DistanceUnit) { viewModelScope.launch { prefs.setDistanceUnit(unit) } }
     fun setThemeMode(mode: MapThemeMode) { viewModelScope.launch { prefs.setThemeMode(mode) } }
-    fun setMapDisplayMode(mode: com.example.map.MapDisplayMode) {
+    fun setMapDisplayMode(mode: com.example.map.MapDisplayMode, showConfirmation: Boolean = true) {
         viewModelScope.launch { prefs.setMapDisplayMode(mode) }
-        onMapViewportChangedImpl(lastViewportLat, lastViewportLon, lastViewportZoom)
+        if (showConfirmation) {
+            val str = com.example.i18n.stringsFor(settings.value.language)
+            val label = com.example.ui.components.mapTypeShortLabel(mode, str)
+            showSnackbar(str.carToastMapTypeFormat.format(label))
+        }
+        onMapViewportChangedImpl(lastViewportLat, lastViewportLon, lastViewportZoom, explicitModeOverride = mode)
     }
     fun selectMapModeOrStartDownload(mode: com.example.map.MapDisplayMode) = selectMapModeOrStartDownloadImpl(mode)
+    fun selectCarMapModeOrStartDownload(mode: com.example.map.MapDisplayMode) = selectCarMapModeOrStartDownloadImpl(mode)
+    fun setCarFollowsPhoneMapDisplayMode(enabled: Boolean) {
+        viewModelScope.launch { prefs.setCarFollowsPhoneMapDisplayMode(enabled) }
+    }
     fun toggleMapDetail(toggle: com.example.map.MapDetailToggle) = toggleMapDetailImpl(toggle)
     fun setMapDetail(toggle: com.example.map.MapDetailToggle, enabled: Boolean) {
         viewModelScope.launch { prefs.setMapDetail(toggle, enabled) }
@@ -501,7 +522,14 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
             onMapViewportChangedImpl(lastViewportLat, lastViewportLon, lastViewportZoom)
         }
     }
-    fun setCarMapDisplayMode(mode: com.example.map.MapDisplayMode) { viewModelScope.launch { prefs.setCarMapDisplayMode(mode) } }
+    fun setCarMapDisplayMode(mode: com.example.map.MapDisplayMode, showConfirmation: Boolean = false) {
+        viewModelScope.launch { prefs.setCarMapDisplayMode(mode) }
+        if (showConfirmation) {
+            val str = com.example.i18n.stringsFor(settings.value.language)
+            val label = com.example.ui.components.mapTypeShortLabel(mode, str)
+            showSnackbar(str.carToastMapTypeFormat.format(label))
+        }
+    }
     fun setCarMapDetail(toggle: com.example.map.MapDetailToggle, enabled: Boolean) { viewModelScope.launch { prefs.setCarMapDetail(toggle, enabled) } }
     fun onMapViewportChanged(lat: Double, lon: Double, zoom: Double) = onMapViewportChangedImpl(lat, lon, zoom)
     fun getCurrentViewportCenter(): LatLon = LatLon(lastViewportLat, lastViewportLon)

@@ -16,7 +16,8 @@ internal object MapStyleProtomapsGeometry {
         layers: JSONArray,
         sourceId: String,
         palette: MapPalette,
-        displayMode: MapDisplayMode
+        displayMode: MapDisplayMode,
+        isNightMode: Boolean = false
     ) {
         if (displayMode == MapDisplayMode.SATELLITE) return
 
@@ -28,44 +29,48 @@ internal object MapStyleProtomapsGeometry {
             put("paint", JSONObject().put("fill-color", palette.land))
         })
 
+        val isSimpleNight = displayMode == MapDisplayMode.DRIVE_SIMPLE && isNightMode
         if (displayMode == MapDisplayMode.DRIVE_SIMPLE) {
-            addLanduseFill(
-                layers, "${sourceId}_landuse_park", sourceId,
-                MapStylePaletteAndExprs.kindInFilter("park", "national_park", "nature_reserve", "forest", "wood", "garden"),
-                palette.park, 0.50
-            )
+            if (!isSimpleNight) {
+                addLanduseFill(
+                    layers, "${sourceId}_landuse_park", sourceId,
+                    MapStylePaletteAndExprs.kindInFilter("park", "national_park", "nature_reserve", "forest", "wood", "garden"),
+                    palette.park, 0.50
+                )
+            }
         } else {
             val isTerrain = displayMode == MapDisplayMode.TERRAIN
-            val forestOpacity = if (isTerrain) 0.78 else 0.62
+            val nightBoost = if (isNightMode) 0.12 else 0.0
+            val forestOpacity = ((if (isTerrain) 0.78 else 0.62) + nightBoost).coerceAtMost(0.88)
             addLanduseFill(layers, "${sourceId}_landuse_farmland", sourceId,
-                MapStylePaletteAndExprs.kindInFilter("farmland", "farmyard", "orchard", "vineyard"), palette.farmland, 0.65)
+                MapStylePaletteAndExprs.kindInFilter("farmland", "farmyard", "orchard", "vineyard"), palette.farmland, (0.65 + nightBoost).coerceAtMost(0.85))
             addLanduseFill(layers, "${sourceId}_landuse_industrial", sourceId,
-                MapStylePaletteAndExprs.kindInFilter("industrial", "quarry", "military"), palette.industrial, 0.65)
+                MapStylePaletteAndExprs.kindInFilter("industrial", "quarry", "military"), palette.industrial, (0.65 + nightBoost).coerceAtMost(0.85))
             addLanduseFill(layers, "${sourceId}_landuse_commercial", sourceId,
-                MapStylePaletteAndExprs.kindInFilter("commercial", "retail", "residential"), palette.commercial, 0.58)
+                MapStylePaletteAndExprs.kindInFilter("commercial", "retail", "residential"), palette.commercial, (0.58 + nightBoost).coerceAtMost(0.82))
             addLanduseFill(layers, "${sourceId}_landuse_airport", sourceId,
-                MapStylePaletteAndExprs.kindInFilter("aerodrome", "airport", "runway", "taxiway"), palette.airport, 0.72)
+                MapStylePaletteAndExprs.kindInFilter("aerodrome", "airport", "runway", "taxiway"), palette.airport, (0.72 + nightBoost).coerceAtMost(0.88))
             addLanduseFill(layers, "${sourceId}_landuse_education", sourceId,
-                MapStylePaletteAndExprs.kindInFilter("school", "college", "university"), palette.education, 0.72)
+                MapStylePaletteAndExprs.kindInFilter("school", "college", "university"), palette.education, (0.72 + nightBoost).coerceAtMost(0.88))
             addLanduseFill(layers, "${sourceId}_landuse_hospital", sourceId,
-                MapStylePaletteAndExprs.kindInFilter("hospital", "clinic"), palette.hospital, 0.72)
+                MapStylePaletteAndExprs.kindInFilter("hospital", "clinic"), palette.hospital, (0.72 + nightBoost).coerceAtMost(0.88))
             addLanduseFill(layers, "${sourceId}_landuse_cemetery", sourceId,
-                MapStylePaletteAndExprs.kindEqFilter("cemetery"), palette.cemetery, 0.70)
+                MapStylePaletteAndExprs.kindEqFilter("cemetery"), palette.cemetery, (0.70 + nightBoost).coerceAtMost(0.85))
             addLanduseFill(layers, "${sourceId}_landuse_beach", sourceId,
-                MapStylePaletteAndExprs.kindInFilter("beach", "sand"), palette.beach, 0.75)
+                MapStylePaletteAndExprs.kindInFilter("beach", "sand"), palette.beach, (0.75 + nightBoost).coerceAtMost(0.88))
             addLanduseFill(layers, "${sourceId}_landuse_grass", sourceId,
-                MapStylePaletteAndExprs.kindInFilter("grass", "meadow", "scrub"), palette.grass, 0.62)
+                MapStylePaletteAndExprs.kindInFilter("grass", "meadow", "scrub"), palette.grass, (0.62 + nightBoost).coerceAtMost(0.85))
             addLanduseFill(layers, "${sourceId}_landuse_forest", sourceId,
                 MapStylePaletteAndExprs.kindInFilter("forest", "wood"), palette.forest, forestOpacity)
             addLanduseFill(layers, "${sourceId}_landuse_park", sourceId,
-                MapStylePaletteAndExprs.kindInFilter("park", "national_park", "nature_reserve", "garden"), palette.park, 0.68)
+                MapStylePaletteAndExprs.kindInFilter("park", "national_park", "nature_reserve", "garden"), palette.park, (0.68 + nightBoost).coerceAtMost(0.88))
             addLanduseFill(layers, "${sourceId}_landuse_golf", sourceId,
-                MapStylePaletteAndExprs.kindEqFilter("golf_course"), palette.golf, 0.70)
+                MapStylePaletteAndExprs.kindEqFilter("golf_course"), palette.golf, (0.70 + nightBoost).coerceAtMost(0.85))
             addLanduseFill(layers, "${sourceId}_landuse_pitch", sourceId,
-                MapStylePaletteAndExprs.kindInFilter("pitch", "playground", "stadium", "recreation_ground"), palette.pitch, 0.72)
+                MapStylePaletteAndExprs.kindInFilter("pitch", "playground", "stadium", "recreation_ground"), palette.pitch, (0.72 + nightBoost).coerceAtMost(0.88))
         }
 
-        // Water polygons + subtle darker outline
+        // Water polygons + outline (omitted in DRIVE_SIMPLE night for clean dark background)
         layers.put(JSONObject().apply {
             put("id", "${sourceId}_water")
             put("type", "fill")
@@ -73,18 +78,20 @@ internal object MapStyleProtomapsGeometry {
             put("source-layer", "water")
             put("paint", JSONObject().put("fill-color", palette.water))
         })
-        layers.put(JSONObject().apply {
-            put("id", "${sourceId}_water_outline")
-            put("type", "line")
-            put("source", sourceId)
-            put("source-layer", "water")
-            put("minzoom", 10)
-            put("paint", JSONObject().apply {
-                put("line-color", palette.waterOutline)
-                put("line-width", 0.9)
-                put("line-opacity", 0.75)
+        if (!isSimpleNight) {
+            layers.put(JSONObject().apply {
+                put("id", "${sourceId}_water_outline")
+                put("type", "line")
+                put("source", sourceId)
+                put("source-layer", "water")
+                put("minzoom", 10)
+                put("paint", JSONObject().apply {
+                    put("line-color", palette.waterOutline)
+                    put("line-width", if (isNightMode) 1.1 else 0.9)
+                    put("line-opacity", if (isNightMode) 0.85 else 0.75)
+                })
             })
-        })
+        }
 
         // Rivers & streams with width scaling by zoom
         layers.put(JSONObject().apply {

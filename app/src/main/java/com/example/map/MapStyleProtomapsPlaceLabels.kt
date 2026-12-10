@@ -16,7 +16,8 @@ internal object MapStyleProtomapsPlaceLabels {
         palette: MapPalette,
         language: AppLanguage,
         isCar: Boolean = false,
-        displayMode: MapDisplayMode = MapDisplayMode.CITY
+        displayMode: MapDisplayMode = MapDisplayMode.CITY,
+        isNightMode: Boolean = false
     ) {
         val isSimple = displayMode == MapDisplayMode.DRIVE_SIMPLE
         val isSat = displayMode == MapDisplayMode.SATELLITE
@@ -80,11 +81,11 @@ internal object MapStyleProtomapsPlaceLabels {
             })
         }
 
-        // 2. Standard POIs (DRIVE_SIMPLE strictly limits POIs to fuel, EV, parking, hospital)
-        val poiKindsFilter = if (isSimple) {
-            MapStylePaletteAndExprs.kindInFilter("fuel", "charging_station", "parking", "hospital")
-        } else {
-            MapStylePaletteAndExprs.kindInFilter(
+        // 2. Standard POIs (DRIVE_SIMPLE night strictly limits POIs to fuel, EV, parking; day also keeps hospital)
+        val poiKindsFilter = when {
+            isSimple && isNightMode -> MapStylePaletteAndExprs.kindInFilter("fuel", "charging_station", "parking")
+            isSimple -> MapStylePaletteAndExprs.kindInFilter("fuel", "charging_station", "parking", "hospital")
+            else -> MapStylePaletteAndExprs.kindInFilter(
                 "hospital", "clinic", "pharmacy", "fuel", "charging_station",
                 "supermarket", "grocery", "convenience", "school", "university", "college",
                 "parking", "bank", "atm", "restaurant", "fast_food", "cafe",

@@ -76,7 +76,8 @@ class CarMapSurfaceRenderer(
     private var isFollowing: Boolean = true
     private var isDarkMode: Boolean = carContext.isDarkMode
     private var currentSettings: UserSettings = UserSettings()
-    private var lastLoadedStyleJson: String? = null
+    private val carModeHelper = CarMapModeHelper()
+    private var lastCarEffectiveMode: com.example.map.MapDisplayMode = com.example.map.MapDisplayMode.CITY
     private var wasFocusCameraActive: Boolean = false
     private var userPannedDuringFocus: Boolean = false
     private var lastRouteId: String? = null
@@ -262,7 +263,7 @@ class CarMapSurfaceRenderer(
         s.launch {
             app.preferencesRepository.settingsFlow.collectLatest { settings ->
                 val cameraChanged = settings.carMapView != currentSettings.carMapView || settings.is3DView != currentSettings.is3DView
-                currentSettings = settings; reloadMapStyleIfNeeded(force = false); com.example.map.MapDetailsLayerController.applyVisibilityToStyle(loadedStyle, settings.carMapDisplayMode, settings.carMapDetails, isMapTilted = false); updatePositionAndRoutes(updatePuck = false); updateExtraLayers(); refreshSpeedOverlay()
+                currentSettings = settings; reloadMapStyleIfNeeded(force = false); com.example.map.MapDetailsLayerController.applyVisibilityToStyle(loadedStyle, lastCarEffectiveMode, settings.carMapDetails, isMapTilted = false); updatePositionAndRoutes(updatePuck = false); updateExtraLayers(); refreshSpeedOverlay()
                 if (cameraChanged && isFollowing) followCurrentLocation(forceImmediate = true)
             }
         }
@@ -279,6 +280,8 @@ class CarMapSurfaceRenderer(
                     updatePositionAndRoutes(updatePuck = false); refreshSpeedOverlay()
                     val loc = nav.snappedLocation ?: fix?.let { LatLon(it.lat, it.lon) }
                     if (loc != null) {
+                        val reqMode = currentSettings.effectiveCarMapDisplayMode
+                        if (reqMode == com.example.map.MapDisplayMode.SATELLITE || reqMode == com.example.map.MapDisplayMode.TERRAIN) reloadMapStyleIfNeeded(force = false, explicitCenter = loc)
                         val speed = if (nav.isNavigating) nav.currentSpeedMps else (fix?.speedMps ?: 0f)
                         val bearing = if (nav.isNavigating) nav.snappedBearing else heading
                         val fixTs = fix?.timestampMs ?: System.currentTimeMillis()
@@ -295,20 +298,24 @@ class CarMapSurfaceRenderer(
         s.launch { combine(hub.visibleCameras, hub.visibleTrafficLights, hub.visibleSpeedBumps, hub.visibleStopSigns) { _, _, _, _ -> Unit }.collectLatest { updateExtraLayers() } }
     }
 
-    private fun reloadMapStyleIfNeeded(force: Boolean) {
+    private fun reloadMapStyleIfNeeded(force: Boolean, explicitCenter: LatLon? = null) {
         val map = mapLibreMap ?: return
+        val center = explicitCenter ?: map.cameraPosition.target?.let { LatLon(it.latitude, it.longitude) } ?: app.navigationHub.getCurrentReferenceLocation()
+        val pmtiles = app.packManager.getInstalledPmtilesFiles(); val imagery = app.imageryPackManager.installedImageryPacks.value
+        val resolved = carModeHelper.evaluate(currentSettings, center.lat, center.lon, imagery)
+        lastCarEffectiveMode = resolved.effectiveMode
+        carModeHelper.maybeShowToast(carContext, resolved, currentSettings.language)
+        if (!carModeHelper.shouldReloadStyle(resolved.effectiveMode, isDarkMode, currentSettings.language.code, pmtiles, imagery, currentSettings.devOnlineOregonMode, force)) return
         val styleJson = MapStyleBuilder.buildOfflineStyleJson(
-            installedPmtiles = app.packManager.getInstalledPmtilesFiles(), isNightMode = isDarkMode,
-            useDevOnlineBasemap = currentSettings.devOnlineOregonMode, language = currentSettings.language,
-            styleProfile = MapStyleBuilder.StyleProfile.CAR, displayMode = currentSettings.carMapDisplayMode,
-            installedImageryPacks = app.imageryPackManager.installedImageryPacks.value
+            installedPmtiles = pmtiles, isNightMode = isDarkMode, useDevOnlineBasemap = currentSettings.devOnlineOregonMode,
+            language = currentSettings.language, styleProfile = MapStyleBuilder.StyleProfile.CAR, displayMode = resolved.effectiveMode, installedImageryPacks = imagery
         )
-        if (!force && styleJson == lastLoadedStyleJson) return
-        lastLoadedStyleJson = styleJson; loadedStyle = null; laneLayersReady = false
+        loadedStyle = null; laneLayersReady = false
         map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
             laneLayersReady = CarMapStyleHelper.registerAllCarStyleImages(carContext, style, isDarkMode)
-            loadedStyle = style; com.example.map.MapDetailsLayerController.applyVisibilityToStyle(style, currentSettings.carMapDisplayMode, currentSettings.carMapDetails, isMapTilted = false)
-            updatePositionAndRoutes(updatePuck = true); updateExtraLayers(); followCurrentLocation(forceImmediate = true)
+            loadedStyle = style; com.example.map.MapDetailsLayerController.applyVisibilityToStyle(style, resolved.effectiveMode, currentSettings.carMapDetails, isMapTilted = false)
+            com.example.map.MapDisplayDiagnosticsStore.recordCarReload(resolved.effectiveMode)
+            updatePositionAndRoutes(updatePuck = true); updateExtraLayers(); followCurrentLocation(forceImmediate = true); ensureFrameLoopRunning()
         }
     }
 
@@ -432,7 +439,7 @@ class CarMapSurfaceRenderer(
         mainHandler.removeCallbacks(autoRecenterRunnable)
         choreographer?.removeFrameCallback(frameCallback)
         choreographer = null; isFrameLoopPosted = false; syncAnimator.reset(); laneShiftController.reset(); activeLaneOverlay = null
-        scope?.cancel(); scope = null; loadedStyle = null; mapLibreMap = null; lastLoadedStyleJson = null
+        scope?.cancel(); scope = null; loadedStyle = null; mapLibreMap = null; carModeHelper.reset()
         wasFocusCameraActive = false; userPannedDuringFocus = false; lastFocusStage = TurnFocusStage.NONE; lastFocusSnapshot = null; speedOverlay = null
         runCatching { mapView?.onPause(); mapView?.onStop(); mapView?.onDestroy() }; mapView = null
         runCatching { presentation?.dismiss() }; presentation = null

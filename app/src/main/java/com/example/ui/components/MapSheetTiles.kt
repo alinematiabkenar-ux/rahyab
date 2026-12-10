@@ -58,7 +58,8 @@ internal fun MapTypeThumbnailTile(
     isNightMode: Boolean,
     downloadFormat: String,
     selectedStateText: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    testTagPrefix: String = "map_mode_card_"
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val downloadSubLabel = if (badge.needsDownload && badge.estimatedSizeLabel.isNotBlank()) {
@@ -77,7 +78,7 @@ internal fun MapTypeThumbnailTile(
             .clip(RoundedCornerShape(16.dp))
             .clickable(role = Role.RadioButton, onClick = onClick)
             .semantics { contentDescription = a11yDescription }
-            .testTag("map_mode_card_${mode.code}")
+            .testTag("${testTagPrefix}${mode.code}")
     ) {
         Surface(
             shape = RoundedCornerShape(16.dp),

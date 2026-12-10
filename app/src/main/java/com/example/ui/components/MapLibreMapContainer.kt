@@ -203,7 +203,22 @@ fun MapLibreMapContainer(
         }
     }
 
-    val styleJson = remember(installedPmtiles, installedImageryPacks, isNightMode, displayMode, useDevOnlineBasemap, packsChangedTick, language) {
+    val effectiveMapDetails = remember(mapDetails, show3DBuildings) {
+        mapDetails.copy(buildings3d = mapDetails.buildings3d && show3DBuildings)
+    }
+    val styleReloadTracker = remember { com.example.map.MapStyleReloadTracker() }
+    val styleReloadKey = remember(installedPmtiles, installedImageryPacks, isNightMode, displayMode, useDevOnlineBasemap, packsChangedTick, language) {
+        styleReloadTracker.buildKey(
+            effectiveMode = displayMode,
+            isNightMode = isNightMode,
+            languageCode = language.code,
+            installedPmtiles = installedPmtiles,
+            installedImageryPacks = installedImageryPacks,
+            useDevOnlineBasemap = useDevOnlineBasemap,
+            extraTick = packsChangedTick
+        )
+    }
+    val styleJson = remember(styleReloadKey) {
         MapStyleBuilder.buildOfflineStyleJson(
             installedPmtiles = installedPmtiles,
             isNightMode = isNightMode,
@@ -214,8 +229,9 @@ fun MapLibreMapContainer(
         )
     }
 
-    LaunchedEffect(mapLibreMap, styleJson) {
+    LaunchedEffect(mapLibreMap, styleReloadKey) {
         val map = mapLibreMap ?: return@LaunchedEffect
+        if (!styleReloadTracker.shouldReload(styleReloadKey)) return@LaunchedEffect
         val preservedCamera = map.cameraPosition
         loadedStyle = null
         laneLayersReady = false
@@ -233,18 +249,23 @@ fun MapLibreMapContainer(
                 com.example.map.MapExtraLayersHelper.registerExtraOverlayLayers(context, style)
                 com.example.map.LaneMapLayerHelper.areLaneOverlayLayersReady(style)
             }.getOrDefault(false)
+            com.example.map.MapDetailsLayerController.applyVisibilityToStyle(
+                style = style,
+                displayMode = displayMode,
+                details = effectiveMapDetails,
+                isMapTilted = isMapTilted,
+                autoReduced3D = autoReduced3DForPerformance
+            )
             if (preservedCamera.target != null) {
                 runCatching { map.moveCamera(CameraUpdateFactory.newCameraPosition(preservedCamera)) }
             }
+            com.example.map.MapDisplayDiagnosticsStore.recordPhoneReload(displayMode)
             laneLayersReady = layersOk
             loadedStyle = style
         }
     }
 
     // 0. S4 MAP DETAILS VISIBILITY-ONLY ENGINE (zero full style reloads) + 3D BUILDINGS FPS FALLBACK
-    val effectiveMapDetails = remember(mapDetails, show3DBuildings) {
-        mapDetails.copy(buildings3d = mapDetails.buildings3d && show3DBuildings)
-    }
     val shouldShow3DBuildings = effectiveMapDetails.buildings3d &&
         displayMode != com.example.map.MapDisplayMode.DRIVE_SIMPLE &&
         isMapTilted &&

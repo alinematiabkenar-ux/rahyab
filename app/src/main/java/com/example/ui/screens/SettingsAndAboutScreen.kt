@@ -231,6 +231,11 @@ fun SettingsScreen(
             }
         }
 
+        // 1A-2. T1: Map Type section (Phone & Car screen thumbnails + Car follows phone switch)
+        item {
+            SettingsMapTypeSection(settings = settings, viewModel = viewModel)
+        }
+
         // 1B. Turn Focus Mode & Android Auto Car Map View
         item {
             TurnFocusSettingsSection(settings = settings, viewModel = viewModel)
