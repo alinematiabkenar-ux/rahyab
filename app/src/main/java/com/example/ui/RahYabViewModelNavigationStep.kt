@@ -126,6 +126,7 @@ internal fun RahYabViewModel.applyNavigationStepResultImpl(
             activeRouteId = effectiveState.route?.id,
             activeManeuverIndex = effectiveState.currentManeuver?.index
         )
+        updatePlannedVoicePhrasesImpl(stateWithRef)
     }
 
     // Refresh nearby traffic lights & check visual-only ahead indicator (~300 ft, no voice)

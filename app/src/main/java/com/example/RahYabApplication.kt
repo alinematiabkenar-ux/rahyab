@@ -66,7 +66,10 @@ class RahYabApplication : Application() {
     private val compassTrackerDelegate = lazy { CompassTracker(this) }
     val compassTracker: CompassTracker by compassTrackerDelegate
 
-    private val voiceGuidanceDelegate = lazy { VoiceGuidanceManager(this) }
+    private val voicePackManagerDelegate = lazy { com.example.voice.VoicePackManager(this) }
+    val voicePackManager: com.example.voice.VoicePackManager by voicePackManagerDelegate
+
+    private val voiceGuidanceDelegate = lazy { VoiceGuidanceManager(this, voicePackManager = voicePackManager) }
     val voiceGuidanceManager: VoiceGuidanceManager by voiceGuidanceDelegate
 
     private val networkStatusDelegate = lazy { NetworkStatusMonitor(this) }

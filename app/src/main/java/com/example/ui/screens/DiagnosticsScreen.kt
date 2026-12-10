@@ -592,6 +592,13 @@ fun DiagnosticsScreen(
                 }
             }
 
+            // 4d. V11 Built-in Offline Voice Diagnostics (engine, voice, model load time, last 20 utterances)
+            item {
+                DiagCard(title = strings.diagSectionOfflineVoice, icon = Icons.Filled.RecordVoiceOver) {
+                    DiagnosticsVoiceSectionContent(strings = strings)
+                }
+            }
+
             // 5. Text-to-Speech (TTS) + Test Buttons + Persian Voice Setup & English Fallback Option
             item {
                 DiagCard(title = strings.diagSectionTts, icon = Icons.Filled.RecordVoiceOver) {

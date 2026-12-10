@@ -101,7 +101,9 @@ data class UserSettings(
     val avoidUnprotectedLeftTurns: com.example.navigation.LeftTurnAvoidance = com.example.navigation.LeftTurnAvoidance.SOME,
     val minimalAlertsEnabled: Boolean = false,
     val minimalAlertsSavedSnapshot: String = "",
-    val autoDeclutterDriveScreen: Boolean = true
+    val autoDeclutterDriveScreen: Boolean = true,
+    // VOICE (V8/V9): Offline built-in neural voice & language override settings
+    val voiceConfig: VoicePreferencesConfig = VoicePreferencesConfig()
 ) {
     /**
      * Effective pack host base URL: uses explicit custom Base URL if entered,

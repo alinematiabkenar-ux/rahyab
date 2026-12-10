@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.map
 internal val Context.rahYabDataStore: DataStore<Preferences> by preferencesDataStore(name = "rahyab_prefs")
 
 class UserPreferencesRepository(private val context: Context) {
+    internal val appContext: Context get() = context
     private object Keys {
         val LANGUAGE = stringPreferencesKey("language")
         val DISTANCE_UNIT = stringPreferencesKey("distance_unit")
@@ -251,7 +252,8 @@ class UserPreferencesRepository(private val context: Context) {
                 avoidUnprotectedLeftTurns = GuidePreferencesHelper.readAvoidUnprotectedLefts(prefs),
                 minimalAlertsEnabled = GuidePreferencesHelper.readMinimalAlertsEnabled(prefs),
                 minimalAlertsSavedSnapshot = GuidePreferencesHelper.readMinimalAlertsSnapshot(prefs),
-                autoDeclutterDriveScreen = GuidePreferencesHelper.readAutoDeclutterDrive(prefs)
+                autoDeclutterDriveScreen = GuidePreferencesHelper.readAutoDeclutterDrive(prefs),
+                voiceConfig = VoicePreferencesHelper.readVoicePreferences(prefs)
             )
         }
     }

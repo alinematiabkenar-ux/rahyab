@@ -732,6 +732,40 @@ interface AppStrings {
     val diagAvgFpsLabel: String
     val diagP95FrameMsLabel: String
     val diagPerfReductionsLabel: String
+    // VOICE (V2, V8, V9, V11)
+    val voiceSectionTitle: String
+    val voiceLanguageLabel: String
+    val voiceLanguageSameAsApp: String
+    val voiceLanguagePersian: String
+    val voiceLanguageEnglish: String
+    val voiceEngineLabel: String
+    val voiceEngineBuiltIn: String
+    val voiceEngineSystem: String
+    val voicePersianCatalogTitle: String
+    val voiceEnglishSourceTitle: String
+    val voiceEnglishSourceBuiltIn: String
+    val voiceEnglishSourceSystemGoogle: String
+    val voiceDownloadButton: String
+    val voiceCancelButton: String
+    val voiceDeleteButton: String
+    val voicePlaySampleButton: String
+    val voiceSelectedBadge: String
+    val voiceSelectButton: String
+    val voiceExtractingLabel: String
+    val voiceDownloadWifiRequiredNotice: String
+    val voicePackInstalledToastFormat: String
+    val voicePackDeletedToast: String
+    val voiceSpeechRateLabelFormat: String
+    val voiceBoostLabelFormat: String
+    val voiceAutoDefaultHint: String
+    val diagSectionOfflineVoice: String
+    val diagVoiceEngineLabel: String
+    val diagVoiceActiveVoiceLabel: String
+    val diagVoiceModelLoadLabel: String
+    val diagVoiceFallbackLabel: String
+    val diagVoiceRecentUtterancesTitle: String
+    val diagVoiceNoUtterances: String
+    val diagVoiceCacheHitTag: String
 }
 
 val LocalAppStrings = compositionLocalOf<AppStrings> { EnglishStrings }

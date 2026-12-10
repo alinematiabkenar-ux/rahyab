@@ -98,6 +98,8 @@ fun SettingsScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val isPersianTtsAvailable by viewModel.isPersianTtsAvailable.collectAsStateWithLifecycle()
     val ttsDiagnostics by viewModel.ttsDiagnostics.collectAsStateWithLifecycle()
+    val installedVoices by viewModel.installedVoices.collectAsStateWithLifecycle()
+    val voiceDownloadStates by viewModel.voiceDownloadStates.collectAsStateWithLifecycle()
     val voiceSampleStatusMessage by viewModel.voiceSampleStatusMessage.collectAsStateWithLifecycle()
     val activeReports by viewModel.activeUserReports.collectAsStateWithLifecycle()
     val statePacks by viewModel.statePacks.collectAsStateWithLifecycle()
@@ -320,32 +322,25 @@ fun SettingsScreen(
                 }
 
                 HorizontalDivider()
-                Text(strings.voiceSelectionLabel, style = MaterialTheme.typography.labelLarge)
+                SettingsVoiceSectionContent(
+                    voiceConfig = settings.voiceConfig,
+                    appLanguage = settings.language,
+                    strings = strings,
+                    installedVoices = installedVoices,
+                    downloadStates = voiceDownloadStates,
+                    onSelectVoiceLanguage = { viewModel.setVoiceLanguageOverride(it) },
+                    onSelectEngineMode = { viewModel.setVoiceEngineMode(it) },
+                    onSelectPersianVoice = { viewModel.setSelectedPersianVoiceId(it) },
+                    onSelectEnglishSource = { viewModel.setEnglishVoiceSource(it) },
+                    onDownloadVoice = { viewModel.downloadVoicePack(it) },
+                    onCancelDownload = { viewModel.cancelVoiceDownload(it) },
+                    onDeleteVoice = { viewModel.deleteVoicePack(it) },
+                    onPlaySample = { viewModel.playVoicePackSample(it) },
+                    onSpeechRateChange = { viewModel.setVoiceSpeechRate(it) },
+                    onBoostDbChange = { viewModel.setVoiceBoostDb(it) }
+                )
 
-                if (settings.language == AppLanguage.PERSIAN) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterChip(
-                            selected = settings.persianVoiceMode == com.example.navigation.PersianVoiceMode.SYSTEM_TTS,
-                            onClick = { viewModel.setPersianVoiceMode(com.example.navigation.PersianVoiceMode.SYSTEM_TTS) },
-                            label = { Text(strings.voiceOptionSystemPersian, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("voice_option_system_persian")
-                        )
-                        FilterChip(
-                            selected = settings.persianVoiceMode == com.example.navigation.PersianVoiceMode.ENGLISH_VOICE,
-                            onClick = { viewModel.setPersianVoiceMode(com.example.navigation.PersianVoiceMode.ENGLISH_VOICE) },
-                            label = { Text(strings.voiceOptionEnglish, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("voice_option_english")
-                        )
-                    }
-                }
-
+                HorizontalDivider()
                 val preferredEngineDisplay = ttsDiagnostics.engineLabel.ifBlank { ttsDiagnostics.enginePackage }
                 if (preferredEngineDisplay.isNotBlank()) {
                     Text(
@@ -356,8 +351,10 @@ fun SettingsScreen(
                     )
                 }
 
+                val hasBuiltInPersian = com.example.voice.VoicePackCatalog.PERSIAN_VOICES.any { installedVoices.containsKey(it.id) }
                 if (settings.language == AppLanguage.PERSIAN &&
-                    settings.persianVoiceMode == com.example.navigation.PersianVoiceMode.SYSTEM_TTS &&
+                    settings.voiceConfig.engineMode == com.example.data.preferences.VoiceEngineMode.SYSTEM &&
+                    !hasBuiltInPersian &&
                     !isPersianTtsAvailable
                 ) {
                     Surface(

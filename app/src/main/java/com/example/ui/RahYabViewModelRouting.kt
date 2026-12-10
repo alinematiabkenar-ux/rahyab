@@ -163,6 +163,7 @@ internal fun RahYabViewModel.startNavigationImpl(forceSimulate: Boolean? = null)
     invalidatePendingCameraCommandsImpl()
     speedLimitDropTracker.reset()
     voiceManager.resetDeduplication()
+    voiceManager.setNavigating(true)
     locationTracker.setNavigationMode(true)
     compassTracker.setNavigationMode(true)
     _isCameraFollowing.value = true
@@ -329,6 +330,7 @@ internal fun RahYabViewModel.stopNavigationImpl() {
     if (wasSimulating) {
         viewModelScope.launch { prefs.setSimulateDriveEnabled(false) }
     }
+    voiceManager.setNavigating(false)
     locationTracker.setNavigationMode(false)
     compassTracker.setNavigationMode(false)
     assumedLaneTracker.reset()

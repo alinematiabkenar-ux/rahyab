@@ -46,6 +46,7 @@ valhallaModels = "0.5.2"
 sqliteBundled = "2.5.0"
 workRuntime = "2.10.0"
 carApp = "1.7.0"
+commonsCompress = "1.27.1"
 
 
 [libraries]
@@ -108,6 +109,7 @@ androidx-sqlite-bundled = { group = "androidx.sqlite", name = "sqlite-bundled", 
 androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "workRuntime" }
 androidx-car-app = { group = "androidx.car.app", name = "app", version.ref = "carApp" }
 androidx-car-app-projected = { group = "androidx.car.app", name = "app-projected", version.ref = "carApp" }
+commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
 
 
 [plugins]

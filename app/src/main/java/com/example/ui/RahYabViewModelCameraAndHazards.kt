@@ -40,6 +40,7 @@ internal fun RahYabViewModel.initializeViewModel() {
         packManager.auditInstalledPacks()
     }
     initializeParkingSupportImpl()
+    initializeOfflineVoicePacksImpl()
 
     // Track build version alignment across installed packs and refresh nearby cameras
     viewModelScope.launch {
@@ -73,9 +74,11 @@ internal fun RahYabViewModel.initializeViewModel() {
     viewModelScope.launch {
         settings.collect { s ->
             voiceManager.setPersianVoiceMode(s.persianVoiceMode)
+            voiceManager.updateOfflineVoiceConfig(s.voiceConfig)
             voiceManager.setLanguage(s.language)
             voiceManager.setVoiceEnabled(s.voiceGuidanceEnabled)
             if (s.language == AppLanguage.PERSIAN && !s.persianTtsNoticeShown &&
+                !voiceManager.hasBuiltInPersianInstalled() &&
                 s.persianVoiceMode == com.example.navigation.PersianVoiceMode.SYSTEM_TTS
             ) {
                 val diag = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {

@@ -142,6 +142,8 @@ dependencies {
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.androidx.car.app)
   implementation(libs.androidx.car.app.projected)
+  implementation(files("libs/sherpa-onnx-2.0.4-arm64.aar"))
+  implementation(libs.commons.compress)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

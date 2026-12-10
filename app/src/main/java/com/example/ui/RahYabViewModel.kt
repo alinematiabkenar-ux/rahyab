@@ -62,6 +62,7 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     internal val routingEngine = app.routingEngine
     internal val locationTracker = app.locationTracker
     internal val compassTracker = app.compassTracker
+    internal val voicePackManager = app.voicePackManager
     internal val voiceManager = app.voiceGuidanceManager
     internal val networkStatusMonitor = app.networkStatusMonitor
     internal val weatherAlertsClient = WeatherAlertsClient(app)
@@ -98,6 +99,8 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     val isCompassLowAccuracy: StateFlow<Boolean> = compassTracker.isLowAccuracy
     val isPersianTtsAvailable: StateFlow<Boolean> = voiceManager.isPersianVoiceAvailable
     val ttsDiagnostics: StateFlow<VoiceGuidanceManager.TtsDiagnosticsInfo> = voiceManager.ttsDiagnostics
+    val installedVoices = voicePackManager.installedVoices
+    val voiceDownloadStates = voicePackManager.downloadStates
     val lastRouteDiagnostics: StateFlow<LastRouteDiagnostics?> = routingEngine.lastRouteDiagnostics
     internal val _routingSelfTests = MutableStateFlow<Map<String, com.example.navigation.RoutingPackSelfTestResult>>(emptyMap())
     val routingSelfTests: StateFlow<Map<String, com.example.navigation.RoutingPackSelfTestResult>> = _routingSelfTests.asStateFlow()
@@ -617,6 +620,16 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { prefs.setUseEnglishVoiceInPersianMode(enabled) }
     }
     fun testVoiceGuidance() = testVoiceGuidanceImpl()
+    fun downloadVoicePack(voiceId: String, allowMobileData: Boolean = false) = downloadVoicePackImpl(voiceId, allowMobileData)
+    fun cancelVoiceDownload(voiceId: String) = cancelVoiceDownloadImpl(voiceId)
+    fun deleteVoicePack(voiceId: String) = deleteVoicePackImpl(voiceId)
+    fun playVoicePackSample(voiceId: String) = playVoicePackSampleImpl(voiceId)
+    fun setVoiceEngineMode(mode: com.example.data.preferences.VoiceEngineMode) = setVoiceEngineModeImpl(mode)
+    fun setSelectedPersianVoiceId(voiceId: String) = setSelectedPersianVoiceIdImpl(voiceId)
+    fun setEnglishVoiceSource(source: com.example.data.preferences.EnglishVoiceSource) = setEnglishVoiceSourceImpl(source)
+    fun setVoiceLanguageOverride(override: com.example.data.preferences.VoiceLanguageOverride) = setVoiceLanguageOverrideImpl(override)
+    fun setVoiceSpeechRate(rate: Float) = setVoiceSpeechRateImpl(rate)
+    fun setVoiceBoostDb(boostDb: Float) = setVoiceBoostDbImpl(boostDb)
     fun refreshTtsEngineSelectionOnResume() = refreshTtsEngineSelectionOnResumeImpl()
     fun refreshTtsDiagnostics() = voiceManager.refreshTtsDiagnostics()
     fun testPersianVoice() = testPersianVoiceImpl()
