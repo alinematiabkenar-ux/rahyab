@@ -245,6 +245,27 @@ internal fun RahYabViewModel.setRoutePreferenceImpl(preference: RoutePreference)
     }
 }
 
+internal fun RahYabViewModel.setPreferMainRoadsImpl(enabled: Boolean) {
+    viewModelScope.launch {
+        prefs.setPreferMainRoads(enabled)
+        if (_candidateRoutes.value.isNotEmpty()) calculateRoutesToSelectedPlaceImpl()
+    }
+}
+
+internal fun RahYabViewModel.setAvoidUnpavedRoadsImpl(enabled: Boolean) {
+    viewModelScope.launch {
+        prefs.setAvoidUnpavedRoads(enabled)
+        if (_candidateRoutes.value.isNotEmpty()) calculateRoutesToSelectedPlaceImpl()
+    }
+}
+
+internal fun RahYabViewModel.setAvoidUnprotectedLeftTurnsImpl(level: com.example.navigation.LeftTurnAvoidance) {
+    viewModelScope.launch {
+        prefs.setAvoidUnprotectedLeftTurns(level)
+        if (_candidateRoutes.value.isNotEmpty()) calculateRoutesToSelectedPlaceImpl()
+    }
+}
+
 internal fun RahYabViewModel.saveGitHubRepositoryImpl(owner: String, repo: String) {
     viewModelScope.launch {
         val cleanedOwner = owner.trim()

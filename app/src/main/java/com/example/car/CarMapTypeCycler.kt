@@ -106,4 +106,30 @@ object CarMapTypeCycler {
             }
             .build()
     }
+
+    /** A1: One-tap Android Auto quick toggle for Minimal Alerts mode. */
+    fun buildMinimalAlertsAction(
+        carContext: CarContext,
+        app: RahYabApplication,
+        settings: UserSettings,
+        scope: CoroutineScope?
+    ): Action {
+        val str = stringsFor(settings.language)
+        val iconRes = if (settings.minimalAlertsEnabled) R.drawable.ic_car_volume_off else R.drawable.ic_car_volume_on
+        return Action.Builder()
+            .setIcon(CarMapActionsHelper.icon(carContext, iconRes))
+            .setTitle(str.carActionMinimalAlerts)
+            .setOnClickListener {
+                val next = !settings.minimalAlertsEnabled
+                val launchScope = scope ?: CoroutineScope(Dispatchers.IO)
+                launchScope.launch {
+                    app.preferencesRepository.setMinimalAlertsEnabled(next, settings)
+                }
+                val toastText = if (next) "${str.carActionMinimalAlerts}: ON" else "${str.carActionMinimalAlerts}: OFF"
+                runCatching {
+                    CarToast.makeText(carContext, toastText, CarToast.LENGTH_SHORT).show()
+                }
+            }
+            .build()
+    }
 }

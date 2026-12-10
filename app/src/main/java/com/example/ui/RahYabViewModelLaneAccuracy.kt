@@ -245,6 +245,7 @@ internal fun RahYabViewModel.buildCurrentRouteAuditTextImpl(): String {
         appVersionName = com.example.BuildConfig.VERSION_NAME,
         mapVersion = mapVersion,
         extrasSchemaVersion = osmData?.extrasSchemaVersion,
-        dateIso = dateIso
+        dateIso = dateIso,
+        candidateRoutes = _candidateRoutes.value
     )
 }

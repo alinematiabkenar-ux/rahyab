@@ -116,7 +116,8 @@ internal fun RahYabViewModel.applyNavigationStepResultImpl(
     } else {
         com.example.navigation.AssumedLane.UNKNOWN
     }
-    _navigationState.value = effectiveState.copy(assumedLane = currentAssumedLane)
+    val stateWithRef = applyManeuverReferenceImpl(effectiveState.copy(assumedLane = currentAssumedLane), cachedDbHazards + _visibleTrafficLights.value, speedMps)
+    _navigationState.value = stateWithRef
     if (prevNav.route?.id != effectiveState.route?.id ||
         prevNav.currentManeuverIndex != effectiveState.currentManeuverIndex ||
         (effectiveState.isOffRoute && !prevNav.isOffRoute)
@@ -166,9 +167,7 @@ internal fun RahYabViewModel.applyNavigationStepResultImpl(
         _aheadTrafficLightMeters.value = null
     }
 
-    if (triggerOverspeedChime && isDriveMode) {
-        voiceManager.playOverspeedChime()
-    }
+    // Overspeed & road alerts are gated via MinimalAlertsPolicy & AlertQuietWindowPolicy below.
 
     if (state.hasArrived && !wasArrived) {
         onNavigationArrivedForParkingImpl(isWalkingMode = !isDriveMode)
@@ -246,47 +245,24 @@ internal fun RahYabViewModel.applyNavigationStepResultImpl(
                             cur.route?.id == expectedRouteId && cur.currentManeuver?.index == maneuver.index
                     },
                     mergedLaneSentence = mergedLaneSentence, sectionProfile = mProfile,
-                    speedMps = speedMps, isHighway = mIsHwy, unknownBeforeApproachDrawMeters = mUnknownCap
+                    speedMps = speedMps, isHighway = mIsHwy, unknownBeforeApproachDrawMeters = mUnknownCap,
+                    maneuverReference = stateWithRef.activeManeuverReference
                 )
                 _navigationState.value = _navigationState.value.copy(lastSpokenInstruction = spoken)
             }
         }
-        if (mode != TravelMode.WALK) {
-            alertToSpeak?.let { alert ->
-                if (alert.kind == RoadAlertKind.SPEED_LIMIT_DROP) return@let
-                if (isDriveMode && (alert.kind == RoadAlertKind.SPEED_CAMERA || alert.kind == RoadAlertKind.RED_LIGHT_CAMERA)) {
-                    voiceManager.playCameraAlertSound()
-                }
-                voiceManager.speakAlert(alert, s.language, s.distanceUnit)
-            }
-        }
-        if (isDriveMode) {
-            speedLimitDropTracker.checkVoiceTrigger(
-                drop = speedDropAhead,
-                speedMps = speedMps,
-                travelMode = mode,
-                enabled = s.alertSpeedDropEnabled
-            )?.let { triggered ->
-                val phrase = com.example.navigation.SpeedLimitDropVoiceTracker.formatVoicePhrase(
-                    triggered.newLimitMph, s.distanceUnit, s.language
-                )
-                val routeId = effectiveState.route?.id
-                voiceManager.speakAfterCurrentSpeech(
-                    text = phrase,
-                    language = s.language,
-                    context = com.example.navigation.SpeechContextTag(routeId = routeId, stage = "speed_drop"),
-                    isStillValid = {
-                        val cur = _navigationState.value
-                        cur.isNavigating && !cur.isRerouting && cur.route?.id == routeId
-                    }
-                )
-            }
-            evaluateSpeedBumpForNavigationImpl(effectiveState, fallbackLoc, speedMps)
-            maybeSearchParkingNearActiveDestinationImpl(effectiveState)
-            if (navPos != null && maneuverToSpeak == null && alertToSpeak == null) {
-                evaluateTrafficLightVoiceImpl(navPos.lat, navPos.lon, effectiveState.snappedBearing, isDriveMode = true)
-            }
-        }
+        dispatchNavigationAlertsImpl(
+            state = stateWithRef,
+            settings = s,
+            mode = mode,
+            isDriveMode = isDriveMode,
+            speedMps = speedMps,
+            alertToSpeak = alertToSpeak,
+            speedDropAhead = speedDropAhead,
+            fallbackLoc = fallbackLoc,
+            navPos = navPos,
+            maneuverToSpeakPresent = maneuverToSpeak != null
+        )
     }
 
     // Update persistent foreground notification directly via NotificationManagerCompat.notify()
@@ -420,6 +396,7 @@ internal fun RahYabViewModel.triggerAutomaticRerouteImpl(fix: GpsFix) {
                 lastSpokenInstruction = spoken.ifBlank { _navigationState.value.lastSpokenInstruction }
             )
             loadFraCrossingsForRouteImpl(newRoute, cachedDbHazards)
+            RouteReferenceSessionCache.clear(); prefetchLandmarkPlacesForRouteImpl(newRoute)
             // Keep the same running foreground service alive during reroute — only update notification
             val firstManeuver = newRoute.maneuvers.firstOrNull()
             val etaStr = BilingualFormatter.formatDuration(newRoute.durationSeconds, s.language)

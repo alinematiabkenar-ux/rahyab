@@ -182,7 +182,8 @@ internal object VoicePhraseBuilder {
         sectionProfile: LaneSectionProfile? = null,
         speedMps: Float = 0f,
         isHighway: Boolean = false,
-        unknownBeforeApproachDrawMeters: Double? = null
+        unknownBeforeApproachDrawMeters: Double? = null,
+        maneuverReference: ManeuverReference? = null
     ): String {
         if (useShortCloseTurn) {
             CloseTurnVoicePolicy.formatShortTurnPhrase(maneuver.type, language)?.let { return it }
@@ -208,6 +209,13 @@ internal object VoicePhraseBuilder {
             mergedLaneSentence.isNullOrBlank() &&
             hasHighOrMedLanes &&
             !suppressPreWideningPositions
+
+        ReferencePhraseFormatter.tryFormatReferenceInstruction(
+            maneuver, distanceMeters, language, announcementStage, isHighway, speedMps, maneuverReference,
+            includeLaneGuidance, isFinalStage, effectiveDecision, allowEmbeddedClause, suppressPreWideningPositions,
+            mergedLaneSentence, nextManeuver
+        )?.let { return it }
+
         val lanePhrase = if (allowEmbeddedClause) {
             LaneVoiceCueBuilder.buildEmbeddedClause(effectiveDecision, language)
         } else null

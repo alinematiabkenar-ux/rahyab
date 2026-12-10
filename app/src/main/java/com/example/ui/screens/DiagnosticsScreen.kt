@@ -535,6 +535,63 @@ fun DiagnosticsScreen(
                 )
             }
 
+            // 4c. L5: Landmark & traffic-light maneuver references diagnostics
+            item {
+                val refDiagnostics = remember(navState.activeManeuverReference, navState.currentManeuverIndex) {
+                    com.example.navigation.ManeuverReferenceDiagnosticsStore.snapshot()
+                }
+                DiagCard(title = strings.diagSectionManeuverReferences, icon = Icons.Filled.Route) {
+                    if (refDiagnostics.isEmpty()) {
+                        Text(
+                            text = strings.diagNoManeuverReferences,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        refDiagnostics.takeLast(5).forEach { entry ->
+                            DiagKeyValueRow(
+                                label = "#${entry.maneuverIndex} ${entry.maneuverStreet.ifBlank { "—" }}",
+                                value = entry.chosenSummary
+                            )
+                            if (!entry.signalCountingDisabledReason.isNullOrBlank()) {
+                                Text(
+                                    text = "Signal counting disabled: ${entry.signalCountingDisabledReason}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                            entry.candidates.take(4).forEach { c ->
+                                val status = if (c.accepted) "OK" else "REJECT"
+                                Text(
+                                    text = "  [$status] ${c.kind}:${c.label} (${c.distanceMeters.toInt()}m) — ${c.reason}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4c. C4 Navigation Frame Performance & Automatic Reductions
+            item {
+                val framePerf by com.example.map.NavigationFramePerfStore.snapshot.collectAsStateWithLifecycle()
+                DiagCard(title = strings.diagSectionFramePerformance, icon = Icons.Filled.Explore) {
+                    DiagKeyValueRow(
+                        label = strings.diagAvgFpsLabel,
+                        value = String.format(Locale.US, "%.1f fps", framePerf.avgFps)
+                    )
+                    DiagKeyValueRow(
+                        label = strings.diagP95FrameMsLabel,
+                        value = String.format(Locale.US, "%.1f ms", framePerf.p95FrameMs)
+                    )
+                    DiagKeyValueRow(
+                        label = strings.diagPerfReductionsLabel,
+                        value = if (framePerf.activeReductions.isEmpty()) "—" else framePerf.activeReductions.joinToString(", ")
+                    )
+                }
+            }
+
             // 5. Text-to-Speech (TTS) + Test Buttons + Persian Voice Setup & English Fallback Option
             item {
                 DiagCard(title = strings.diagSectionTts, icon = Icons.Filled.RecordVoiceOver) {

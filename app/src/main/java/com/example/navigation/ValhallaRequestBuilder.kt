@@ -42,6 +42,12 @@ internal object ValhallaRequestBuilder {
                     append("{\"use_tolls\":").append(if (options.avoidTolls) "0.0" else "0.5")
                     append(",\"use_highways\":").append(if (options.avoidHighways) "0.0" else "1.0")
                     append(",\"use_ferry\":").append(if (options.avoidFerries) "0.0" else "0.5")
+                    if (options.avoidUnpavedRoads) {
+                        append(",\"exclude_unpaved\":true,\"use_tracks\":0.0")
+                    }
+                    if (options.preferMainRoads) {
+                        append(",\"use_living_streets\":0.1,\"service_penalty\":35")
+                    }
                     if (options.preferShortest) {
                         append(",\"shortest\":true")
                     }
@@ -83,11 +89,16 @@ internal object ValhallaRequestBuilder {
             append(",\"turn_lanes\":true")
 
             if (options.avoidLocations.isNotEmpty()) {
+                val radiusM = options.excludeLocationRadiusMeters
                 append(",\"exclude_locations\":[")
                 options.avoidLocations.take(20).forEachIndexed { idx, loc ->
                     if (idx > 0) append(',')
                     append("{\"lat\":").append(fmtCoord(loc.lat))
-                    append(",\"lon\":").append(fmtCoord(loc.lon)).append('}')
+                    append(",\"lon\":").append(fmtCoord(loc.lon))
+                    if (radiusM != null && radiusM > 0) {
+                        append(",\"radius\":").append(radiusM)
+                    }
+                    append('}')
                 }
                 append(']')
             }
@@ -102,7 +113,8 @@ internal object ValhallaRequestBuilder {
      */
     fun buildTraceAttributesRequestJson(
         encodedPolyline6: String,
-        travelMode: TravelMode = TravelMode.DRIVE
+        travelMode: TravelMode = TravelMode.DRIVE,
+        includeExtendedAttributes: Boolean = true
     ): String {
         val costing = when (travelMode) {
             TravelMode.DRIVE -> "auto"
@@ -110,20 +122,26 @@ internal object ValhallaRequestBuilder {
             TravelMode.BIKE -> "bicycle"
         }
         val attrs = when (travelMode) {
-            TravelMode.DRIVE -> listOf(
-                "edge.speed",
-                "edge.speed_limit",
-                "edge.begin_shape_index",
-                "edge.end_shape_index",
-                "edge.lane_count",
-                "edge.way_id",
-                "edge.traversability",
-                "edge.use",
-                "edge.road_class",
-                "edge.max_upward_grade",
-                "edge.max_downward_grade",
-                "edge.weighted_grade"
-            )
+            TravelMode.DRIVE -> buildList {
+                add("edge.speed")
+                add("edge.speed_limit")
+                add("edge.begin_shape_index")
+                add("edge.end_shape_index")
+                add("edge.lane_count")
+                add("edge.way_id")
+                add("edge.traversability")
+                add("edge.use")
+                add("edge.road_class")
+                add("edge.max_upward_grade")
+                add("edge.max_downward_grade")
+                add("edge.weighted_grade")
+                if (includeExtendedAttributes) {
+                    add("edge.surface")
+                    add("edge.unpaved")
+                    add("node.traffic_signal")
+                    add("node.intersecting_edges")
+                }
+            }
             TravelMode.WALK, TravelMode.BIKE -> listOf(
                 "edge.begin_shape_index",
                 "edge.end_shape_index",

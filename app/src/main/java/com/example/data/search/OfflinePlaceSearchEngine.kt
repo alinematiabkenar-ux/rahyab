@@ -254,6 +254,83 @@ class OfflinePlaceSearchEngine(
         out
     }
 
+    /**
+     * L2: Queries offline SQLite `places` within [radiusMeters] (default 140 m to support 120 m
+     * ambiguity detection) around city route maneuver coordinates.
+     */
+    suspend fun queryPlacesNearPoints(
+        points: List<com.example.navigation.LatLon>,
+        radiusMeters: Double = 140.0,
+        limitPerPoint: Int = 25
+    ): List<PlaceSearchResult> = withContext(Dispatchers.IO) {
+        if (points.isEmpty()) return@withContext emptyList()
+        val dbFiles = packManager.getInstalledPlacesDatabases()
+        if (dbFiles.isEmpty()) return@withContext emptyList()
+        val byId = LinkedHashMap<String, PlaceSearchResult>()
+        for ((stateCode, dbFile) in dbFiles) {
+            runCatching {
+                val conn = sqliteDriver.open(dbFile.absolutePath)
+                try {
+                    if (!hasTable(conn, "places")) return@runCatching
+                    val cols = getTableColumns(conn, "places")
+                    val popSelect = if (cols.contains("popularity")) "COALESCE(popularity, 0.0)" else "0.0"
+                    val sql = """
+                        SELECT id, COALESCE(name, ''), COALESCE(brand, ''), COALESCE(category, ''),
+                               COALESCE(address, ''), COALESCE(city, ''), COALESCE(state, ?),
+                               COALESCE(postcode, ''), lat, lon, $popSelect, COALESCE(source, 'overture')
+                        FROM places
+                        WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?
+                        LIMIT ?
+                    """.trimIndent()
+                    for (pt in points.take(40)) {
+                        val latDelta = (radiusMeters / com.example.navigation.GeoMath.metersPerDegreeLat(pt.lat)) * 1.1
+                        val lonDelta = (radiusMeters / com.example.navigation.GeoMath.metersPerDegreeLon(pt.lat)) * 1.1
+                        val stmt = conn.prepare(sql)
+                        try {
+                            stmt.bindText(1, stateCode.uppercase())
+                            stmt.bindDouble(2, pt.lat - latDelta)
+                            stmt.bindDouble(3, pt.lat + latDelta)
+                            stmt.bindDouble(4, pt.lon - lonDelta)
+                            stmt.bindDouble(5, pt.lon + lonDelta)
+                            stmt.bindLong(6, limitPerPoint.toLong())
+                            while (stmt.step()) {
+                                val pLat = stmt.getDouble(8)
+                                val pLon = stmt.getDouble(9)
+                                val dist = haversineMeters(pt.lat, pt.lon, pLat, pLon)
+                                if (dist <= radiusMeters) {
+                                    val pid = "${stateCode}_lm_${stmt.getLong(0)}"
+                                    byId.putIfAbsent(
+                                        pid,
+                                        PlaceSearchResult(
+                                            id = pid,
+                                            name = stmt.getText(1),
+                                            brand = stmt.getText(2),
+                                            category = stmt.getText(3),
+                                            address = stmt.getText(4),
+                                            city = stmt.getText(5),
+                                            stateCode = stmt.getText(6),
+                                            postcode = stmt.getText(7),
+                                            lat = pLat,
+                                            lon = pLon,
+                                            distanceMeters = dist,
+                                            relevanceScore = stmt.getDouble(10),
+                                            source = stmt.getText(11)
+                                        )
+                                    )
+                                }
+                            }
+                        } finally {
+                            stmt.close()
+                        }
+                    }
+                } finally {
+                    conn.close()
+                }
+            }
+        }
+        byId.values.toList()
+    }
+
     suspend fun queryRoadHazardsInBounds(
         minLat: Double,
         maxLat: Double,

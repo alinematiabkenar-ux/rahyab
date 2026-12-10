@@ -93,7 +93,15 @@ data class UserSettings(
     // F4: Parked car location
     val skipParkingAtHome: Boolean = true,
     val carBluetoothDeviceAddress: String = "",
-    val carBluetoothDeviceName: String = ""
+    val carBluetoothDeviceName: String = "",
+    // GUIDE: landmarks/signals, route preferences, minimal alerts, auto-declutter
+    val landmarksAndTrafficLightsInDirections: Boolean = true,
+    val preferMainRoads: Boolean = false,
+    val avoidUnpavedRoads: Boolean = true,
+    val avoidUnprotectedLeftTurns: com.example.navigation.LeftTurnAvoidance = com.example.navigation.LeftTurnAvoidance.SOME,
+    val minimalAlertsEnabled: Boolean = false,
+    val minimalAlertsSavedSnapshot: String = "",
+    val autoDeclutterDriveScreen: Boolean = true
 ) {
     /**
      * Effective pack host base URL: uses explicit custom Base URL if entered,

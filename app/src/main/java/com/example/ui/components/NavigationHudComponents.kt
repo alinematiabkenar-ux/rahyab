@@ -148,7 +148,8 @@ fun TurnByTurnTopHud(
     onReportWrongExit: () -> Unit = {},
     suppressExitInfo: Boolean = false,
     turnFocusActive: Boolean = false,
-    wideningLabel: String? = null
+    wideningLabel: String? = null,
+    maneuverReference: com.example.navigation.ManeuverReference? = null
 ) {
     val strings = LocalAppStrings.current
     val language = LocalAppLanguage.current
@@ -193,11 +194,12 @@ fun TurnByTurnTopHud(
     )
     val showingDedicatedLanePanel = panelVisibility.visible
 
+    // C2: High-contrast (>= 7:1 vs white) day & night banner backgrounds with zero banner animations
     val bannerBg = when {
-        useHighwayGreen && isNightMode -> Color(0xFF004B3B)
-        useHighwayGreen -> HighwaySignGreen
-        isNightMode -> CockpitMidnight
-        else -> Color(0xFF0D1B3E)
+        useHighwayGreen && isNightMode -> Color(BannerReadabilityPolicy.BANNER_BG_HIGHWAY_NIGHT)
+        useHighwayGreen -> Color(BannerReadabilityPolicy.BANNER_BG_HIGHWAY_DAY)
+        isNightMode -> Color(BannerReadabilityPolicy.BANNER_BG_CITY_NIGHT)
+        else -> Color(BannerReadabilityPolicy.BANNER_BG_CITY_DAY)
     }
     val bannerBorder = when {
         useHighwayGreen && isNightMode -> HighwaySignBorder.copy(alpha = 0.85f)
@@ -205,6 +207,7 @@ fun TurnByTurnTopHud(
         isNightMode -> CyanBeacon.copy(alpha = 0.55f)
         else -> CyanBeacon.copy(alpha = 0.65f)
     }
+    val formattedPrimaryRoad = BannerReadabilityPolicy.middleEllipsizeStreetName(primaryRoad, maxChars = 42)
 
     Column(
         modifier = modifier
@@ -236,7 +239,7 @@ fun TurnByTurnTopHud(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(56.dp)
+                            .size(72.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(Color.White.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
@@ -244,28 +247,38 @@ fun TurnByTurnTopHud(
                         Icon(
                             imageVector = maneuverIconFor(maneuver.type),
                             contentDescription = maneuver.instructionEn,
-                            tint = if (useHighwayGreen) Color.White else CyanBeacon,
-                            modifier = Modifier.size(36.dp)
+                            tint = Color.White,
+                            modifier = Modifier.size(64.dp).testTag("banner_maneuver_icon")
                         )
                     }
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (isRerouting) strings.rerouting else distText,
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontFamily = if (language == AppLanguage.PERSIAN) MaterialTheme.typography.headlineMedium.fontFamily else JetBrainsMonoFamily,
-                                fontWeight = FontWeight.Bold
+                            style = MaterialTheme.typography.headlineLarge.copy(
+                                fontSize = 36.sp,
+                                lineHeight = 40.sp,
+                                fontFamily = if (language == AppLanguage.PERSIAN) MaterialTheme.typography.headlineLarge.fontFamily else JetBrainsMonoFamily,
+                                fontWeight = FontWeight.ExtraBold
                             ),
                             color = Color.White,
                             maxLines = 1
                         )
                         Text(
-                            text = primaryRoad,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White.copy(alpha = 0.92f),
+                            text = formattedPrimaryRoad,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontSize = 24.sp,
+                                lineHeight = 28.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = Color.White,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (maneuverReference != null && !isRerouting) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            ManeuverReferenceBadgeChip(reference = maneuverReference, language = language)
+                        }
                     }
                     if (showReportWrongLaneButton || showReportWrongExitButton) {
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -386,14 +399,16 @@ private fun HighwaySignpostHeader(signpost: HighwaySignpost) {
         signpost.primaryExitNumber?.let { exitNum ->
             Surface(
                 color = Color(0xFFFFD54F),
-                shape = RoundedCornerShape(6.dp)
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.5.dp, Color(0xFF0F172A)),
+                modifier = Modifier.testTag("banner_exit_shield")
             ) {
                 Text(
                     text = "${strings.exitLabel} $exitNum",
                     color = Color(0xFF0F172A),
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                 )
             }
         }

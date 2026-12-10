@@ -244,7 +244,14 @@ class UserPreferencesRepository(private val context: Context) {
                 lastMapUpdateCheckResult = prefs[Keys.LAST_MAP_UPDATE_CHECK_RESULT] ?: "",
                 skipParkingAtHome = prefs[Keys.SKIP_PARKING_AT_HOME] ?: true,
                 carBluetoothDeviceAddress = prefs[Keys.CAR_BT_DEVICE_ADDRESS] ?: "",
-                carBluetoothDeviceName = prefs[Keys.CAR_BT_DEVICE_NAME] ?: ""
+                carBluetoothDeviceName = prefs[Keys.CAR_BT_DEVICE_NAME] ?: "",
+                landmarksAndTrafficLightsInDirections = GuidePreferencesHelper.readLandmarksEnabled(prefs),
+                preferMainRoads = GuidePreferencesHelper.readPreferMainRoads(prefs),
+                avoidUnpavedRoads = GuidePreferencesHelper.readAvoidUnpavedRoads(prefs),
+                avoidUnprotectedLeftTurns = GuidePreferencesHelper.readAvoidUnprotectedLefts(prefs),
+                minimalAlertsEnabled = GuidePreferencesHelper.readMinimalAlertsEnabled(prefs),
+                minimalAlertsSavedSnapshot = GuidePreferencesHelper.readMinimalAlertsSnapshot(prefs),
+                autoDeclutterDriveScreen = GuidePreferencesHelper.readAutoDeclutterDrive(prefs)
             )
         }
     }
@@ -276,57 +283,38 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setLaneHighlightOnMapEnabled(enabled: Boolean) { context.rahYabDataStore.edit { it[KEY_LANE_HIGHLIGHT_ON_MAP] = enabled } }
     suspend fun setLaneHighlightColor(color: LaneHighlightColor) {
         context.rahYabDataStore.edit {
-            it[KEY_LANE_HIGHLIGHT_COLOR] = color.code
-            it[KEY_LANE_COLOR_USER_MODIFIED] = true
-            it[KEY_LANE_COLOR_MIGRATED_TO_BLUE] = true
+            it[KEY_LANE_HIGHLIGHT_COLOR] = color.code; it[KEY_LANE_COLOR_USER_MODIFIED] = true; it[KEY_LANE_COLOR_MIGRATED_TO_BLUE] = true
         }
     }
-
     suspend fun runOneTimeLaneColorMigrationIfNeeded() {
-        context.rahYabDataStore.edit { prefs ->
-            if (prefs[KEY_LANE_COLOR_MIGRATED_TO_BLUE] == true) return@edit
-            val userModified = prefs[KEY_LANE_COLOR_USER_MODIFIED] == true
-            val stored = prefs[KEY_LANE_HIGHLIGHT_COLOR]
-            if (!userModified && (stored == null || stored.equals(LaneHighlightColor.RED.code, ignoreCase = true))) {
-                prefs[KEY_LANE_HIGHLIGHT_COLOR] = LaneHighlightColor.BLUE.code
+        context.rahYabDataStore.edit { p ->
+            if (p[KEY_LANE_COLOR_MIGRATED_TO_BLUE] == true) return@edit
+            val stored = p[KEY_LANE_HIGHLIGHT_COLOR]
+            if (p[KEY_LANE_COLOR_USER_MODIFIED] != true && (stored == null || stored.equals(LaneHighlightColor.RED.code, true))) {
+                p[KEY_LANE_HIGHLIGHT_COLOR] = LaneHighlightColor.BLUE.code
             }
-            prefs[KEY_LANE_COLOR_MIGRATED_TO_BLUE] = true
+            p[KEY_LANE_COLOR_MIGRATED_TO_BLUE] = true
         }
     }
     suspend fun runOneTimeTurnFocusDistanceMigrationIfNeeded() {
-        context.rahYabDataStore.edit { prefs ->
-            if (prefs[KEY_TURN_FOCUS_CITY_DIST_MIGRATED_V40] == true) return@edit
-            val stored = prefs[KEY_TURN_FOCUS_CITY_DIST]
-            if (stored == null) {
-                prefs[KEY_TURN_FOCUS_CITY_DIST] = 1000
-            }
-            prefs[KEY_TURN_FOCUS_CITY_DIST_MIGRATED_V40] = true
+        context.rahYabDataStore.edit { p ->
+            if (p[KEY_TURN_FOCUS_CITY_DIST_MIGRATED_V40] == true) return@edit
+            if (p[KEY_TURN_FOCUS_CITY_DIST] == null) p[KEY_TURN_FOCUS_CITY_DIST] = 1000
+            p[KEY_TURN_FOCUS_CITY_DIST_MIGRATED_V40] = true
         }
     }
-
     suspend fun runOneTimeSpokenLaneMigrationIfNeeded() {
-        context.rahYabDataStore.edit { prefs ->
-            if (prefs[KEY_SPOKEN_LANE_MIGRATED_V54] == true) return@edit
-            val userModified = prefs[KEY_SPOKEN_LANE_USER_MODIFIED] == true
-            if (!userModified) {
-                prefs[KEY_TURN_FOCUS_SHORT_PHRASE] = true
-            }
-            prefs[KEY_SPOKEN_LANE_MIGRATED_V54] = true
+        context.rahYabDataStore.edit { p ->
+            if (p[KEY_SPOKEN_LANE_MIGRATED_V54] == true) return@edit
+            if (p[KEY_SPOKEN_LANE_USER_MODIFIED] != true) p[KEY_TURN_FOCUS_SHORT_PHRASE] = true
+            p[KEY_SPOKEN_LANE_MIGRATED_V54] = true
         }
     }
-
-    /**
-     * Migrates any legacy saved `builtin_offline` Persian voice selection to `system_tts`
-     * while preserving the user's selected app language and any explicit `english_voice` choice.
-     */
     suspend fun runOneTimeBuiltInVoiceMigrationIfNeeded() {
-        context.rahYabDataStore.edit { prefs ->
-            val stored = prefs[Keys.PERSIAN_VOICE_MODE]
-            if (stored != null && (stored.equals(PersianVoiceMode.LEGACY_BUILTIN_OFFLINE_CODE, ignoreCase = true) ||
-                    stored.equals("BUILTIN_OFFLINE", ignoreCase = true))
-            ) {
-                prefs[Keys.PERSIAN_VOICE_MODE] = PersianVoiceMode.SYSTEM_TTS.code
-                prefs[Keys.USE_ENGLISH_VOICE_IN_PERSIAN] = false
+        context.rahYabDataStore.edit { p ->
+            val s = p[Keys.PERSIAN_VOICE_MODE]
+            if (s != null && (s.equals(PersianVoiceMode.LEGACY_BUILTIN_OFFLINE_CODE, true) || s.equals("BUILTIN_OFFLINE", true))) {
+                p[Keys.PERSIAN_VOICE_MODE] = PersianVoiceMode.SYSTEM_TTS.code; p[Keys.USE_ENGLISH_VOICE_IN_PERSIAN] = false
             }
         }
     }
@@ -431,9 +419,24 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setSkipParkingAtHome(enabled: Boolean) { context.rahYabDataStore.edit { it[Keys.SKIP_PARKING_AT_HOME] = enabled } }
 
     suspend fun setCarBluetoothDevice(address: String, name: String) {
-        context.rahYabDataStore.edit {
-            it[Keys.CAR_BT_DEVICE_ADDRESS] = address.trim()
-            it[Keys.CAR_BT_DEVICE_NAME] = name.trim()
+        context.rahYabDataStore.edit { it[Keys.CAR_BT_DEVICE_ADDRESS] = address.trim(); it[Keys.CAR_BT_DEVICE_NAME] = name.trim() }
+    }
+    suspend fun setLandmarksAndTrafficLightsInDirections(enabled: Boolean) { context.rahYabDataStore.edit { it[GuidePreferencesHelper.KEY_LANDMARKS_AND_LIGHTS_IN_DIRECTIONS] = enabled } }
+    suspend fun setPreferMainRoads(enabled: Boolean) { context.rahYabDataStore.edit { it[GuidePreferencesHelper.KEY_PREFER_MAIN_ROADS] = enabled } }
+    suspend fun setAvoidUnpavedRoads(enabled: Boolean) { context.rahYabDataStore.edit { it[GuidePreferencesHelper.KEY_AVOID_UNPAVED_ROADS] = enabled } }
+    suspend fun setAvoidUnprotectedLeftTurns(mode: com.example.navigation.LeftTurnAvoidance) { context.rahYabDataStore.edit { it[GuidePreferencesHelper.KEY_AVOID_UNPROTECTED_LEFTS] = mode.code } }
+    suspend fun setAutoDeclutterDriveScreen(enabled: Boolean) { context.rahYabDataStore.edit { it[GuidePreferencesHelper.KEY_AUTO_DECLUTTER_DRIVE] = enabled } }
+    suspend fun setMinimalAlertsEnabled(enabled: Boolean, currentSettings: UserSettings) {
+        context.rahYabDataStore.edit { prefs ->
+            GuidePreferencesHelper.applyMinimalAlertsToggle(prefs, enabled, currentSettings) { p, snap ->
+                p[Keys.ALERT_SPEED_DROP] = snap.alertSpeedDropEnabled; p[Keys.ALERT_SHARP_CURVE] = snap.alertSharpCurveEnabled
+                p[Keys.ALERT_TOLL_BOOTH] = snap.alertTollBoothEnabled; p[Keys.ALERT_RAILROAD] = snap.alertRailroadEnabled
+                p[Keys.ALERT_SCHOOL_ZONE] = snap.alertSchoolZoneEnabled; p[KEY_ALERT_STOP_SIGN] = snap.alertStopSignEnabled
+                p[KEY_ALERT_TRAFFIC_LIGHT] = snap.alertTrafficLightEnabled; p[Keys.ALERT_SPEED_CAMERA] = snap.alertSpeedCameraEnabled
+                p[Keys.ALERT_RED_LIGHT_CAMERA] = snap.alertRedLightCameraEnabled; p[Keys.ALERT_SPEED_BUMP] = snap.alertSpeedBumpEnabled
+                p[Keys.ALERT_STEEP_GRADE] = snap.alertSteepGradeEnabled; p[Keys.SPEED_AUDIO_ENABLED] = snap.speedWarningAudioEnabled
+                p[Keys.ONLINE_WEATHER_ALERTS_ENABLED] = snap.onlineWeatherAlertsEnabled
+            }
         }
     }
 }

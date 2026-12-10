@@ -121,7 +121,8 @@ object RouteAuditExporter {
         extrasSchemaVersion: String?,
         dateIso: String,
         hpmsThroughLanesLookup: ((RouteManeuver) -> Int?)? = null,
-        laneVoiceLogs: List<LaneVoiceLogEntry> = LaneVoiceLogStore.snapshot()
+        laneVoiceLogs: List<LaneVoiceLogEntry> = LaneVoiceLogStore.snapshot(),
+        candidateRoutes: List<OfflineRoute> = emptyList()
     ): String {
         val coverage = computeCoverageSummary(route, osmData, hpmsThroughLanesLookup)
         val waysById = osmData?.waysById.orEmpty()
@@ -155,6 +156,12 @@ object RouteAuditExporter {
             "maneuverConfidence: HIGH=${coverage.highConfidenceCount}, MEDIUM=${coverage.mediumConfidenceCount}, LOW=${coverage.lowConfidenceCount}, NONE=${coverage.noLaneAdviceCount}"
         )
         sb.appendLine("exitsWithOsmNumber=${coverage.exitsWithOsmNumberCount}/${coverage.totalExitsCount}")
+        val scoredCandidates = if (candidateRoutes.isNotEmpty()) candidateRoutes else listOf(route)
+        sb.appendLine()
+        sb.appendLine("[Route preference scoring (${scoredCandidates.size})]")
+        scoredCandidates.forEachIndexed { idx, cand ->
+            sb.appendLine(RoutePreferenceScorer.formatAuditScoreLine(idx, cand))
+        }
         sb.appendLine()
         sb.appendLine("[Maneuvers]")
 

@@ -299,7 +299,8 @@ class CarNavigationScreen(
                 },
                 laneConfidence = nav.laneConfidence,
                 laneSideHint = nav.laneSideHint,
-                laneDecision = nav.laneDecision
+                laneDecision = nav.laneDecision,
+                maneuverReference = nav.activeManeuverReference
             )
         }.getOrElse {
             CarManeuverMapper.buildStepOrFallback(
@@ -380,12 +381,18 @@ class CarNavigationScreen(
                 .build()
         }
 
-        val actionStrip = ActionStrip.Builder()
+        val isMovingFast = nav.currentSpeedMps > 3.0f && settings.autoDeclutterDriveScreen
+        val actionStripBuilder = ActionStrip.Builder()
             .addAction(stopAction)
             .addAction(voiceAction)
-            .addAction(closureAction)
-            .addAction(CarMapTypeCycler.buildMapTypeAction(carContext, app, settings, scope))
-            .build()
+        if (!isMovingFast) {
+            actionStripBuilder
+                .addAction(CarMapTypeCycler.buildMinimalAlertsAction(carContext, app, settings, scope))
+                .addAction(CarMapTypeCycler.buildMapTypeAction(carContext, app, settings, scope))
+        } else {
+            actionStripBuilder.addAction(closureAction)
+        }
+        val actionStrip = actionStripBuilder.build()
 
         val templateBuilder = NavigationTemplate.Builder()
             .setActionStrip(actionStrip)

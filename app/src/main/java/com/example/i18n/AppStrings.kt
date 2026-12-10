@@ -704,6 +704,34 @@ interface AppStrings {
     val diagMapLastPhoneReload: String
     val diagMapLastCarReload: String
     val diagMapNone: String
+    // GUIDE (L5, R1, R5, A1, A2, C1, C4)
+    val settingsLandmarksAndLightsTitle: String
+    val settingsLandmarksAndLightsSubtitle: String
+    val settingsRoutePreferencesSection: String
+    val settingsPreferMainRoadsTitle: String
+    val settingsPreferMainRoadsSubtitle: String
+    val settingsAvoidUnpavedTitle: String
+    val settingsAvoidUnpavedSubtitle: String
+    val settingsAvoidUnprotectedLeftsTitle: String
+    val settingsAvoidLeftsOff: String
+    val settingsAvoidLeftsSome: String
+    val settingsAvoidLeftsStrongly: String
+    val routeBadgeUnprotectedLeftsFormat: String
+    val routeBadgeUnpavedFormat: String
+    val routeBadgeMostlyMainRoads: String
+    val settingsMinimalAlertsTitle: String
+    val settingsMinimalAlertsSubtitle: String
+    val settingsMinimalAlertsActiveNote: String
+    val driveMinimalAlertsBadge: String
+    val carActionMinimalAlerts: String
+    val settingsAutoDeclutterTitle: String
+    val settingsAutoDeclutterSubtitle: String
+    val diagSectionManeuverReferences: String
+    val diagNoManeuverReferences: String
+    val diagSectionFramePerformance: String
+    val diagAvgFpsLabel: String
+    val diagP95FrameMsLabel: String
+    val diagPerfReductionsLabel: String
 }
 
 val LocalAppStrings = compositionLocalOf<AppStrings> { EnglishStrings }

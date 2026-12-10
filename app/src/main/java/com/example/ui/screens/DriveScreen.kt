@@ -153,6 +153,7 @@ fun DriveScreen(
             com.example.map.LaneOverlayBuilder.build(navState.route, navState.currentManeuverIndex, navState.snappedShapeIndex, navState.distanceToNextManeuverMeters, navState.effectiveTravelMode, navState.isOffRoute, settings.laneHighlightOnMapEnabled, startDistanceMeters = laneStartDist, isFocusMode = navState.turnFocusActive, focusManeuverIndex = focusIdx, laneConfidence = navState.laneConfidence, assumedLane = navState.assumedLane, sideHint = navState.laneSideHint)
         }
     } else null
+    val declutter = com.example.ui.components.rememberDriveDeclutterState(navState.isNavigating, navState.currentSpeedMps, settings.autoDeclutterDriveScreen)
     val arrowDistBucket = if (navState.distanceToNextManeuverMeters <= com.example.map.ManeuverArrowGeometry.BEFORE_MANEUVER_METERS) (navState.snappedRouteProgressMeters / 1.5).toInt() else (navState.distanceToNextManeuverMeters / 10.0).toInt()
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -192,6 +193,7 @@ fun DriveScreen(
             laneConfidence = navState.laneConfidence,
             destinationParkingSpots = destParkingSpots, show3DBuildings = settings.show3DBuildings, mapDetails = settings.mapDetails, viewportRoadAlerts = viewportRoadAlerts,
             positionMarkerStyle = settings.positionMarkerStyle, hasArrived = navState.hasArrived,
+            activeManeuverReference = navState.activeManeuverReference, countedTrafficSignals = navState.countedTrafficSignals, distanceToManeuverMeters = navState.displayedManeuverDistanceMeters,
             isGpsPoor = !navState.isSimulatingDrive && (navState.isGpsSignalLost || (gpsFix?.accuracyMeters ?: 0f) > 35f || gpsFix == null),
             cameraCommand = cameraCmd,
             cameraGeneration = cameraGeneration,
@@ -200,7 +202,8 @@ fun DriveScreen(
             navVehicleBearing = if (navState.isNavigating) navState.snappedBearing else null,
             onMapLongClick = { lat, lon -> viewModel.dropPinOnMap(lat, lon) },
             onRouteTapped = { idx -> viewModel.selectCandidateRoute(idx) },
-            onUserMovedMap = { viewModel.pauseCameraFollow() },
+            onUserMovedMap = { declutter.onMapTapReveal(); viewModel.pauseCameraFollow() },
+            onMapTapped = { declutter.onMapTapReveal() },
             onMapBearingChanged = { bearing -> mapCameraBearingDegrees = bearing },
             onMapViewportChanged = { lat, lon, zoom -> viewModel.onMapViewportChanged(lat, lon, zoom) },
             modifier = Modifier.fillMaxSize()
@@ -257,7 +260,7 @@ fun DriveScreen(
 
         // 3. Left / Start side: Speed Limit & Live Speedometer Cluster + S1 Simulator Speed Buttons
         val showSpeedCluster = !navState.isWalkingMode && (navState.isNavigating || gpsFix != null)
-        val showSimSpeedButtons = navState.isNavigating && navState.isSimulatingDrive
+        val showSimSpeedButtons = navState.isNavigating && navState.isSimulatingDrive && !declutter.hideSecondaryControls
         if (showSpeedCluster || showSimSpeedButtons) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -318,7 +321,7 @@ fun DriveScreen(
             onToggle3DView = { viewModel.toggle3DView() },
             onToggleCompassMode = { viewModel.toggleCompassHeadingMode() },
             onRecenter = { viewModel.recenterCamera() }, onOpenMapLayers = { viewModel.openMapModesSheet() },
-            onOpenReportSheet = { showReportSheet = true },
+            onOpenReportSheet = { showReportSheet = true }, hideSecondaryControls = declutter.hideSecondaryControls,
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = if (showRouteProgressBar) 44.dp else 12.dp, bottom = bottomRailPadding)
         )
 

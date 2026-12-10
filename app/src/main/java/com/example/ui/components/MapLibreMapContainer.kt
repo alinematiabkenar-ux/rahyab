@@ -120,6 +120,9 @@ fun MapLibreMapContainer(
     positionMarkerStyle: String = "arrow",
     isGpsPoor: Boolean = false,
     hasArrived: Boolean = false,
+    activeManeuverReference: com.example.navigation.ManeuverReference? = null,
+    countedTrafficSignals: List<com.example.navigation.CountedTrafficSignal> = emptyList(),
+    distanceToManeuverMeters: Double = Double.MAX_VALUE,
     cameraCommand: CameraTargetCommand?,
     cameraGeneration: Long = 0L,
     viewportTopInsetPx: Int = 0,
@@ -128,6 +131,7 @@ fun MapLibreMapContainer(
     onMapLongClick: (Double, Double) -> Unit,
     onRouteTapped: (Int) -> Unit,
     onUserMovedMap: () -> Unit,
+    onMapTapped: () -> Unit = {},
     onMapBearingChanged: (Float) -> Unit,
     onMapViewportChanged: ((Double, Double, Double) -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -143,6 +147,7 @@ fun MapLibreMapContainer(
     val currentOnMapLongClick by rememberUpdatedState(onMapLongClick)
     val currentOnRouteTapped by rememberUpdatedState(onRouteTapped)
     val currentOnUserMovedMap by rememberUpdatedState(onUserMovedMap)
+    val currentOnMapTapped by rememberUpdatedState(onMapTapped)
     val currentOnMapBearingChanged by rememberUpdatedState(onMapBearingChanged)
     val currentOnMapViewportChanged by rememberUpdatedState(onMapViewportChanged)
     val currentLaneOverlay by rememberUpdatedState(laneOverlay)
@@ -163,7 +168,7 @@ fun MapLibreMapContainer(
     var lastAppliedHeadingBearing by remember { mutableFloatStateOf(Float.NaN) }
     var isMapTilted by remember { mutableStateOf(false) }
     var isAtLaneOverlayZoom by remember { mutableStateOf(false) }
-    var autoReduced3DForPerformance by remember { mutableStateOf(false) }
+    var perfDegradationLevel by remember { mutableStateOf(0) }
 
     // Throttled heading state for the map (at most 10 Hz and only when heading changes > 2 deg)
     var throttledHeadingDegrees by remember { mutableFloatStateOf(CompassTracker.normalizeAngle(userHeadingDegrees)) }
@@ -249,12 +254,12 @@ fun MapLibreMapContainer(
                 com.example.map.MapExtraLayersHelper.registerExtraOverlayLayers(context, style)
                 com.example.map.LaneMapLayerHelper.areLaneOverlayLayersReady(style)
             }.getOrDefault(false)
-            com.example.map.MapDetailsLayerController.applyVisibilityToStyle(
+            com.example.map.NavigationFramePerfStore.applyReductionsToStyle(
                 style = style,
+                degradationLevel = perfDegradationLevel,
                 displayMode = displayMode,
                 details = effectiveMapDetails,
-                isMapTilted = isMapTilted,
-                autoReduced3D = autoReduced3DForPerformance
+                isMapTilted = isMapTilted
             )
             if (preservedCamera.target != null) {
                 runCatching { map.moveCamera(CameraUpdateFactory.newCameraPosition(preservedCamera)) }
@@ -265,50 +270,51 @@ fun MapLibreMapContainer(
         }
     }
 
-    // 0. S4 MAP DETAILS VISIBILITY-ONLY ENGINE (zero full style reloads) + 3D BUILDINGS FPS FALLBACK
-    val shouldShow3DBuildings = effectiveMapDetails.buildings3d &&
-        displayMode != com.example.map.MapDisplayMode.DRIVE_SIMPLE &&
-        isMapTilted &&
-        !autoReduced3DForPerformance
-    LaunchedEffect(loadedStyle, displayMode, effectiveMapDetails, isMapTilted, autoReduced3DForPerformance) {
-        com.example.map.MapDetailsLayerController.applyVisibilityToStyle(
+    // 0. S4 MAP DETAILS VISIBILITY-ONLY ENGINE + C4 PROGRESSIVE FRAME PERF REDUCTIONS (zero style reloads)
+    LaunchedEffect(loadedStyle, displayMode, effectiveMapDetails, isMapTilted, perfDegradationLevel) {
+        com.example.map.NavigationFramePerfStore.applyReductionsToStyle(
             style = loadedStyle,
+            degradationLevel = perfDegradationLevel,
             displayMode = displayMode,
             details = effectiveMapDetails,
-            isMapTilted = isMapTilted,
-            autoReduced3D = autoReduced3DForPerformance
+            isMapTilted = isMapTilted
         )
     }
 
-    // Monitor UI frame intervals while 3D buildings are active; automatically reduce detail if FPS drops persistently (< 18 fps)
-    DisposableEffect(shouldShow3DBuildings) {
-        if (!shouldShow3DBuildings) {
+    // C4: Measure Choreographer frame time while actively navigating; progressively degrade if p95 > 33 ms for 10 s and restore when stable
+    val isActivelyNavigating = activeNavRoute != null
+    DisposableEffect(isActivelyNavigating) {
+        if (!isActivelyNavigating) {
+            perfDegradationLevel = 0
+            com.example.map.NavigationFramePerfStore.markIdle()
             onDispose { }
         } else {
-            val choreographer = Choreographer.getInstance()
+            val perfChoreographer = Choreographer.getInstance()
+            val tracker = com.example.map.NavigationFramePerfTracker()
             var lastFrameNs = 0L
-            var consecutiveSlowFrames = 0
-            val frameCallback = object : Choreographer.FrameCallback {
+            var lastPublishMs = 0L
+            val perfCallback = object : Choreographer.FrameCallback {
                 override fun doFrame(frameTimeNanos: Long) {
                     if (lastFrameNs != 0L) {
-                        val deltaMs = (frameTimeNanos - lastFrameNs) / 1_000_000L
-                        if (deltaMs > 58L) {
-                            consecutiveSlowFrames++
-                            if (consecutiveSlowFrames >= 24) {
-                                autoReduced3DForPerformance = true
-                                return
-                            }
-                        } else if (consecutiveSlowFrames > 0) {
-                            consecutiveSlowFrames--
+                        val deltaMs = (frameTimeNanos - lastFrameNs) / 1_000_000.0
+                        val nowMs = SystemClock.elapsedRealtime()
+                        val snap = tracker.recordFrameDuration(deltaMs, nowMs)
+                        if (snap.degradationLevel != perfDegradationLevel) {
+                            perfDegradationLevel = snap.degradationLevel
+                        }
+                        if (nowMs - lastPublishMs >= 1_000L) {
+                            lastPublishMs = nowMs
+                            com.example.map.NavigationFramePerfStore.update(snap)
                         }
                     }
                     lastFrameNs = frameTimeNanos
-                    choreographer.postFrameCallback(this)
+                    perfChoreographer.postFrameCallback(this)
                 }
             }
-            choreographer.postFrameCallback(frameCallback)
+            perfChoreographer.postFrameCallback(perfCallback)
             onDispose {
-                choreographer.removeFrameCallback(frameCallback)
+                perfChoreographer.removeFrameCallback(perfCallback)
+                com.example.map.NavigationFramePerfStore.markIdle()
             }
         }
     }
@@ -608,6 +614,15 @@ fun MapLibreMapContainer(
     }
     LaunchedEffect(loadedStyle, viewportRoadAlerts) {
         com.example.map.MapDetailsLayerController.updateRoadAlertsOverlay(loadedStyle, viewportRoadAlerts)
+    }
+    LaunchedEffect(loadedStyle, activeManeuverReference, countedTrafficSignals, distanceToManeuverMeters, activeNavRoute) {
+        val style = loadedStyle ?: return@LaunchedEffect
+        com.example.map.RouteReferenceMapLayerHelper.updateReferenceOverlays(
+            style = style,
+            distanceToManeuverMeters = if (activeNavRoute != null) distanceToManeuverMeters else Double.MAX_VALUE,
+            reference = if (activeNavRoute != null) activeManeuverReference else null,
+            countedSignals = if (activeNavRoute != null) countedTrafficSignals else emptyList()
+        )
     }
     LaunchedEffect(loadedStyle, displayMode, terrainSummits) {
         val style = loadedStyle ?: return@LaunchedEffect
@@ -950,8 +965,9 @@ fun MapLibreMapContainer(
                         }
                     }
 
-                    // Tap a candidate route line directly on the map to select it
+                    // Tap a candidate route line directly on the map to select it, or reveal decluttered buttons
                     map.addOnMapClickListener { latLng ->
+                        currentOnMapTapped()
                         val routes = currentCandidates
                         if (currentActiveRoute == null && routes.size > 1) {
                             var bestRouteIdx = -1

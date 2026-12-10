@@ -392,6 +392,17 @@ private fun RouteOptionCard(
             }
             Text(BilingualFormatter.formatDistance(route.distanceMeters, unit, language), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             Text("${strings.arrivalLabel} ${BilingualFormatter.formatArrivalTime(route.durationSeconds, language)}", style = MaterialTheme.typography.labelSmall, color = routeAccent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val prefBadges = com.example.navigation.RoutePreferenceScorer.formatPreviewBadges(route, unit, language, strings)
+            prefBadges.take(2).forEach { badge ->
+                Text(
+                    text = badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("route_pref_badge_$idx")
+                )
+            }
         }
     }
 }

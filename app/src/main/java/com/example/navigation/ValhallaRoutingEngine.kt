@@ -44,7 +44,8 @@ class ValhallaRoutingEngine(
     private val context: Context,
     private val packManager: StatePackManager,
     private val osmLaneRepository: com.example.data.packs.OsmLaneRepository? = null,
-    private val extrasDbReader: com.example.data.packs.ExtrasDbReader? = null
+    private val extrasDbReader: com.example.data.packs.ExtrasDbReader? = null,
+    private val hazardQueryForRoutes: ((List<OfflineRoute>) -> List<com.example.data.search.RoadHazardPoint>)? = null
 ) {
     private val mutex = Mutex()
     private val enginePool = ValhallaEnginePool<Valhalla>(
@@ -142,40 +143,33 @@ class ValhallaRoutingEngine(
                         packManager.cleanupLegacyUnifiedValhallaTilesOnce()
                         val engine = getOrCreateLocalValhallaForState(selectedCode, packVersion)
                             ?: throw IllegalStateException("Valhalla routing engine could not initialize for pack $selectedCode.")
-                        val fastestRaw = engine.routeRaw(fastestRequestJson)
+                        ValhallaRoutePreferenceHelper.logBundledValhallaVersionOnce(context, engine)
+                        val fastestRaw = ValhallaRoutePreferenceHelper.routeRawSafely(engine, origin, destination, options.copy(preferShortest = false), headingDegrees, 2)
                         val fastestParsed = ValhallaResponseParser.parseRoutes(fastestRaw)
                             .map { it.copy(travelMode = options.travelMode, routingPackCode = selectedCode) }
                         val shortestParsed = if (options.travelMode != TravelMode.DRIVE) null else runCatching {
-                            ValhallaResponseParser.parseRoutes(engine.routeRaw(shortestRequestJson))
-                                .firstOrNull()?.copy(travelMode = options.travelMode, routingPackCode = selectedCode)
+                            val sRaw = ValhallaRoutePreferenceHelper.routeRawSafely(engine, origin, destination, options.copy(preferShortest = true), headingDegrees, 0)
+                            ValhallaResponseParser.parseRoutes(sRaw).firstOrNull()?.copy(travelMode = options.travelMode, routingPackCode = selectedCode)
                         }.getOrNull()
                         val merged = ValhallaResponseParser.mergeFastestAndShortestRoutes(
-                            fastestRoutes = fastestParsed,
-                            shortestRoute = shortestParsed,
-                            preferShortest = options.preferShortest
+                            fastestRoutes = fastestParsed, shortestRoute = shortestParsed, preferShortest = options.preferShortest
                         ).map { it.copy(travelMode = options.travelMode, routingPackCode = selectedCode) }
-                        if (merged.isEmpty()) {
-                            throw IllegalStateException("No offline route found between these locations.")
-                        }
+                        if (merged.isEmpty()) throw IllegalStateException("No offline route found between these locations.")
                         var anyTraceSucceeded = false
                         val enriched = merged.map { route ->
-                            val traced = enrichRouteOffline(engine, route, options.travelMode)
-                                .copy(routingPackCode = selectedCode)
-                            if (traced.speedLimitsByShapeIndex.size > route.speedLimitsByShapeIndex.size) {
-                                anyTraceSucceeded = true
-                            }
+                            val traced = enrichRouteOffline(engine, route, options.travelMode).copy(routingPackCode = selectedCode)
+                            if (traced.speedLimitsByShapeIndex.size > route.speedLimitsByShapeIndex.size) anyTraceSucceeded = true
                             traced
                         }
-                        val elapsedMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(1L)
-                        val sanityWarning = evaluateAndLogDriveSanity(
-                            origin = origin,
-                            destination = destination,
-                            route = enriched.first(),
-                            packCode = selectedCode,
-                            packVersion = packVersion
+                        val scored = ValhallaRoutePreferenceHelper.scoreAndMaybeRetryOffline(
+                            engine, origin, destination, options, headingDegrees, selectedCode, enriched,
+                            enrichRoute = { r -> enrichRouteOffline(engine, r, options.travelMode) },
+                            queryHazardsForRoutes = hazardQueryForRoutes
                         )
-                        recordRouteDiagnostics(enriched.first(), elapsedMs, anyTraceSucceeded, selectedCode, sanityWarning)
-                        Result.success(enriched)
+                        val elapsedMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(1L)
+                        val sanityWarning = evaluateAndLogDriveSanity(origin, destination, scored.first(), selectedCode, packVersion)
+                        recordRouteDiagnostics(scored.first(), elapsedMs, anyTraceSucceeded, selectedCode, sanityWarning)
+                        Result.success(scored)
                     }
                 } catch (ule: UnsatisfiedLinkError) {
                     CrashLogManager.logError(context, "Valhalla", "Native Valhalla library load failed", ule)
@@ -240,8 +234,7 @@ class ValhallaRoutingEngine(
         if (route.shape.size < 2) return route
         val traced = runCatching {
             val encoded = ValhallaResponseParser.encodePolyline6(route.shape)
-            val traceReq = ValhallaResponseParser.buildTraceAttributesRequestJson(encoded, travelMode)
-            val traceRaw = engine.traceAttributesRaw(traceReq)
+            val traceRaw = ValhallaRoutePreferenceHelper.traceAttributesSafely(engine, encoded, travelMode)
             ValhallaResponseParser.enrichRouteWithTraceAttributes(route, traceRaw)
         }.onFailure { err ->
             CrashLogManager.logError(context, "ValhallaTrace", "Offline trace_attributes skipped", err)

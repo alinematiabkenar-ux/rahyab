@@ -164,7 +164,8 @@ internal fun DriveTopOverlay(
                 onReportWrongExit = onReportWrongExit,
                 suppressExitInfo = navState.isCurrentExitSuppressed,
                 turnFocusActive = isDriveMode && navState.turnFocusActive,
-                wideningLabel = wideningLabel
+                wideningLabel = wideningLabel,
+                maneuverReference = navState.activeManeuverReference
             )
 
             Row(
@@ -181,6 +182,23 @@ internal fun DriveTopOverlay(
                         language = language,
                         contentDescription = strings.trafficLightAheadLabel
                     )
+                }
+                if (settings.minimalAlertsEnabled) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = CockpitMidnight.copy(alpha = 0.90f),
+                        border = BorderStroke(1.dp, CyanBeacon.copy(alpha = 0.7f)),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier.testTag("minimal_alerts_active_badge")
+                    ) {
+                        Text(
+                            text = strings.driveMinimalAlertsBadge,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                 }
                 if (navState.isGpsSignalLost && !navState.isSimulatingDrive) {
                     GpsSignalLostPill(label = strings.gpsSignalLost)

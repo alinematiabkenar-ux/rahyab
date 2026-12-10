@@ -55,7 +55,10 @@ internal fun RahYabViewModel.buildCurrentRouteOptionsImpl(
         travelMode = travelMode,
         walkingSpeedKmh = s.walkingSpeedPreset.speedKmh,
         cyclingSpeedKmh = s.cyclingSpeedPreset.speedKmh,
-        avoidHillsWhenCycling = s.avoidHillsWhenCycling
+        avoidHillsWhenCycling = s.avoidHillsWhenCycling,
+        preferMainRoads = s.preferMainRoads,
+        avoidUnpavedRoads = s.avoidUnpavedRoads,
+        avoidUnprotectedLeftTurns = s.avoidUnprotectedLeftTurns
     )
 }
 
@@ -128,6 +131,8 @@ private fun RahYabViewModel.switchActiveNavigationRouteImpl(newRoute: OfflineRou
         force = true
     )
     loadFraCrossingsForRouteImpl(newRoute, cachedDbHazards)
+    RouteReferenceSessionCache.clear()
+    prefetchLandmarkPlacesForRouteImpl(newRoute)
 }
 
 internal fun RahYabViewModel.startNavigationImpl(forceSimulate: Boolean? = null) {
@@ -223,6 +228,8 @@ internal fun RahYabViewModel.startNavigationImpl(forceSimulate: Boolean? = null)
             loadFraCrossingsForRouteImpl(route, hazards)
         }
     }
+    RouteReferenceSessionCache.clear()
+    prefetchLandmarkPlacesForRouteImpl(route)
 
     // Start foreground service ONLY once when navigation begins; if already running, only update notification
     val firstInstruction = initialManeuver?.instructionEn ?: dest.name

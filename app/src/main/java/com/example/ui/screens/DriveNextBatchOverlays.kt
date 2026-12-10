@@ -180,7 +180,9 @@ internal fun DriveNextBatchOverlays(
                 centerLon = center.lon,
                 onSelectMode = { viewModel.selectMapModeOrStartDownload(it) },
                 onToggleDetail = { viewModel.toggleMapDetail(it) },
-                onDismiss = { viewModel.dismissMapModesSheet() }
+                onDismiss = { viewModel.dismissMapModesSheet() },
+                minimalAlertsEnabled = settings.minimalAlertsEnabled,
+                onToggleMinimalAlerts = { viewModel.setMinimalAlertsEnabled(it) }
             )
         }
     }

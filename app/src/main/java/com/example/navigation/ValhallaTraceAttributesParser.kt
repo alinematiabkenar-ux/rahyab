@@ -33,6 +33,11 @@ internal object ValhallaTraceAttributesParser {
         val rampStarts = mutableSetOf<Int>()
         val roadClasses = mutableMapOf<Int, String>()
         val edgeSpeedsMps = mutableMapOf<Int, Double>()
+        val unpavedMap = mutableMapOf<Int, Boolean>()
+        val surfaceMap = mutableMapOf<Int, String>()
+        val signalNodes = mutableSetOf<Int>()
+        val junctionNodes = mutableSetOf<Int>()
+        val edgeUses = mutableMapOf<Int, String>()
         val gradeSpans = mutableListOf<EdgeGradeSpan>()
         val lastIdx = shapeSize - 1
 
@@ -105,6 +110,11 @@ internal object ValhallaTraceAttributesParser {
             }
 
             val edgeUse = edge.optString("use", "").trim().lowercase()
+            if (edgeUse.isNotEmpty()) {
+                for (idx in beginIdx..ownedEndIdx) {
+                    edgeUses[idx] = edgeUse
+                }
+            }
             if (edgeUse == "ramp" || edgeUse == "turn_channel") {
                 rampStarts.add(beginIdx)
             }
@@ -113,6 +123,32 @@ internal object ValhallaTraceAttributesParser {
             if (roadClass.isNotEmpty()) {
                 for (idx in beginIdx..ownedEndIdx) {
                     roadClasses[idx] = roadClass
+                }
+            }
+
+            val surface = edge.optString("surface", "").trim().lowercase()
+            if (surface.isNotEmpty()) {
+                for (idx in beginIdx..ownedEndIdx) {
+                    surfaceMap[idx] = surface
+                }
+            }
+            val explicitUnpaved = if (edge.has("unpaved") && !edge.isNull("unpaved")) {
+                edge.optBoolean("unpaved", false)
+            } else null
+            val inferredUnpaved = explicitUnpaved ?: isUnpavedSurface(surface)
+            if (inferredUnpaved != null) {
+                for (idx in beginIdx..ownedEndIdx) {
+                    unpavedMap[idx] = inferredUnpaved
+                }
+            }
+
+            edge.optJSONObject("end_node")?.let { endNode ->
+                if (endNode.optBoolean("traffic_signal", false)) {
+                    signalNodes.add(endIdx)
+                }
+                val intersecting = endNode.optJSONArray("intersecting_edges")
+                if (intersecting != null && intersecting.length() > 0) {
+                    junctionNodes.add(endIdx)
                 }
             }
 
@@ -141,8 +177,20 @@ internal object ValhallaTraceAttributesParser {
             wayIdsByShapeIndex = wayIds,
             rampStartShapeIndices = rampStarts,
             roadClassByShapeIndex = roadClasses,
-            edgeSpeedMpsByShapeIndex = edgeSpeedsMps
+            edgeSpeedMpsByShapeIndex = edgeSpeedsMps,
+            unpavedByShapeIndex = unpavedMap,
+            surfaceByShapeIndex = surfaceMap,
+            trafficSignalShapeIndices = signalNodes,
+            junctionShapeIndices = junctionNodes,
+            edgeUseByShapeIndex = edgeUses
         )
+    }
+
+    private fun isUnpavedSurface(surface: String): Boolean? = when (surface) {
+        "" -> null
+        "paved_smooth", "paved", "paved_rough", "asphalt", "concrete", "paved_low_grade" -> false
+        "compacted", "dirt", "gravel", "path", "impassable", "unpaved", "sand", "ground", "mud", "grass", "earth" -> true
+        else -> null
     }
 
     private fun optFiniteDouble(obj: JSONObject, key: String): Double? {
@@ -179,6 +227,11 @@ internal object ValhallaTraceAttributesParser {
             traceData.rampStartShapeIndices.isEmpty() &&
             traceData.roadClassByShapeIndex.isEmpty() &&
             traceData.edgeSpeedMpsByShapeIndex.isEmpty() &&
+            traceData.unpavedByShapeIndex.isEmpty() &&
+            traceData.surfaceByShapeIndex.isEmpty() &&
+            traceData.trafficSignalShapeIndices.isEmpty() &&
+            traceData.junctionShapeIndices.isEmpty() &&
+            traceData.edgeUseByShapeIndex.isEmpty() &&
             steepGradeAlerts.isEmpty()
         ) {
             return route
@@ -287,6 +340,11 @@ internal object ValhallaTraceAttributesParser {
             edgeWayIdsByShapeIndex = mergedEdgeWayIds,
             roadClassByShapeIndex = mergedRoadClasses,
             edgeSpeedMpsByShapeIndex = mergedEdgeSpeeds,
+            unpavedByShapeIndex = route.unpavedByShapeIndex + traceData.unpavedByShapeIndex,
+            surfaceByShapeIndex = route.surfaceByShapeIndex + traceData.surfaceByShapeIndex,
+            valhallaTrafficSignalShapeIndices = route.valhallaTrafficSignalShapeIndices + traceData.trafficSignalShapeIndices,
+            junctionShapeIndices = route.junctionShapeIndices + traceData.junctionShapeIndices,
+            edgeUseByShapeIndex = route.edgeUseByShapeIndex + traceData.edgeUseByShapeIndex,
             roadAlerts = if (extraAlerts.isEmpty()) route.roadAlerts else route.roadAlerts + extraAlerts,
             hasRoadLaneGeometry = routeHasVerifiedGeometry
         )

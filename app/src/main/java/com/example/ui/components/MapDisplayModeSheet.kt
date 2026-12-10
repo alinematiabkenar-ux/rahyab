@@ -79,7 +79,9 @@ fun MapDisplayModeSheet(
     centerLon: Double?,
     onSelectMode: (MapDisplayMode) -> Unit,
     onToggleDetail: (MapDetailToggle) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    minimalAlertsEnabled: Boolean = false,
+    onToggleMinimalAlerts: ((Boolean) -> Unit)? = null
 ) {
     val strings = LocalAppStrings.current
     val language = LocalAppLanguage.current
@@ -186,6 +188,31 @@ fun MapDisplayModeSheet(
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
+                if (onToggleMinimalAlerts != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = strings.settingsMinimalAlertsTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        androidx.compose.material3.Switch(
+                            checked = minimalAlertsEnabled,
+                            onCheckedChange = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleMinimalAlerts(it)
+                            },
+                            modifier = Modifier.testTag("drive_menu_minimal_alerts_switch")
+                        )
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(bottom = 8.dp))
+                }
 
                 Row(
                     modifier = Modifier

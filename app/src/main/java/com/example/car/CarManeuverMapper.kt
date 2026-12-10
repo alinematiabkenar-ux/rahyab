@@ -273,7 +273,8 @@ object CarManeuverMapper {
         lanesImageProvider: ((List<LaneInfo>) -> androidx.car.app.model.CarIcon?)? = null,
         laneConfidence: LaneConfidence = LaneConfidence.HIGH,
         laneSideHint: LaneTargetSide? = null,
-        laneDecision: LaneGuidanceDecision? = null
+        laneDecision: LaneGuidanceDecision? = null,
+        maneuverReference: com.example.navigation.ManeuverReference? = null
     ): androidx.car.app.navigation.model.Step {
         val baseCue = formatFallbackStepCue(maneuver, language)
         val effectiveDecision = if (includeLanes && maneuver != null && maneuver.lanes.isNotEmpty()) {
@@ -293,10 +294,16 @@ object CarManeuverMapper {
             maneuver != null &&
             maneuver.lanes.isNotEmpty() &&
             (effectiveConfidence == LaneConfidence.LOW || effectiveDecision?.hasActionableLaneGuidance == false)
-        val cue = if (useLowConfidenceHint && effectiveSideHint != null) {
-            "$baseCue · ${formatCarLaneSideHint(effectiveSideHint, language)}"
+        val withRefCue = if (maneuverReference != null) {
+            val refLabel = com.example.navigation.ReferencePhraseFormatter.formatShortBannerLabel(maneuverReference, language)
+            "$refLabel · $baseCue"
         } else {
             baseCue
+        }
+        val cue = if (useLowConfidenceHint && effectiveSideHint != null) {
+            "$withRefCue · ${formatCarLaneSideHint(effectiveSideHint, language)}"
+        } else {
+            withRefCue
         }
         val carManeuver = if (maneuver != null) {
             toCarManeuver(maneuver)

@@ -590,6 +590,19 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     fun setAvoidHighways(avoid: Boolean) = setAvoidHighwaysImpl(avoid)
     fun setAvoidFerries(avoid: Boolean) = setAvoidFerriesImpl(avoid)
     fun setRoutePreference(preference: RoutePreference) = setRoutePreferenceImpl(preference)
+    fun setLandmarksAndTrafficLightsInDirections(enabled: Boolean) {
+        viewModelScope.launch { prefs.setLandmarksAndTrafficLightsInDirections(enabled) }
+    }
+    fun setPreferMainRoads(enabled: Boolean) = setPreferMainRoadsImpl(enabled)
+    fun setAvoidUnpavedRoads(enabled: Boolean) = setAvoidUnpavedRoadsImpl(enabled)
+    fun setAvoidUnprotectedLeftTurns(level: com.example.navigation.LeftTurnAvoidance) =
+        setAvoidUnprotectedLeftTurnsImpl(level)
+    fun setMinimalAlertsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefs.setMinimalAlertsEnabled(enabled, settings.value) }
+    }
+    fun setAutoDeclutterDriveScreen(enabled: Boolean) {
+        viewModelScope.launch { prefs.setAutoDeclutterDriveScreen(enabled) }
+    }
     fun saveGitHubRepository(owner: String, repo: String) = saveGitHubRepositoryImpl(owner, repo)
     fun savePackBaseUrl(url: String) = savePackBaseUrlImpl(url)
     fun completeOnboarding() { viewModelScope.launch { prefs.setOnboardingCompleted(true) } }

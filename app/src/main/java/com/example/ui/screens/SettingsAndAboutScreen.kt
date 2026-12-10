@@ -254,6 +254,28 @@ fun SettingsScreen(
                     testTag = "switch_voice_guidance"
                 )
                 SettingsToggleRow(
+                    label = strings.settingsLandmarksAndLightsTitle,
+                    checked = settings.landmarksAndTrafficLightsInDirections,
+                    onCheckedChange = { viewModel.setLandmarksAndTrafficLightsInDirections(it) },
+                    testTag = "switch_landmarks_and_lights"
+                )
+                Text(
+                    text = strings.settingsLandmarksAndLightsSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                SettingsToggleRow(
+                    label = strings.settingsAutoDeclutterTitle,
+                    checked = settings.autoDeclutterDriveScreen,
+                    onCheckedChange = { viewModel.setAutoDeclutterDriveScreen(it) },
+                    testTag = "switch_auto_declutter_drive"
+                )
+                Text(
+                    text = strings.settingsAutoDeclutterSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                SettingsToggleRow(
                     label = strings.speedWarningAudio,
                     checked = settings.speedWarningAudioEnabled,
                     onCheckedChange = { viewModel.setSpeedAudioEnabled(it) },
@@ -415,6 +437,19 @@ fun SettingsScreen(
                 icon = Icons.Filled.NotificationsActive
             ) {
                 SettingsToggleRow(
+                    label = strings.settingsMinimalAlertsTitle,
+                    checked = settings.minimalAlertsEnabled,
+                    onCheckedChange = { viewModel.setMinimalAlertsEnabled(it) },
+                    testTag = "switch_minimal_alerts"
+                )
+                Text(
+                    text = if (settings.minimalAlertsEnabled) strings.settingsMinimalAlertsActiveNote else strings.settingsMinimalAlertsSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (settings.minimalAlertsEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("minimal_alerts_note")
+                )
+                HorizontalDivider()
+                SettingsToggleRow(
                     label = strings.settingsJunctionViewTitle,
                     checked = settings.junctionPreviewEnabled,
                     onCheckedChange = { viewModel.setJunctionPreviewEnabled(it) },
@@ -479,59 +514,69 @@ fun SettingsScreen(
                 }
 
                 HorizontalDivider()
+                val indEnabled = !settings.minimalAlertsEnabled
                 SettingsToggleRow(
                     label = strings.speedLimitDropWarningToggle,
                     checked = settings.alertSpeedDropEnabled,
                     onCheckedChange = { viewModel.setAlertSpeedDropEnabled(it) },
-                    testTag = "switch_alert_speed_drop"
+                    testTag = "switch_alert_speed_drop",
+                    enabled = indEnabled
                 )
                 SettingsToggleRow(
                     label = strings.alertToggleSharpCurve,
                     checked = settings.alertSharpCurveEnabled,
                     onCheckedChange = { viewModel.setAlertSharpCurveEnabled(it) },
-                    testTag = "switch_alert_sharp_curve"
+                    testTag = "switch_alert_sharp_curve",
+                    enabled = indEnabled
                 )
                 SettingsToggleRow(
                     label = strings.alertToggleTollBooth,
                     checked = settings.alertTollBoothEnabled,
                     onCheckedChange = { viewModel.setAlertTollBoothEnabled(it) },
-                    testTag = "switch_alert_toll_booth"
+                    testTag = "switch_alert_toll_booth",
+                    enabled = indEnabled
                 )
                 SettingsToggleRow(
                     label = strings.alertToggleRailroad,
                     checked = settings.alertRailroadEnabled,
                     onCheckedChange = { viewModel.setAlertRailroadEnabled(it) },
-                    testTag = "switch_alert_railroad"
+                    testTag = "switch_alert_railroad",
+                    enabled = indEnabled
                 )
                 SettingsToggleRow(
                     label = strings.alertToggleSteepGrade,
                     checked = settings.alertSteepGradeEnabled,
                     onCheckedChange = { viewModel.setAlertSteepGradeEnabled(it) },
-                    testTag = "switch_alert_steep_grade"
+                    testTag = "switch_alert_steep_grade",
+                    enabled = indEnabled
                 )
                 SettingsToggleRow(
                     label = strings.alertToggleSchoolZone,
                     checked = settings.alertSchoolZoneEnabled,
                     onCheckedChange = { viewModel.setAlertSchoolZoneEnabled(it) },
-                    testTag = "switch_alert_school_zone"
+                    testTag = "switch_alert_school_zone",
+                    enabled = indEnabled
                 )
                 SettingsToggleRow(
                     label = strings.alertToggleSpeedCamera,
                     checked = settings.alertSpeedCameraEnabled,
                     onCheckedChange = { viewModel.setAlertSpeedCameraEnabled(it) },
-                    testTag = "switch_alert_speed_camera"
+                    testTag = "switch_alert_speed_camera",
+                    enabled = indEnabled
                 )
                 SettingsToggleRow(
                     label = strings.alertToggleRedLightCamera,
                     checked = settings.alertRedLightCameraEnabled,
                     onCheckedChange = { viewModel.setAlertRedLightCameraEnabled(it) },
-                    testTag = "switch_alert_red_light_camera"
+                    testTag = "switch_alert_red_light_camera",
+                    enabled = indEnabled
                 )
                 SettingsToggleRow(
                     label = strings.alertToggleSpeedBump,
                     checked = settings.alertSpeedBumpEnabled,
                     onCheckedChange = { viewModel.setAlertSpeedBumpEnabled(it) },
-                    testTag = "switch_alert_speed_bump"
+                    testTag = "switch_alert_speed_bump",
+                    enabled = indEnabled
                 )
                 HorizontalDivider()
                 Text(
@@ -550,7 +595,8 @@ fun SettingsScreen(
                     label = strings.alertToggleTrafficLight,
                     checked = settings.alertTrafficLightEnabled,
                     onCheckedChange = { viewModel.setAlertTrafficLightEnabled(it) },
-                    testTag = "switch_alert_traffic_light"
+                    testTag = "switch_alert_traffic_light",
+                    enabled = indEnabled
                 )
                 SettingsToggleRow(
                     label = strings.showStopSignsToggle,
@@ -562,7 +608,8 @@ fun SettingsScreen(
                     label = strings.alertToggleStopSign,
                     checked = settings.alertStopSignEnabled,
                     onCheckedChange = { viewModel.setAlertStopSignEnabled(it) },
-                    testTag = "switch_alert_stop_sign"
+                    testTag = "switch_alert_stop_sign",
+                    enabled = indEnabled
                 )
                 HorizontalDivider()
                 SettingsToggleRow(
@@ -835,6 +882,56 @@ fun SettingsScreen(
                     onCheckedChange = { viewModel.setAvoidFerries(it) },
                     testTag = "switch_avoid_ferries"
                 )
+                HorizontalDivider()
+                Text(
+                    text = strings.settingsRoutePreferencesSection,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                SettingsToggleRow(
+                    label = strings.settingsPreferMainRoadsTitle,
+                    checked = settings.preferMainRoads,
+                    onCheckedChange = { viewModel.setPreferMainRoads(it) },
+                    testTag = "switch_prefer_main_roads"
+                )
+                Text(
+                    text = strings.settingsPreferMainRoadsSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                SettingsToggleRow(
+                    label = strings.settingsAvoidUnpavedTitle,
+                    checked = settings.avoidUnpavedRoads,
+                    onCheckedChange = { viewModel.setAvoidUnpavedRoads(it) },
+                    testTag = "switch_avoid_unpaved_roads"
+                )
+                Text(
+                    text = strings.settingsAvoidUnpavedSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(strings.settingsAvoidUnprotectedLeftsTitle, style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val leftChoices = listOf(
+                        com.example.navigation.LeftTurnAvoidance.OFF to strings.settingsAvoidLeftsOff,
+                        com.example.navigation.LeftTurnAvoidance.SOME to strings.settingsAvoidLeftsSome,
+                        com.example.navigation.LeftTurnAvoidance.STRONGLY to strings.settingsAvoidLeftsStrongly
+                    )
+                    leftChoices.forEach { (level, label) ->
+                        FilterChip(
+                            selected = settings.avoidUnprotectedLeftTurns == level,
+                            onClick = { viewModel.setAvoidUnprotectedLeftTurns(level) },
+                            label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("avoid_lefts_${level.code}_chip")
+                        )
+                    }
+                }
             }
         }
 
@@ -1242,7 +1339,8 @@ private fun SettingsToggleRow(
     label: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    testTag: String
+    testTag: String,
+    enabled: Boolean = true
 ) {
     Row(
         modifier = Modifier
@@ -1251,10 +1349,16 @@ private fun SettingsToggleRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+            modifier = Modifier.weight(1f)
+        )
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            enabled = enabled,
             modifier = Modifier.testTag(testTag)
         )
     }

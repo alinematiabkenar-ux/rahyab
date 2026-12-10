@@ -310,7 +310,10 @@ internal class HeadlessAutoNavigator(
             avoidFerries = s.avoidFerries,
             preferShortest = s.routePreference == RoutePreference.SHORTEST,
             avoidLocations = closures,
-            travelMode = TravelMode.DRIVE
+            travelMode = TravelMode.DRIVE,
+            preferMainRoads = s.preferMainRoads,
+            avoidUnpavedRoads = s.avoidUnpavedRoads,
+            avoidUnprotectedLeftTurns = s.avoidUnprotectedLeftTurns
         )
     }
 }

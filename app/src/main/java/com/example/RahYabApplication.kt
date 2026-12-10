@@ -45,7 +45,19 @@ class RahYabApplication : Application() {
     private val onlineSearchDelegate = lazy { OnlineOregonDevSearchClient() }
     val onlineOregonDevSearchClient: OnlineOregonDevSearchClient by onlineSearchDelegate
 
-    private val routingEngineDelegate = lazy { ValhallaRoutingEngine(this, packManager, osmLaneRepository, extrasDbReader) }
+    private val routingEngineDelegate = lazy {
+        ValhallaRoutingEngine(this, packManager, osmLaneRepository, extrasDbReader) { routes ->
+            val pts = routes.flatMap { it.shape }
+            if (pts.isEmpty()) emptyList() else kotlinx.coroutines.runBlocking {
+                val minLat = pts.minOf { it.lat } - 0.02
+                val maxLat = pts.maxOf { it.lat } + 0.02
+                val minLon = pts.minOf { it.lon } - 0.02
+                val maxLon = pts.maxOf { it.lon } + 0.02
+                offlineSearchEngine.queryRoadHazardsInBounds(minLat, maxLat, minLon, maxLon) +
+                    offlineSearchEngine.queryTrafficSignalsInBounds(minLat, maxLat, minLon, maxLon)
+            }
+        }
+    }
     val routingEngine: ValhallaRoutingEngine by routingEngineDelegate
 
     private val locationTrackerDelegate = lazy { LocationTracker(this) }

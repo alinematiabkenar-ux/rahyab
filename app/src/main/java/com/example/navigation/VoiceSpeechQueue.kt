@@ -47,6 +47,7 @@ internal class VoiceSpeechQueue(
     private val pendingInstructions = ArrayDeque<QueuedInstruction>()
     private val pendingLowPriorityAlerts = PendingLowPriorityAlertQueue()
     private val pendingPostSpeechActions = ArrayDeque<QueuedPostAction>()
+    private val nonManeuverThrottler = NonManeuverSpeechThrottler()
     @Volatile private var activeInstruction: ActiveInstruction? = null
     @Volatile var playbackSink: SpeechPlaybackSink? = null
 
@@ -141,6 +142,10 @@ internal class VoiceSpeechQueue(
             onInstructionNotConsumed(context, "tts_not_initialized")
             return false
         }
+        if (!forcePreempt && !nonManeuverThrottler.shouldAllow(priority, now)) {
+            traceLog.record(traceLog.createInitialRecord(instructionId, text, effectiveLanguage, priority, context, 1, now, 0L, SpeechLifecycleState.CANCELED, "non_maneuver_throttled_4s"))
+            return false
+        }
 
         var preemptReason: String? = null
         var queuedInstead = false
@@ -203,6 +208,7 @@ internal class VoiceSpeechQueue(
         synchronized(sequenceLock) {
             activeInstruction = inst; pendingSegments.clear(); segments.forEach { pendingSegments.addLast(it) }
         }
+        nonManeuverThrottler.recordSpoken(priority, now)
         traceLog.record(traceLog.createInitialRecord(instructionId, text, effectiveLanguage, priority, context, segments.size, selectedAtMs, now, SpeechLifecycleState.QUEUED))
         engineSelector.requestDuckingFocus()
         dispatchNextSegment(gen)

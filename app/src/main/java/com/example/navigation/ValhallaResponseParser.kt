@@ -29,8 +29,13 @@ object ValhallaResponseParser {
 
     fun buildTraceAttributesRequestJson(
         encodedPolyline6: String,
-        travelMode: TravelMode = TravelMode.DRIVE
-    ): String = ValhallaRequestBuilder.buildTraceAttributesRequestJson(encodedPolyline6, travelMode)
+        travelMode: TravelMode = TravelMode.DRIVE,
+        includeExtendedAttributes: Boolean = true
+    ): String = ValhallaRequestBuilder.buildTraceAttributesRequestJson(
+        encodedPolyline6 = encodedPolyline6,
+        travelMode = travelMode,
+        includeExtendedAttributes = includeExtendedAttributes
+    )
 
     data class TraceAttributesData(
         val speedLimitsByShapeIndex: Map<Int, Int>,
@@ -40,7 +45,12 @@ object ValhallaResponseParser {
         val wayIdsByShapeIndex: Map<Int, Long> = emptyMap(),
         val rampStartShapeIndices: Set<Int> = emptySet(),
         val roadClassByShapeIndex: Map<Int, String> = emptyMap(),
-        val edgeSpeedMpsByShapeIndex: Map<Int, Double> = emptyMap()
+        val edgeSpeedMpsByShapeIndex: Map<Int, Double> = emptyMap(),
+        val unpavedByShapeIndex: Map<Int, Boolean> = emptyMap(),
+        val surfaceByShapeIndex: Map<Int, String> = emptyMap(),
+        val trafficSignalShapeIndices: Set<Int> = emptySet(),
+        val junctionShapeIndices: Set<Int> = emptySet(),
+        val edgeUseByShapeIndex: Map<Int, String> = emptyMap()
     )
 
     fun parseTraceAttributes(traceJson: String, shapeSize: Int): TraceAttributesData =

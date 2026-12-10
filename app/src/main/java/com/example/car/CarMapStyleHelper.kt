@@ -205,6 +205,12 @@ internal object CarMapStyleHelper {
                 laneConfidence = nav.laneConfidence,
                 isNightMode = isNightMode
             )
+            com.example.map.RouteReferenceMapLayerHelper.updateReferenceOverlays(
+                style = style,
+                distanceToManeuverMeters = if (nav.isNavigating && !nav.hasArrived) nav.displayedManeuverDistanceMeters else Double.MAX_VALUE,
+                reference = nav.activeManeuverReference,
+                countedSignals = nav.countedTrafficSignals
+            )
             return if (nav.isNavigating && laneHighlightEnabled) laneOverlay else null
         }
         return null

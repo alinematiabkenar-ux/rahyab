@@ -179,6 +179,27 @@ enum class RoutePreference(val code: String) {
     SHORTEST("shortest")
 }
 
+enum class LeftTurnAvoidance(val code: String) {
+    OFF("off"),
+    SOME("some"),
+    STRONGLY("strongly");
+
+    companion object {
+        fun fromCode(raw: String?): LeftTurnAvoidance =
+            entries.firstOrNull { it.code.equals(raw, ignoreCase = true) } ?: SOME
+    }
+}
+
+data class RoutePreferenceMetrics(
+    val minorRoadShare: Double = 0.0,
+    val minorRoadSeconds: Double = 0.0,
+    val unpavedMeters: Double = 0.0,
+    val unprotectedLeftCount: Int = 0,
+    val unprotectedLeftLocations: List<LatLon> = emptyList(),
+    val effectiveScoreSeconds: Double = 0.0,
+    val wasCappedByTimeLimit: Boolean = false
+)
+
 data class OfflineRoute(
     val id: String,
     val summaryLabel: String,
@@ -201,7 +222,13 @@ data class OfflineRoute(
     val routingPackCode: String? = null,
     val roadClassByShapeIndex: Map<Int, String> = emptyMap(),
     val laneSectionProfilesByManeuverIndex: Map<Int, LaneSectionProfile> = emptyMap(),
-    val edgeSpeedMpsByShapeIndex: Map<Int, Double> = emptyMap()
+    val edgeSpeedMpsByShapeIndex: Map<Int, Double> = emptyMap(),
+    val unpavedByShapeIndex: Map<Int, Boolean> = emptyMap(),
+    val surfaceByShapeIndex: Map<Int, String> = emptyMap(),
+    val valhallaTrafficSignalShapeIndices: Set<Int> = emptySet(),
+    val junctionShapeIndices: Set<Int> = emptySet(),
+    val edgeUseByShapeIndex: Map<Int, String> = emptyMap(),
+    val preferenceMetrics: RoutePreferenceMetrics? = null
 ) {
     /** G2: Precomputed once per route/reroute for O(1) distance, expected time, and road class queries. */
     val geoIndex: RouteGeoIndex by lazy(LazyThreadSafetyMode.PUBLICATION) { RouteGeoIndex.build(this) }
@@ -216,7 +243,11 @@ data class RouteOptions(
     val travelMode: TravelMode = TravelMode.DRIVE,
     val walkingSpeedKmh: Double = WalkingSpeedPreset.NORMAL.speedKmh,
     val cyclingSpeedKmh: Double = CyclingSpeedPreset.NORMAL.speedKmh,
-    val avoidHillsWhenCycling: Boolean = false
+    val avoidHillsWhenCycling: Boolean = false,
+    val preferMainRoads: Boolean = false,
+    val avoidUnpavedRoads: Boolean = true,
+    val avoidUnprotectedLeftTurns: LeftTurnAvoidance = LeftTurnAvoidance.SOME,
+    val excludeLocationRadiusMeters: Int? = null
 ) {
     val isPedestrian: Boolean
         get() = travelMode == TravelMode.WALK
@@ -292,7 +323,9 @@ data class ActiveNavigationState(
     val timingBearingDegrees: Float = snappedBearing,
     val timingCompensatedProgressMeters: Double = snappedRouteProgressMeters,
     val timingLookaheadMeters: Double = 0.0,
-    val timingDistanceToNextManeuverMeters: Double = distanceToNextManeuverMeters
+    val timingDistanceToNextManeuverMeters: Double = distanceToNextManeuverMeters,
+    val activeManeuverReference: ManeuverReference? = null,
+    val countedTrafficSignals: List<CountedTrafficSignal> = emptyList()
 ) {
     val effectiveTravelMode: TravelMode
         get() = if (isWalkingMode) TravelMode.WALK else travelMode
@@ -332,14 +365,15 @@ data class ActiveNavigationState(
         get() = route?.maneuvers?.firstOrNull { it.index == activeJunctionManeuverIndex } ?: displayedManeuver
 
     /**
-     * Secondary "Then ..." maneuver preview shown below the top banner when the subsequent turn
-     * comes soon after the immediate maneuver (within 500 m or 45 s).
+     * C2: Secondary "Then ..." maneuver preview shown ONLY when the subsequent turn is within
+     * 250 m (city) or 800 m (highway).
      */
     val thenManeuver: RouteManeuver?
         get() {
             val cur = currentManeuver ?: return null
             val next = route?.maneuvers?.getOrNull(currentManeuverIndex + 1) ?: return null
-            return if (cur.lengthMeters <= 500.0 || cur.timeSeconds <= 45.0) next else null
+            val isHighway = cur.isHighwayExitOrSplit || (currentSpeedLimitMph ?: 0) >= 50
+            return if (com.example.ui.components.BannerReadabilityPolicy.shouldShowThenManeuver(cur, next, isHighway)) next else null
         }
 
     val displayedThenManeuver: RouteManeuver?
@@ -349,7 +383,8 @@ data class ActiveNavigationState(
             val listIdx = maneuvers.indexOfFirst { it.index == active.index }
             if (listIdx < 0) return null
             val next = maneuvers.getOrNull(listIdx + 1) ?: return null
-            return if (active.lengthMeters <= 500.0 || active.timeSeconds <= 45.0) next else null
+            val isHighway = active.isHighwayExitOrSplit || (currentSpeedLimitMph ?: 0) >= 50
+            return if (com.example.ui.components.BannerReadabilityPolicy.shouldShowThenManeuver(active, next, isHighway)) next else null
         }
 }
 

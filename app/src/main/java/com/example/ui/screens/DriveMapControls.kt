@@ -79,6 +79,7 @@ internal fun DriveControlRail(
     onRecenter: () -> Unit,
     onOpenMapLayers: () -> Unit,
     onOpenReportSheet: () -> Unit,
+    hideSecondaryControls: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -89,132 +90,136 @@ internal fun DriveControlRail(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Simulate Wrong Turn button (only visible when Simulate Drive is active)
-        if (navState.isNavigating && navState.isSimulatingDrive) {
+        if (!hideSecondaryControls) {
+            // Simulate Wrong Turn button (only visible when Simulate Drive is active)
+            if (navState.isNavigating && navState.isSimulatingDrive) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = AlertRed,
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .clickable(onClick = onTriggerSimulatedWrongTurn)
+                        .testTag("simulate_wrong_turn_button")
+                ) {
+                    Text(
+                        text = strings.simulateWrongTurn,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
+            // Small online/offline cloud status indicator
+            val isOnlineActive = networkState.isOnline && settings.onlineFeaturesEnabled
+            SmallCockpitButton(
+                icon = if (isOnlineActive) Icons.Filled.Cloud else Icons.Filled.CloudOff,
+                contentDescription = if (!settings.onlineFeaturesEnabled) {
+                    strings.cloudStatusDisabled
+                } else if (networkState.isWifi) {
+                    strings.cloudStatusOnlineWifi
+                } else if (networkState.isOnline) {
+                    strings.cloudStatusOnlineMobile
+                } else {
+                    strings.cloudStatusOffline
+                },
+                onClick = onOpenCloudStatus,
+                testTag = "cloud_status_button",
+                tint = if (isOnlineActive) AlertSafeGreen else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            // One-tap Sygic-style Simulate button (red when active)
+            SimulateToggleButton(
+                isSimulating = isSimulationActive,
+                contentDescription = strings.simulateButtonLabel,
+                onClick = onToggleSimulation
+            )
+
+            // Simulation Speed button (1x..32x) — visible ONLY while simulation is on
+            if (isSimulationActive) {
+                SimulationSpeedButton(
+                    speedMultiplier = simulationSpeed,
+                    language = language,
+                    contentDescription = strings.simulationSpeedLabel,
+                    onTapCycle = onCycleSimulationSpeed,
+                    onLongPressReset = onResetSimulationSpeed
+                )
+            }
+
+            // Repeat last spoken instruction button during navigation
+            if (navState.isNavigating) {
+                SmallCockpitButton(
+                    icon = Icons.Filled.Replay,
+                    contentDescription = strings.repeatVoice,
+                    onClick = onRepeatVoice,
+                    testTag = "repeat_voice_button"
+                )
+            }
+
+            // Voice mute/unmute & offline English voice command mic
+            SmallCockpitButton(
+                icon = if (settings.voiceGuidanceEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                contentDescription = if (settings.voiceGuidanceEnabled) strings.muteVoice else strings.unmuteVoice,
+                onClick = onToggleVoice, testTag = "toggle_voice_button"
+            )
+            SmallCockpitButton(
+                icon = Icons.Filled.Mic, contentDescription = strings.voiceCommandMicDesc,
+                onClick = onStartVoiceCommand, testTag = "drive_voice_command_mic_button", tint = MaterialTheme.colorScheme.primary
+            )
+
+            // Map display mode layers picker button (right control column during active navigation; top-right under search bar in browse mode)
+            if (navState.isNavigating) {
+                SmallCockpitButton(
+                    icon = Icons.Filled.Layers,
+                    contentDescription = strings.mapLayersButtonDesc,
+                    onClick = onOpenMapLayers,
+                    highlight = settings.mapDisplayMode != com.example.map.MapDisplayMode.CITY,
+                    testTag = "map_layers_button"
+                )
+            }
+
+            // 3D / 2D camera toggle
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = AlertRed,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                 shadowElevation = 6.dp,
                 modifier = Modifier
-                    .clickable(onClick = onTriggerSimulatedWrongTurn)
-                    .testTag("simulate_wrong_turn_button")
+                    .size(50.dp)
+                    .clickable(onClick = onToggle3DView)
+                    .testTag("toggle_3d_button")
             ) {
-                Text(
-                    text = strings.simulateWrongTurn,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (settings.is3DView) strings.view3D else strings.view2D,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
-        }
 
-        // Small online/offline cloud status indicator
-        val isOnlineActive = networkState.isOnline && settings.onlineFeaturesEnabled
-        SmallCockpitButton(
-            icon = if (isOnlineActive) Icons.Filled.Cloud else Icons.Filled.CloudOff,
-            contentDescription = if (!settings.onlineFeaturesEnabled) {
-                strings.cloudStatusDisabled
-            } else if (networkState.isWifi) {
-                strings.cloudStatusOnlineWifi
-            } else if (networkState.isOnline) {
-                strings.cloudStatusOnlineMobile
-            } else {
-                strings.cloudStatusOffline
-            },
-            onClick = onOpenCloudStatus,
-            testTag = "cloud_status_button",
-            tint = if (isOnlineActive) AlertSafeGreen else MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        // One-tap Sygic-style Simulate button (red when active)
-        SimulateToggleButton(
-            isSimulating = isSimulationActive,
-            contentDescription = strings.simulateButtonLabel,
-            onClick = onToggleSimulation
-        )
-
-        // Simulation Speed button (1x..32x) — visible ONLY while simulation is on
-        if (isSimulationActive) {
-            SimulationSpeedButton(
-                speedMultiplier = simulationSpeed,
-                language = language,
-                contentDescription = strings.simulationSpeedLabel,
-                onTapCycle = onCycleSimulationSpeed,
-                onLongPressReset = onResetSimulationSpeed
+            // Interactive Compass Button (needle points to geographic North; tap toggles North-Up / Heading-Up)
+            CompassControlButton(
+                mapBearingDegrees = mapCameraBearingDegrees,
+                isHeadingUpMode = isHeadingUpMode,
+                contentDescription = if (isHeadingUpMode) strings.compassNorthUp else strings.compassHeadingUp,
+                onClick = onToggleCompassMode
             )
         }
 
-        // Repeat last spoken instruction button during navigation
-        if (navState.isNavigating) {
+        // Recenter GPS: kept while decluttered ONLY when camera following is paused
+        if (!hideSecondaryControls || !isCameraFollowing) {
             SmallCockpitButton(
-                icon = Icons.Filled.Replay,
-                contentDescription = strings.repeatVoice,
-                onClick = onRepeatVoice,
-                testTag = "repeat_voice_button"
+                icon = Icons.Filled.MyLocation,
+                contentDescription = strings.recenter,
+                onClick = onRecenter,
+                highlight = !isCameraFollowing,
+                testTag = "recenter_gps_button"
             )
         }
 
-        // Voice mute/unmute & offline English voice command mic
-        SmallCockpitButton(
-            icon = if (settings.voiceGuidanceEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
-            contentDescription = if (settings.voiceGuidanceEnabled) strings.muteVoice else strings.unmuteVoice,
-            onClick = onToggleVoice, testTag = "toggle_voice_button"
-        )
-        SmallCockpitButton(
-            icon = Icons.Filled.Mic, contentDescription = strings.voiceCommandMicDesc,
-            onClick = onStartVoiceCommand, testTag = "drive_voice_command_mic_button", tint = MaterialTheme.colorScheme.primary
-        )
-
-        // Map display mode layers picker button (right control column during active navigation; top-right under search bar in browse mode)
-        if (navState.isNavigating) {
-            SmallCockpitButton(
-                icon = Icons.Filled.Layers,
-                contentDescription = strings.mapLayersButtonDesc,
-                onClick = onOpenMapLayers,
-                highlight = settings.mapDisplayMode != com.example.map.MapDisplayMode.CITY,
-                testTag = "map_layers_button"
-            )
-        }
-
-        // 3D / 2D camera toggle
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-            shadowElevation = 6.dp,
-            modifier = Modifier
-                .size(50.dp)
-                .clickable(onClick = onToggle3DView)
-                .testTag("toggle_3d_button")
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(
-                    text = if (settings.is3DView) strings.view3D else strings.view2D,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-        }
-
-        // Interactive Compass Button (needle points to geographic North; tap toggles North-Up / Heading-Up)
-        CompassControlButton(
-            mapBearingDegrees = mapCameraBearingDegrees,
-            isHeadingUpMode = isHeadingUpMode,
-            contentDescription = if (isHeadingUpMode) strings.compassNorthUp else strings.compassHeadingUp,
-            onClick = onToggleCompassMode
-        )
-
-        // Recenter GPS (highlighted cyan whenever camera following is paused in any mode)
-        SmallCockpitButton(
-            icon = Icons.Filled.MyLocation,
-            contentDescription = strings.recenter,
-            onClick = onRecenter,
-            highlight = !isCameraFollowing,
-            testTag = "recenter_gps_button"
-        )
-
-        // Large Waze-style One-Tap Report Button (8 report types)
+        // Large Waze-style One-Tap Report Button (8 report types — always visible)
         FloatingActionButton(
             onClick = onOpenReportSheet, containerColor = AlertAmber, contentColor = Color(0xFF0F172A),
             shape = CircleShape, modifier = Modifier.size(62.dp).testTag("open_report_fab")
