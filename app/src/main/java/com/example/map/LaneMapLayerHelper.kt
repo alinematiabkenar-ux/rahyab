@@ -105,32 +105,9 @@ object LaneMapLayerHelper {
                 exponentialBase = null,
                 stops = RouteOverlaySplitter.SEPARATOR_WIDTH_STOPS
             )
-            val baseExtraMarginExpr = buildStopInterpolateExpr(
-                exponentialBase = null,
-                stops = RouteOverlaySplitter.ROAD_BASE_EXTRA_MARGIN_STOPS
-            )
-            val roadBaseWidthExpr = Expression.sum(
-                Expression.product(Expression.get("lane_count"), laneWidthExpr),
-                baseExtraMarginExpr
-            )
+            val roadBaseWidthExpr = buildRoadBaseWidthExpr()
             // ~70% of the 1.5x lane width (64 px bitmap -> ~16 px @ z18 for 22.8 px lane)
-            val arrowSizeExpr = Expression.interpolate(
-                Expression.linear(),
-                Expression.zoom(),
-                Expression.stop(16, 0.24f),
-                Expression.stop(17, 0.34f),
-                Expression.stop(18, 0.46f),
-                Expression.stop(19, 0.72f),
-                Expression.stop(20, 1.15f)
-            )
-            val scaledArrowSizeExpr = Expression.product(
-                arrowSizeExpr,
-                Expression.switchCase(
-                    Expression.eq(Expression.get("is_large"), Expression.literal(true)),
-                    Expression.literal(1.28f),
-                    Expression.literal(1.0f)
-                )
-            )
+            val scaledArrowSizeExpr = buildScaledArrowSizeExpr()
 
             if (style.getLayer(LAYER_LANE_ROAD_BASE) == null) {
                 val baseLayer = LineLayer(LAYER_LANE_ROAD_BASE, SOURCE_LANE_ROAD_BASE).apply {
@@ -407,6 +384,22 @@ object LaneMapLayerHelper {
         }
         val stopExprs = stops.map { (z, w) -> Expression.stop(z, w) }.toTypedArray()
         return Expression.interpolate(interp, Expression.zoom(), *stopExprs)
+    }
+
+    internal fun buildRoadBaseWidthExpr(): Expression {
+        val marginByZoom = RouteOverlaySplitter.ROAD_BASE_EXTRA_MARGIN_STOPS.toMap()
+        val stops = RouteOverlaySplitter.LANE_WIDTH_STOPS.map { (z, laneW) ->
+            val marginW = marginByZoom[z] ?: RouteOverlaySplitter.roadBaseExtraMarginAtZoom(z.toDouble())
+            Expression.stop(z, Expression.sum(Expression.product(Expression.get("lane_count"), Expression.literal(laneW)), Expression.literal(marginW)))
+        }.toTypedArray()
+        return Expression.interpolate(Expression.exponential(2.0f), Expression.zoom(), *stops)
+    }
+
+    internal fun buildScaledArrowSizeExpr(): Expression {
+        val stops = listOf(16 to 0.24f, 17 to 0.34f, 18 to 0.46f, 19 to 0.72f, 20 to 1.15f).map { (z, baseSize) ->
+            Expression.stop(z, Expression.switchCase(Expression.eq(Expression.get("is_large"), Expression.literal(true)), Expression.literal(baseSize * 1.28f), Expression.literal(baseSize)))
+        }.toTypedArray()
+        return Expression.interpolate(Expression.linear(), Expression.zoom(), *stops)
     }
 
     private fun findLaneAnchorLayerId(style: Style): String? {

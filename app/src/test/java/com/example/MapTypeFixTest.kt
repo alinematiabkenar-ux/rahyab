@@ -398,4 +398,21 @@ class MapTypeFixTest {
         }
         assertNotNull(CarMapModeHelper.buildUncoveredToastText(MapDisplayMode.TERRAIN, AppLanguage.PERSIAN))
     }
+
+    @Test
+    fun laneMapLayerZoomExpressionsUseSingleTopLevelInterpolate() {
+        val roadBaseExpr = com.example.map.LaneMapLayerHelper.buildRoadBaseWidthExpr().toString()
+        val arrowSizeExpr = com.example.map.LaneMapLayerHelper.buildScaledArrowSizeExpr().toString()
+
+        listOf("roadBaseWidthExpr" to roadBaseExpr, "scaledArrowSizeExpr" to arrowSizeExpr).forEach { (name, jsonText) ->
+            val arr = org.json.JSONArray(jsonText)
+            assertEquals("$name top-level operator must be interpolate", "interpolate", arr.getString(0))
+            assertEquals("$name input must be [\"zoom\"]", "zoom", arr.getJSONArray(2).getString(0))
+            // Ensure zoom and interpolate appear ONLY once (top-level only, never nested)
+            val zoomMatches = Regex("\"zoom\"").findAll(jsonText).count()
+            val interpMatches = Regex("\"interpolate\"").findAll(jsonText).count()
+            assertEquals("$name must contain exactly 1 zoom expression", 1, zoomMatches)
+            assertEquals("$name must contain exactly 1 interpolate expression", 1, interpMatches)
+        }
+    }
 }
