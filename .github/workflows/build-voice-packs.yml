@@ -1,0 +1,96 @@
+name: Build voice packs
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-voices:
+    name: Download, Convert, Test & Publish Extra Persian Voices
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install sherpa-onnx==1.13.8 onnx numpy soundfile
+
+      - name: Run tokens.txt conversion unit test
+        run: python -m unittest discover -s .github/workflows -p "test_voice_pack_tools.py" -v
+
+      - name: Download gyro reference pack (espeak-ng-data & ONNX metadata)
+        run: python .github/workflows/voice_pack_tools.py prepare-ref --work-dir work
+
+      - name: Build & test candidate fa-mana
+        continue-on-error: true
+        run: python .github/workflows/voice_pack_tools.py build-candidate --work-dir work --id fa-mana
+
+      - name: Build & test candidate fa-karim-female1
+        continue-on-error: true
+        run: python .github/workflows/voice_pack_tools.py build-candidate --work-dir work --id fa-karim-female1
+
+      - name: Build & test candidate fa-karim-male1
+        continue-on-error: true
+        run: python .github/workflows/voice_pack_tools.py build-candidate --work-dir work --id fa-karim-male1
+
+      - name: Build & test candidate fa-karim-informal-female
+        continue-on-error: true
+        run: python .github/workflows/voice_pack_tools.py build-candidate --work-dir work --id fa-karim-informal-female
+
+      - name: Build & test candidate fa-karim-male-giti
+        continue-on-error: true
+        run: python .github/workflows/voice_pack_tools.py build-candidate --work-dir work --id fa-karim-male-giti
+
+      - name: Build & test candidate fa-karim-female
+        continue-on-error: true
+        run: python .github/workflows/voice_pack_tools.py build-candidate --work-dir work --id fa-karim-female
+
+      - name: Build & test candidate fa-karim-male
+        continue-on-error: true
+        run: python .github/workflows/voice_pack_tools.py build-candidate --work-dir work --id fa-karim-male
+
+      - name: Generate voice_manifest.json and report.md
+        run: |
+          BUILD_DATE=$(date -u +"%Y-%m-%d")
+          python .github/workflows/voice_pack_tools.py finalize --work-dir work --version "$BUILD_DATE"
+          cat work/out/report.md
+          cat work/out/voice_manifest.json
+
+      - name: Publish artifacts to voices-extra release (never latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "voices-extra" >/dev/null 2>&1; then
+            gh release edit "voices-extra" \
+              --title "RahYab Extra Persian Voices" \
+              --notes-file work/out/report.md \
+              --latest=false
+          else
+            gh release create "voices-extra" \
+              --title "RahYab Extra Persian Voices" \
+              --notes-file work/out/report.md \
+              --latest=false
+          fi
+          shopt -s nullglob
+          FILES=(work/out/*.tar.bz2 work/out/sample-*.wav work/out/voice_manifest.json work/out/report.md)
+          gh release upload "voices-extra" "${FILES[@]}" --clobber
+
+      - name: Verify repository latest release is still packs-latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          LATEST_TAG=$(gh api "repos/${{ github.repository }}/releases/latest" --jq '.tag_name')
+          echo "Current latest release tag: $LATEST_TAG"
+          if [ "$LATEST_TAG" != "packs-latest" ]; then
+            echo "ERROR: Latest release must remain packs-latest, found '$LATEST_TAG'"
+            exit 1
+          fi

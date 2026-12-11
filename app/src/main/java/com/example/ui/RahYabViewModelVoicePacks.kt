@@ -60,43 +60,36 @@ internal fun RahYabViewModel.deleteVoicePackImpl(voiceId: String) {
 
 internal fun RahYabViewModel.playVoicePackSampleImpl(voiceId: String) = playVoicePackSampleWithOutcomeImpl(voiceId)
 
-internal fun RahYabViewModel.setVoiceEngineModeImpl(mode: VoiceEngineMode) {
-    viewModelScope.launch { prefs.setVoiceEngineMode(mode, userInitiated = true) }
-}
-
+internal fun RahYabViewModel.setVoiceEngineModeImpl(mode: VoiceEngineMode) { viewModelScope.launch { prefs.setVoiceEngineMode(mode, userInitiated = true) } }
 internal fun RahYabViewModel.setSelectedPersianVoiceIdImpl(voiceId: String) {
     viewModelScope.launch {
         prefs.setSelectedPersianVoiceId(voiceId)
-        if (voicePackManager.getInstalledVoice(voiceId) != null) {
-            prefs.setVoiceEngineMode(VoiceEngineMode.BUILT_IN, userInitiated = true)
-            runVoiceSelfTestForPackImpl(voiceId)
-        }
+        if (voicePackManager.getInstalledVoice(voiceId) != null) { prefs.setVoiceEngineMode(VoiceEngineMode.BUILT_IN, userInitiated = true); runVoiceSelfTestForPackImpl(voiceId) }
     }
 }
-
 internal fun RahYabViewModel.setEnglishVoiceSourceImpl(source: EnglishVoiceSource) {
     viewModelScope.launch {
         prefs.setEnglishVoiceSource(source)
-        if (source == EnglishVoiceSource.BUILT_IN && voicePackManager.getInstalledVoice(VoicePackCatalog.ID_EN_US) != null) {
-            runVoiceSelfTestForPackImpl(VoicePackCatalog.ID_EN_US)
-        }
+        if (source == EnglishVoiceSource.BUILT_IN && voicePackManager.getInstalledVoice(VoicePackCatalog.ID_EN_US) != null) runVoiceSelfTestForPackImpl(VoicePackCatalog.ID_EN_US)
     }
 }
-
 internal fun RahYabViewModel.setVoiceLanguageOverrideImpl(override: VoiceLanguageOverride) { viewModelScope.launch { prefs.setVoiceLanguageOverride(override) } }
 internal fun RahYabViewModel.setVoiceSpeechRateImpl(rate: Float) { viewModelScope.launch { prefs.setVoiceSpeechRate(rate) } }
 internal fun RahYabViewModel.setVoiceBoostDbImpl(boostDb: Float) { viewModelScope.launch { prefs.setVoiceBoostDb(boostDb) } }
 internal fun RahYabViewModel.setPersianStreetNameVoiceModeImpl(mode: com.example.data.preferences.PersianStreetNameVoiceMode) { viewModelScope.launch { prefs.setPersianStreetNameVoiceMode(mode) } }
 
-/**
- * V5: Feeds the next 2 planned maneuver phrases to [VoiceGuidanceManager] so they are
- * pre-rendered off the main thread immediately after the current utterance finishes.
- */
+fun extraVoiceManifestStateFlow(vm: RahYabViewModel) = vm.voicePackManager.extraManifestRepo.state
+fun extraVoiceStreamingIdFlow(vm: RahYabViewModel) = vm.voicePackManager.extraSamplePlayer.streamingVoiceId
+fun isWifiAvailableForVoice(vm: RahYabViewModel): Boolean = vm.voicePackManager.isOnWifi()
+fun refreshExtraVoicesManifest(vm: RahYabViewModel) = vm.voicePackManager.extraManifestRepo.refreshAsync()
+fun streamExtraVoiceRemoteSample(vm: RahYabViewModel, voiceId: String, sampleUrl: String) {
+    vm.voicePackManager.extraSamplePlayer.playRemoteSample(voiceId, sampleUrl) { err -> vm._snackbarMessage.value = stringsFor(vm.settings.value.language).voiceSampleFailedFormat.format(err) }
+}
+
 internal fun RahYabViewModel.updatePlannedVoicePhrasesImpl(state: ActiveNavigationState) {
     val route = state.route ?: return
     if (!state.isNavigating || state.hasArrived) return
-    val idx = state.currentManeuverIndex
-    val s = settings.value
+    val idx = state.currentManeuverIndex; val s = settings.value
     val upcoming = buildList {
         route.maneuvers.getOrNull(idx + 1)?.let { add(VoiceGuidanceManager.formatSpokenInstruction(it, 300.0, s.distanceUnit, s.language, includeLaneGuidance = false)) }
         route.maneuvers.getOrNull(idx + 2)?.let { add(VoiceGuidanceManager.formatSpokenInstruction(it, 300.0, s.distanceUnit, s.language, includeLaneGuidance = false)) }

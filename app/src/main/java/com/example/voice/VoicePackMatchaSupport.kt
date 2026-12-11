@@ -41,23 +41,19 @@ object VoicePackMatchaSupport {
         }
 
     fun buildModelConfig(voice: InstalledVoicePack, lengthScale: Float, numThreads: Int): OfflineTtsModelConfig {
+        val resolvedDataDir = if (voice.hasEspeakData && voice.dataDir.path.isNotBlank()) voice.dataDir.absolutePath else ""
         return if (voice.modelKind == VoiceModelKind.MATCHA) {
             val vocoderPath = voice.vocoderFile?.absolutePath.orEmpty()
             require(vocoderPath.isNotBlank()) { "Matcha voice requires shared vocoder path" }
             val matcha = OfflineTtsMatchaModelConfig(
-                acousticModel = voice.modelFile.absolutePath,
-                vocoder = vocoderPath,
-                tokens = voice.tokensFile.absolutePath,
-                dataDir = voice.dataDir.absolutePath,
-                lengthScale = lengthScale
+                acousticModel = voice.modelFile.absolutePath, vocoder = vocoderPath,
+                tokens = voice.tokensFile.absolutePath, dataDir = resolvedDataDir, lengthScale = lengthScale
             )
             OfflineTtsModelConfig(matcha = matcha, numThreads = numThreads, debug = false, provider = "cpu")
         } else {
             val vits = OfflineTtsVitsModelConfig(
-                model = voice.modelFile.absolutePath,
-                tokens = voice.tokensFile.absolutePath,
-                dataDir = voice.dataDir.absolutePath,
-                lengthScale = lengthScale
+                model = voice.modelFile.absolutePath, tokens = voice.tokensFile.absolutePath,
+                dataDir = resolvedDataDir, lengthScale = lengthScale
             )
             OfflineTtsModelConfig(vits = vits, numThreads = numThreads, debug = false, provider = "cpu")
         }

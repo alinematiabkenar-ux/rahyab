@@ -158,7 +158,7 @@ class VoiceGuidanceManager(
     fun awaitTtsReady(timeoutMs: Long = 2_000L): Boolean = engineSelector.awaitInitialization(timeoutMs)
     fun refreshTtsDiagnostics(): TtsDiagnosticsInfo = engineSelector.refreshTtsDiagnostics()
     fun checkPersianAvailability(): Boolean = hasBuiltInPersianInstalled() || refreshTtsDiagnostics().let { it.isPersianAvailable && it.isPersianInstalled }
-    fun setLanguage(language: AppLanguage) { currentLanguage = language; val eff = resolveEffectiveLanguage(language); if (engineSelector.isReadyForLanguage(eff)) engineSelector.applyLanguage(eff) }
+    fun setLanguage(language: AppLanguage) { currentLanguage = language; offlineCoordinator?.setAppLanguage(language); val eff = resolveEffectiveLanguage(language); if (engineSelector.isReadyForLanguage(eff)) engineSelector.applyLanguage(eff) }
     fun setPersianVoiceMode(mode: PersianVoiceMode) {
         persianVoiceMode = mode; useEnglishVoiceInPersianMode = (mode == PersianVoiceMode.ENGLISH_VOICE)
         engineSelector.persianVoiceMode = mode; engineSelector.refreshTtsDiagnostics()

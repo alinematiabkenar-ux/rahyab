@@ -7,51 +7,32 @@ enum class VoicePackLanguage(val code: String) {
 }
 
 data class VoicePackSpec(
-    val id: String,
-    val archiveName: String,
-    val displayNameEn: String,
-    val displayNameFa: String,
-    val descriptionEn: String,
-    val descriptionFa: String,
-    val language: VoicePackLanguage,
-    val estimatedBytes: Long,
-    val sampleTextEn: String,
-    val sampleTextFa: String,
-    val modelKind: VoiceModelKind = VoiceModelKind.VITS
+    val id: String, val archiveName: String, val displayNameEn: String, val displayNameFa: String,
+    val descriptionEn: String, val descriptionFa: String, val language: VoicePackLanguage,
+    val estimatedBytes: Long, val sampleTextEn: String, val sampleTextFa: String,
+    val modelKind: VoiceModelKind = VoiceModelKind.VITS, val customDownloadUrl: String? = null,
+    val expectedSha256: String? = null, val hasEspeakData: Boolean = true, val gender: String = "",
+    val sampleUrl: String? = null, val license: String = "", val isExtraManifestVoice: Boolean = false
 ) {
-    val downloadUrl: String get() = "${VoicePackCatalog.BASE_RELEASE_URL}$archiveName.tar.bz2"
+    val downloadUrl: String get() = customDownloadUrl ?: "${VoicePackCatalog.BASE_RELEASE_URL}$archiveName.tar.bz2"
     val isPersianCapable: Boolean get() = language == VoicePackLanguage.PERSIAN || language == VoicePackLanguage.BILINGUAL_FA_EN
     val isBilingual: Boolean get() = language == VoicePackLanguage.BILINGUAL_FA_EN
 }
 
 data class ValidatedVoiceFiles(
-    val modelFile: File,
-    val tokensFile: File,
-    val dataDir: File,
-    val vocoderFile: File? = null
+    val modelFile: File, val tokensFile: File, val dataDir: File,
+    val vocoderFile: File? = null, val hasEspeakData: Boolean = true
 )
 
 data class InstalledVoicePack(
-    val id: String,
-    val voiceDir: File,
-    val modelFile: File,
-    val tokensFile: File,
-    val dataDir: File,
-    val sizeBytes: Long,
-    val sha256: String,
-    val installedAtMs: Long,
-    val modelKind: VoiceModelKind = VoiceModelKind.VITS,
-    val vocoderFile: File? = null
+    val id: String, val voiceDir: File, val modelFile: File, val tokensFile: File, val dataDir: File,
+    val sizeBytes: Long, val sha256: String, val installedAtMs: Long,
+    val modelKind: VoiceModelKind = VoiceModelKind.VITS, val vocoderFile: File? = null, val hasEspeakData: Boolean = true
 )
 
 data class VoiceDownloadState(
-    val voiceId: String,
-    val isDownloading: Boolean = false,
-    val isExtracting: Boolean = false,
-    val progressFraction: Float = 0f,
-    val downloadedBytes: Long = 0L,
-    val totalBytes: Long = 0L,
-    val errorMessage: String? = null
+    val voiceId: String, val isDownloading: Boolean = false, val isExtracting: Boolean = false,
+    val progressFraction: Float = 0f, val downloadedBytes: Long = 0L, val totalBytes: Long = 0L, val errorMessage: String? = null
 )
 
 object VoicePackCatalog {
@@ -102,12 +83,16 @@ object VoicePackCatalog {
 
     val PERSIAN_VOICES: List<VoicePackSpec> = ALL_VOICES.filter { it.isPersianCapable }
     val ENGLISH_VOICES: List<VoicePackSpec> = ALL_VOICES.filter { it.language == VoicePackLanguage.ENGLISH }
-    fun findById(id: String?): VoicePackSpec? = ALL_VOICES.firstOrNull { it.id.equals(id, ignoreCase = true) }
+    fun allKnownVoices(): List<VoicePackSpec> = ALL_VOICES + ExtraVoiceManifestRegistry.currentSpecs()
+    fun allPersianVoices(): List<VoicePackSpec> = PERSIAN_VOICES + ExtraVoiceManifestRegistry.currentSpecs().filter { it.isPersianCapable }
+    fun findById(id: String?): VoicePackSpec? =
+        ALL_VOICES.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: ExtraVoiceManifestRegistry.findById(id)
 }
 
 object VoicePackValidator {
     fun validateExtractedDir(
-        voiceDir: File, modelKind: VoiceModelKind = VoiceModelKind.VITS, voicesRootDir: File? = voiceDir.parentFile
+        voiceDir: File, modelKind: VoiceModelKind = VoiceModelKind.VITS,
+        voicesRootDir: File? = voiceDir.parentFile, requireEspeakData: Boolean = true
     ): ValidatedVoiceFiles? {
         if (!voiceDir.exists() || !voiceDir.isDirectory) return null
         val vocoder = if (modelKind == VoiceModelKind.MATCHA) {
@@ -120,12 +105,15 @@ object VoicePackValidator {
             val onnx = if (modelKind == VoiceModelKind.MATCHA) {
                 File(dir, "model.onnx").takeIf { it.isFile && it.length() > 1024L }
                     ?: files.firstOrNull { it.isFile && it.name.endsWith(".onnx") && it.length() > 1024L }
-            } else {
-                files.firstOrNull { it.isFile && it.name.endsWith(".onnx") && it.length() > 1024L }
-            }
+            } else files.firstOrNull { it.isFile && it.name.endsWith(".onnx") && it.length() > 1024L }
             val tokens = File(dir, "tokens.txt").takeIf { it.isFile && it.length() > 10L }
             val dataDir = File(dir, "espeak-ng-data").takeIf { it.isDirectory && (it.list()?.isNotEmpty() == true) }
-            if (onnx != null && tokens != null && dataDir != null) return ValidatedVoiceFiles(onnx, tokens, dataDir, vocoder)
+            if (onnx != null && tokens != null) {
+                if (dataDir != null) return ValidatedVoiceFiles(onnx, tokens, dataDir, vocoder, hasEspeakData = true)
+                if (!requireEspeakData && modelKind == VoiceModelKind.VITS) {
+                    return ValidatedVoiceFiles(onnx, tokens, File(""), vocoder, hasEspeakData = false)
+                }
+            }
         }
         return null
     }

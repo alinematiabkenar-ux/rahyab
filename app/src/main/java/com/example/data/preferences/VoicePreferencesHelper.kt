@@ -73,8 +73,8 @@ object VoicePreferencesHelper {
 
     fun readVoicePreferences(prefs: Preferences): VoicePreferencesConfig {
         val rawPersianId = prefs[KEY_SELECTED_PERSIAN_VOICE_ID]
-        val validPersianId = if (VoicePackCatalog.PERSIAN_VOICES.any { it.id == rawPersianId }) {
-            rawPersianId!!
+        val validPersianId = if (!rawPersianId.isNullOrBlank() && (VoicePackCatalog.allPersianVoices().any { it.id == rawPersianId } || rawPersianId.startsWith("fa-"))) {
+            rawPersianId
         } else {
             VoicePackCatalog.ID_FA_GYRO
         }
@@ -99,7 +99,7 @@ suspend fun UserPreferencesRepository.setVoiceEngineMode(mode: VoiceEngineMode, 
 }
 
 suspend fun UserPreferencesRepository.setSelectedPersianVoiceId(voiceId: String) {
-    if (VoicePackCatalog.PERSIAN_VOICES.none { it.id == voiceId }) return
+    if (VoicePackCatalog.allPersianVoices().none { it.id == voiceId }) return
     appContext.rahYabDataStore.edit {
         it[VoicePreferencesHelper.KEY_SELECTED_PERSIAN_VOICE_ID] = voiceId
     }

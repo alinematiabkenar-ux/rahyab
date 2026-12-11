@@ -23,7 +23,7 @@ object PersianVoiceFallbackResolver {
         val selectedRes = selfTestResults[selectedVoiceId]?.takeIf { it.libVersion == expectedLibVersion }
         if (selectedRes?.status != VoiceSelfTestStatus.FAIL) return null
 
-        val others = VoicePackCatalog.PERSIAN_VOICES.filter { spec ->
+        val others = VoicePackCatalog.allPersianVoices().filter { spec ->
             spec.id != selectedVoiceId && spec.id in installedVoiceIds
         }
         val firstPassed = others.firstOrNull { spec ->
@@ -44,7 +44,7 @@ object PersianVoiceFallbackResolver {
         selfTest: VoiceSelfTest
     ): Pair<VoicePackSpec, InstalledVoicePack>? {
         if (!selfTest.isVoiceFailed(selectedVoiceId)) return null
-        val others = VoicePackCatalog.PERSIAN_VOICES.filter { it.id != selectedVoiceId }
+        val others = VoicePackCatalog.allPersianVoices().filter { it.id != selectedVoiceId }
         val passed = others.firstNotNullOfOrNull { spec ->
             val pack = packManager.getInstalledVoice(spec.id) ?: return@firstNotNullOfOrNull null
             if (selfTest.getResult(spec.id)?.status == VoiceSelfTestStatus.PASS) spec to pack else null

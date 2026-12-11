@@ -731,5 +731,5 @@ object PersianStrings : AppStrings {
     override val diagCarSyncAnimRestartsLabel = "شروع مجدد انیمیشن خودرو در دقیقه"; override val diagCarSyncDupSeqLabel = "موقعیت‌های تکراری ردشده"
     override val diagCarSyncHeadingPosesLabel = "موقعیت‌های فقط جهت"; override val diagCarSyncApplyLagLabel = "تأخیر اعمال خودرو (میانگین / بیشینه)"
     override val diagCarSyncDivergenceLabel = "اختلاف گوشی و خودرو (میانگین / بیشینه)"; override val diagCarSyncGpsProfileLabel = "پروفایل GPS / قفل‌ها"
-    override val diagCarSyncCopyButton = "کپی گزارش همگام‌سازی خودرو"; override val diagCarSyncCopiedToast = "گزارش همگام‌سازی خودرو کپی شد."
+    override val diagCarSyncCopyButton = "کپی گزارش همگام‌سازی خودرو"; override val diagCarSyncCopiedToast = "گزارش همگام‌سازی خودرو کپی شد."; override val voiceMorePersianTitle = "صداهای فارسی بیشتر"; override val voiceMorePersianEmpty = "هنوز صدای اضافه‌ای موجود نیست"; override val voiceMorePersianRefresh = "بروزرسانی"; override val voiceMorePersianLoading = "در حال بررسی صداهای بیشتر..."; override val voiceMorePersianWifiHint = "برای پخش نمونه یا بروزرسانی به وای‌فای متصل شوید"; override val voiceGenderFemale = "زن"; override val voiceGenderMale = "مرد"; override val voiceGenderUnknown = "نامشخص"; override val voiceSha256MismatchError = "بررسی فایل ناموفق بود (عدم تطابق SHA-256)"
 }

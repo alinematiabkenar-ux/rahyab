@@ -58,81 +58,49 @@ import java.util.Locale
  */
 @Composable
 fun SettingsVoiceSectionContent(
-    voiceConfig: VoicePreferencesConfig,
-    appLanguage: AppLanguage,
-    strings: AppStrings,
-    installedVoices: Map<String, InstalledVoicePack>,
-    downloadStates: Map<String, VoiceDownloadState>,
+    voiceConfig: VoicePreferencesConfig, appLanguage: AppLanguage, strings: AppStrings,
+    installedVoices: Map<String, InstalledVoicePack>, downloadStates: Map<String, VoiceDownloadState>,
     selfTestResults: Map<String, com.example.voice.VoiceSelfTestResult> = emptyMap(),
-    onSelectVoiceLanguage: (VoiceLanguageOverride) -> Unit,
-    onSelectEngineMode: (VoiceEngineMode) -> Unit,
-    onSelectPersianVoice: (String) -> Unit,
-    onSelectEnglishSource: (EnglishVoiceSource) -> Unit,
-    onDownloadVoice: (String) -> Unit,
-    onCancelDownload: (String) -> Unit,
-    onDeleteVoice: (String) -> Unit,
-    onPlaySample: (String) -> Unit,
-    onSpeechRateChange: (Float) -> Unit,
-    onBoostDbChange: (Float) -> Unit,
-    onSelectPersianStreetNameMode: (com.example.data.preferences.PersianStreetNameVoiceMode) -> Unit = {}
+    onSelectVoiceLanguage: (VoiceLanguageOverride) -> Unit, onSelectEngineMode: (VoiceEngineMode) -> Unit,
+    onSelectPersianVoice: (String) -> Unit, onSelectEnglishSource: (EnglishVoiceSource) -> Unit,
+    onDownloadVoice: (String) -> Unit, onCancelDownload: (String) -> Unit,
+    onDeleteVoice: (String) -> Unit, onPlaySample: (String) -> Unit,
+    onSpeechRateChange: (Float) -> Unit, onBoostDbChange: (Float) -> Unit,
+    onSelectPersianStreetNameMode: (com.example.data.preferences.PersianStreetNameVoiceMode) -> Unit = {},
+    extraManifestState: com.example.voice.ExtraVoiceManifestState = com.example.voice.ExtraVoiceManifestState.EmptyNotPublished,
+    isOnWifi: Boolean = false, streamingSampleVoiceId: String? = null,
+    onRefreshExtraVoices: () -> Unit = {}, onStreamExtraSample: (String, String) -> Unit = { _, _ -> }
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("settings_voice_section"),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        // V9: Voice language override (independent of app UI language)
+    Column(modifier = Modifier.fillMaxWidth().testTag("settings_voice_section"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(strings.voiceLanguageLabel, style = MaterialTheme.typography.labelLarge)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            val langOptions = listOf(
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(
                 VoiceLanguageOverride.SAME_AS_APP to strings.voiceLanguageSameAsApp,
                 VoiceLanguageOverride.PERSIAN to strings.voiceLanguagePersian,
                 VoiceLanguageOverride.ENGLISH to strings.voiceLanguageEnglish
-            )
-            langOptions.forEach { (override, label) ->
+            ).forEach { (override, label) ->
                 FilterChip(
-                    selected = voiceConfig.voiceLanguageOverride == override,
-                    onClick = { onSelectVoiceLanguage(override) },
+                    selected = voiceConfig.voiceLanguageOverride == override, onClick = { onSelectVoiceLanguage(override) },
                     label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("voice_lang_${override.code}_chip")
+                    modifier = Modifier.weight(1f).testTag("voice_lang_${override.code}_chip")
                 )
             }
         }
 
-        // V8: Engine selector (Built-in vs System TTS)
         Text(strings.voiceEngineLabel, style = MaterialTheme.typography.labelLarge)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
-                selected = voiceConfig.engineMode == VoiceEngineMode.BUILT_IN,
-                onClick = { onSelectEngineMode(VoiceEngineMode.BUILT_IN) },
+                selected = voiceConfig.engineMode == VoiceEngineMode.BUILT_IN, onClick = { onSelectEngineMode(VoiceEngineMode.BUILT_IN) },
                 label = { Text(strings.voiceEngineBuiltIn, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("voice_engine_built_in_chip")
+                modifier = Modifier.weight(1f).testTag("voice_engine_built_in_chip")
             )
             FilterChip(
-                selected = voiceConfig.engineMode == VoiceEngineMode.SYSTEM,
-                onClick = { onSelectEngineMode(VoiceEngineMode.SYSTEM) },
+                selected = voiceConfig.engineMode == VoiceEngineMode.SYSTEM, onClick = { onSelectEngineMode(VoiceEngineMode.SYSTEM) },
                 label = { Text(strings.voiceEngineSystem, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("voice_engine_system_chip")
+                modifier = Modifier.weight(1f).testTag("voice_engine_system_chip")
             )
         }
-        Text(
-            text = strings.voiceAutoDefaultHint,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Text(strings.voiceAutoDefaultHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         HorizontalDivider()
         Text(strings.voicePersianCatalogTitle, style = MaterialTheme.typography.labelLarge)
@@ -147,6 +115,13 @@ fun SettingsVoiceSectionContent(
                 { onSelectPersianVoice(spec.id) }, { onDownloadVoice(spec.id) }, { onCancelDownload(spec.id) }, { onDeleteVoice(spec.id) }, { onPlaySample(spec.id) }
             )
         }
+
+        HorizontalDivider()
+        SettingsMorePersianVoicesSection(
+            extraManifestState, voiceConfig.selectedPersianVoiceId, appLanguage, strings, isOnWifi,
+            installedVoices, downloadStates, selfTestResults, streamingSampleVoiceId,
+            onRefreshExtraVoices, onSelectPersianVoice, onDownloadVoice, onCancelDownload, onDeleteVoice, onPlaySample, onStreamExtraSample
+        )
 
         HorizontalDivider()
         SettingsVoiceStreetNameRow(voiceConfig.persianStreetNameMode, strings, onSelectPersianStreetNameMode)

@@ -47,25 +47,28 @@ class VoicePackManager(
     private val _downloadStates = MutableStateFlow<Map<String, VoiceDownloadState>>(emptyMap())
     val downloadStates: StateFlow<Map<String, VoiceDownloadState>> = _downloadStates.asStateFlow()
 
-    @Volatile
-    var onVoiceInstalledCallback: ((VoicePackSpec) -> Unit)? = null
+    val extraManifestRepo = ExtraVoiceManifestRepository(
+        voicesRootDir = voicesRootDir, okHttpClient = okHttpClient, isOnWifiProvider = ::isOnWifi,
+        onManifestUpdated = { refreshInstalledVoices() }
+    )
+    val extraSamplePlayer = ExtraVoiceSamplePlayer(appContext, okHttpClient, ::isOnWifi)
 
-    init {
-        refreshInstalledVoices()
-    }
+    @Volatile var onVoiceInstalledCallback: ((VoicePackSpec) -> Unit)? = null
+
+    init { refreshInstalledVoices() }
 
     fun refreshInstalledVoices(): Map<String, InstalledVoicePack> {
         val found = LinkedHashMap<String, InstalledVoicePack>()
         if (voicesRootDir.exists() && voicesRootDir.isDirectory) {
-            for (spec in VoicePackCatalog.ALL_VOICES) {
+            for (spec in VoicePackCatalog.allKnownVoices()) {
                 val dir = File(voicesRootDir, spec.id)
-                val valid = VoicePackValidator.validateExtractedDir(dir, spec.modelKind, voicesRootDir) ?: continue
+                val valid = VoicePackValidator.validateExtractedDir(dir, spec.modelKind, voicesRootDir, spec.hasEspeakData) ?: continue
                 val meta = readMetadata(dir)
                 val sizeBytes = meta?.optLong("sizeBytes", 0L)?.takeIf { it > 0L } ?: dirSizeBytes(dir)
                 val sha256 = meta?.optString("sha256", "").orEmpty()
                 val installedAt = meta?.optLong("installedAtMs", dir.lastModified()) ?: dir.lastModified()
                 found[spec.id] = InstalledVoicePack(
-                    spec.id, dir, valid.modelFile, valid.tokensFile, valid.dataDir, sizeBytes, sha256, installedAt, spec.modelKind, valid.vocoderFile
+                    spec.id, dir, valid.modelFile, valid.tokensFile, valid.dataDir, sizeBytes, sha256, installedAt, spec.modelKind, valid.vocoderFile, valid.hasEspeakData
                 )
             }
         }
@@ -73,23 +76,15 @@ class VoicePackManager(
         return found
     }
 
-    fun getInstalledVoice(id: String?): InstalledVoicePack? {
-        if (id.isNullOrBlank()) return null
-        return _installedVoices.value[id]
-    }
-
-    fun hasAnyInstalledPersianVoice(): Boolean =
-        VoicePackCatalog.PERSIAN_VOICES.any { _installedVoices.value.containsKey(it.id) }
-
-    fun firstInstalledPersianVoiceId(): String? =
-        VoicePackCatalog.PERSIAN_VOICES.firstOrNull { _installedVoices.value.containsKey(it.id) }?.id
+    fun getInstalledVoice(id: String?): InstalledVoicePack? = if (id.isNullOrBlank()) null else _installedVoices.value[id]
+    fun hasAnyInstalledPersianVoice(): Boolean = VoicePackCatalog.allPersianVoices().any { _installedVoices.value.containsKey(it.id) }
+    fun firstInstalledPersianVoiceId(): String? = VoicePackCatalog.allPersianVoices().firstOrNull { _installedVoices.value.containsKey(it.id) }?.id
 
     fun isOnWifi(): Boolean {
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
         val net = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(net) ?: return false
-        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
     fun downloadVoice(voiceId: String, wifiOnly: Boolean = true) {
@@ -99,10 +94,7 @@ class VoicePackManager(
             setDownloadState(voiceId, VoiceDownloadState(voiceId, errorMessage = ERROR_WIFI_REQUIRED))
             return
         }
-        val job = scope.launch {
-            runDownloadAndExtract(spec)
-        }
-        activeJobs[voiceId] = job
+        activeJobs[voiceId] = scope.launch { runDownloadAndExtract(spec) }
     }
 
     fun cancelDownload(voiceId: String) {
@@ -121,11 +113,39 @@ class VoicePackManager(
         return deleted
     }
 
+    fun installVerifiedArchive(spec: VoicePackSpec, archiveFile: File): InstalledVoicePack {
+        voicesRootDir.mkdirs()
+        val stagingDir = File(voicesRootDir, "${spec.id}.staging")
+        val targetDir = File(voicesRootDir, spec.id)
+        try {
+            val sha256 = sha256Hex(archiveFile)
+            if (!ExtraVoiceManifestParser.verifyExpectedSha256(sha256, spec.expectedSha256)) {
+                archiveFile.delete()
+                throw IllegalStateException(ExtraVoiceManifestParser.ERROR_SHA256_MISMATCH)
+            }
+            if (stagingDir.exists()) stagingDir.deleteRecursively()
+            stagingDir.mkdirs()
+            extractTarBz2(archiveFile, stagingDir)
+            VoicePackValidator.validateExtractedDir(stagingDir, spec.modelKind, voicesRootDir, spec.hasEspeakData)
+                ?: throw IllegalStateException("Invalid voice pack: missing model, tokens.txt, espeak-ng-data, or vocoder")
+            val finalSize = dirSizeBytes(stagingDir)
+            writeMetadata(stagingDir, finalSize, sha256, System.currentTimeMillis())
+            if (targetDir.exists()) targetDir.deleteRecursively()
+            if (!stagingDir.renameTo(targetDir)) {
+                stagingDir.copyRecursively(targetDir, overwrite = true)
+                stagingDir.deleteRecursively()
+            }
+            refreshInstalledVoices()
+            return _installedVoices.value[spec.id] ?: throw IllegalStateException("Installed voice validation failed")
+        } catch (err: Throwable) {
+            stagingDir.deleteRecursively()
+            throw err
+        }
+    }
+
     private suspend fun runDownloadAndExtract(spec: VoicePackSpec) {
         voicesRootDir.mkdirs()
         val partFile = File(voicesRootDir, "${spec.id}.tar.bz2.part")
-        val stagingDir = File(voicesRootDir, "${spec.id}.staging")
-        val targetDir = File(voicesRootDir, spec.id)
         try {
             val needVocoder = spec.modelKind == VoiceModelKind.MATCHA && !VoicePackMatchaSupport.isVocoderInstalled(voicesRootDir)
             val vocoderBudget = if (needVocoder) VoicePackMatchaSupport.VOCODER_EXPECTED_BYTES else 0L
@@ -138,13 +158,11 @@ class VoicePackManager(
             }
             var existingBytes = if (partFile.exists()) partFile.length() else 0L
             setDownloadState(spec.id, VoiceDownloadState(spec.id, isDownloading = true, downloadedBytes = vocoderBudget + existingBytes, totalBytes = vocoderBudget + spec.estimatedBytes))
-
             val reqBuilder = Request.Builder().url(spec.downloadUrl)
             if (existingBytes > 0L) reqBuilder.header("Range", "bytes=$existingBytes-")
             okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                if (resp.code == 416) {
-                    // Already completely downloaded
-                } else if (!resp.isSuccessful) {
+                if (resp.code == 416) { /* Already downloaded */ }
+                else if (!resp.isSuccessful) {
                     if (existingBytes > 0L && resp.code != 206) { partFile.delete(); existingBytes = 0L }
                     throw IllegalStateException("HTTP ${resp.code}")
                 } else {
@@ -154,15 +172,13 @@ class VoicePackManager(
                     val totalBytes = if (append) existingBytes + contentLen else contentLen
                     val bodyStream = resp.body?.byteStream() ?: throw IllegalStateException("Empty body")
                     FileOutputStream(partFile, append).use { out ->
-                        val buf = ByteArray(32 * 1024)
-                        var downloaded = existingBytes; var lastEmit = 0L
+                        val buf = ByteArray(32 * 1024); var downloaded = existingBytes; var lastEmit = 0L
                         while (scope.isActive) {
                             val read = bodyStream.read(buf); if (read < 0) break
                             out.write(buf, 0, read); downloaded += read
                             val now = System.currentTimeMillis()
                             if (now - lastEmit >= 180L || downloaded >= totalBytes) {
-                                lastEmit = now
-                                val combDl = vocoderBudget + downloaded; val combTot = vocoderBudget + totalBytes
+                                lastEmit = now; val combDl = vocoderBudget + downloaded; val combTot = vocoderBudget + totalBytes
                                 val frac = if (combTot > 0L) (combDl.toFloat() / combTot).coerceIn(0f, 0.92f) else 0f
                                 setDownloadState(spec.id, VoiceDownloadState(spec.id, isDownloading = true, progressFraction = frac, downloadedBytes = combDl, totalBytes = combTot))
                             }
@@ -170,49 +186,19 @@ class VoicePackManager(
                     }
                 }
             }
-
             setDownloadState(spec.id, VoiceDownloadState(spec.id, isDownloading = false, isExtracting = true, progressFraction = 0.94f, downloadedBytes = partFile.length(), totalBytes = partFile.length()))
-            val sha256 = sha256Hex(partFile)
-            if (stagingDir.exists()) stagingDir.deleteRecursively()
-            stagingDir.mkdirs()
-            extractTarBz2(partFile, stagingDir)
-
-            VoicePackValidator.validateExtractedDir(stagingDir, spec.modelKind, voicesRootDir)
-                ?: throw IllegalStateException("Invalid voice pack: missing model, tokens.txt, espeak-ng-data, or vocoder")
-
-            val finalSize = dirSizeBytes(stagingDir)
-            writeMetadata(stagingDir, finalSize, sha256, System.currentTimeMillis())
-
-            if (targetDir.exists()) targetDir.deleteRecursively()
-            if (!stagingDir.renameTo(targetDir)) {
-                stagingDir.copyRecursively(targetDir, overwrite = true)
-                stagingDir.deleteRecursively()
-            }
+            installVerifiedArchive(spec, partFile)
             partFile.delete()
-
-            refreshInstalledVoices()
             _downloadStates.update { it - spec.id }
             onVoiceInstalledCallback?.invoke(spec)
-        } catch (ce: CancellationException) {
-            stagingDir.deleteRecursively()
-            throw ce
-        } catch (err: Throwable) {
-            stagingDir.deleteRecursively()
+        } catch (ce: CancellationException) { throw ce }
+        catch (err: Throwable) {
             setDownloadState(spec.id, VoiceDownloadState(spec.id, isDownloading = false, isExtracting = false, errorMessage = err.message ?: "Download failed"))
-        } finally {
-            activeJobs.remove(spec.id)
-        }
+        } finally { activeJobs.remove(spec.id) }
     }
 
-    private fun setDownloadState(voiceId: String, state: VoiceDownloadState) {
-        _downloadStates.update { it + (voiceId to state) }
-    }
-
-    private fun readMetadata(dir: File): JSONObject? {
-        val f = File(dir, META_FILE_NAME)
-        if (!f.isFile) return null
-        return runCatching { JSONObject(f.readText()) }.getOrNull()
-    }
+    private fun setDownloadState(voiceId: String, state: VoiceDownloadState) { _downloadStates.update { it + (voiceId to state) } }
+    private fun readMetadata(dir: File): JSONObject? = File(dir, META_FILE_NAME).takeIf { it.isFile }?.let { runCatching { JSONObject(it.readText()) }.getOrNull() }
 
     private fun writeMetadata(dir: File, sizeBytes: Long, sha256: String, installedAtMs: Long) {
         val json = JSONObject().apply {
@@ -241,7 +227,7 @@ class VoicePackManager(
                     TarArchiveInputStream(bzIn).use { tarIn ->
                         val buf = ByteArray(32 * 1024)
                         while (true) {
-                            val entry = tarIn.nextEntry ?: break
+                            val entry = (tarIn as org.apache.commons.compress.archivers.ArchiveInputStream<*>).nextEntry ?: break
                             val outFile = File(destDir, entry.name)
                             val outCanonical = outFile.canonicalPath
                             if (!outCanonical.startsWith(destCanonical) && outCanonical != destDir.canonicalPath) {
@@ -249,7 +235,7 @@ class VoicePackManager(
                             }
                             if (entry.isDirectory) {
                                 outFile.mkdirs()
-                            } else if (entry.isFile) {
+                            } else {
                                 outFile.parentFile?.mkdirs()
                                 FileOutputStream(outFile).use { fos ->
                                     while (true) {

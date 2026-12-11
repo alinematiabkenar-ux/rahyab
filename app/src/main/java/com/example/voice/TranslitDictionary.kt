@@ -4,8 +4,9 @@ import android.content.Context
 import java.io.BufferedReader
 import java.io.InputStream
 import java.io.InputStreamReader
+import java.util.concurrent.Callable
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.Future
 import java.util.zip.GZIPInputStream
 
 /**
@@ -88,21 +89,15 @@ class TranslitDictionary private constructor(
             val kOff = IntArray(sorted.size + 1)
             val vOff = IntArray(sorted.size + 1)
             sorted.forEachIndexed { idx, (k, v) ->
-                kOff[idx] = kBuf.len
-                vOff[idx] = vBuf.len
-                kBuf.append(k, 0, k.length)
-                vBuf.append(v, 0, v.length)
+                kOff[idx] = kBuf.len; vOff[idx] = vBuf.len
+                kBuf.append(k, 0, k.length); vBuf.append(v, 0, v.length)
             }
-            kOff[sorted.size] = kBuf.len
-            vOff[sorted.size] = vBuf.len
+            kOff[sorted.size] = kBuf.len; vOff[sorted.size] = vBuf.len
             return TranslitDictionary(kBuf.toExactArray(), kOff, vBuf.toExactArray(), vOff, sorted.size)
         }
 
-        fun loadFromGzipStream(input: InputStream): TranslitDictionary {
-            GZIPInputStream(input, 32 * 1024).use { gz ->
-                return loadFromReader(BufferedReader(InputStreamReader(gz, Charsets.UTF_8), 32 * 1024))
-            }
-        }
+        fun loadFromGzipStream(input: InputStream): TranslitDictionary =
+            GZIPInputStream(input, 32 * 1024).use { gz -> loadFromReader(BufferedReader(InputStreamReader(gz, Charsets.UTF_8), 32 * 1024)) }
 
         fun loadFromReader(reader: BufferedReader): TranslitDictionary {
             val kBuf = CharBuf(1_150_000)
@@ -113,40 +108,22 @@ class TranslitDictionary private constructor(
             var prevStart = 0
             var prevLen = 0
             var sorted = true
-
             var line = reader.readLine()
             while (line != null) {
                 val tab = line.indexOf('\t')
                 if (tab > 0 && tab < line.length - 1) {
-                    val keyStart = kBuf.len
-                    val keyLen = tab
-                    kOff.add(keyStart)
-                    vOff.add(vBuf.len)
-                    kBuf.append(line, 0, tab)
-                    vBuf.append(line, tab + 1, line.length)
-                    if (sorted && count > 0) {
-                        if (compareSlices(kBuf.data, prevStart, prevLen, kBuf.data, keyStart, keyLen) > 0) {
-                            sorted = false
-                        }
-                    }
-                    prevStart = keyStart
-                    prevLen = keyLen
-                    count++
+                    val keyStart = kBuf.len; val keyLen = tab
+                    kOff.add(keyStart); vOff.add(vBuf.len)
+                    kBuf.append(line, 0, tab); vBuf.append(line, tab + 1, line.length)
+                    if (sorted && count > 0 && compareSlices(kBuf.data, prevStart, prevLen, kBuf.data, keyStart, keyLen) > 0) sorted = false
+                    prevStart = keyStart; prevLen = keyLen; count++
                 }
                 line = reader.readLine()
             }
-            kOff.add(kBuf.len)
-            vOff.add(vBuf.len)
-            if (sorted) {
-                return TranslitDictionary(kBuf.toExactArray(), kOff.toExactArray(), vBuf.toExactArray(), vOff.toExactArray(), count)
-            }
-            // Fallback sort only if input file was unsorted
+            kOff.add(kBuf.len); vOff.add(vBuf.len)
+            if (sorted) return TranslitDictionary(kBuf.toExactArray(), kOff.toExactArray(), vBuf.toExactArray(), vOff.toExactArray(), count)
             val map = LinkedHashMap<String, String>(count)
-            for (i in 0 until count) {
-                val k = String(kBuf.data, kOff.data[i], kOff.data[i + 1] - kOff.data[i])
-                val v = String(vBuf.data, vOff.data[i], vOff.data[i + 1] - vOff.data[i])
-                map[k] = v
-            }
+            for (i in 0 until count) map[String(kBuf.data, kOff.data[i], kOff.data[i + 1] - kOff.data[i])] = String(vBuf.data, vOff.data[i], vOff.data[i + 1] - vOff.data[i])
             return fromMap(map)
         }
 
@@ -161,13 +138,11 @@ class TranslitDictionary private constructor(
     }
 }
 
-/**
- * Lazy background loader keeping the transliteration dictionary in memory while navigating.
- */
+/** Lazy background loader keeping the transliteration dictionary in memory while navigating. */
 object TranslitDictionaryHolder {
     private val ASSET_PATHS = listOf("translit/en_fa_names.tsv.gz", "en_fa_names.tsv.gz")
     private val loadLock = Any()
-    private val loadingStarted = AtomicBoolean(false)
+    private val futureLock = Any()
     private val loaderExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "RahYab-TranslitDict").apply { isDaemon = true }
     }
@@ -175,14 +150,23 @@ object TranslitDictionaryHolder {
     @Volatile private var loaded: TranslitDictionary? = null
     @Volatile private var testOverride: TranslitDictionary? = null
     @Volatile private var loadAttempted = false
+    @Volatile private var inFlightFuture: Future<TranslitDictionary?>? = null
 
     fun currentOrNull(): TranslitDictionary? = testOverride ?: loaded
 
     fun preloadAsync(context: Context) {
         if (testOverride != null || loaded != null) return
-        if (!loadingStarted.compareAndSet(false, true)) return
-        val appCtx = context.applicationContext
-        loaderExecutor.execute { getOrLoad(appCtx) }
+        preloadFuture(context)
+    }
+
+    fun preloadFuture(context: Context): Future<TranslitDictionary?> {
+        currentOrNull()?.let { d -> return java.util.concurrent.CompletableFuture.completedFuture(d) }
+        synchronized(futureLock) {
+            currentOrNull()?.let { d -> return java.util.concurrent.CompletableFuture.completedFuture(d) }
+            inFlightFuture?.let { return it }
+            val appCtx = context.applicationContext
+            return loaderExecutor.submit(Callable { getOrLoad(appCtx) }).also { inFlightFuture = it }
+        }
     }
 
     fun getOrLoad(context: Context): TranslitDictionary? {
@@ -195,19 +179,16 @@ object TranslitDictionaryHolder {
             loadAttempted = true
             val assets = context.applicationContext.assets
             for (path in ASSET_PATHS) {
-                val dict = runCatching {
-                    assets.open(path).use { stream -> TranslitDictionary.loadFromGzipStream(stream) }
-                }.getOrNull()
-                if (dict != null) {
-                    loaded = dict
-                    return dict
-                }
+                val dict = runCatching { assets.open(path).use { TranslitDictionary.loadFromGzipStream(it) } }.getOrNull()
+                if (dict != null) { loaded = dict; return dict }
             }
             return null
         }
     }
 
-    fun setForTest(dict: TranslitDictionary?) {
-        testOverride = dict
+    fun setForTest(dict: TranslitDictionary?) { testOverride = dict }
+    fun resetForTest() {
+        synchronized(futureLock) { inFlightFuture = null }
+        synchronized(loadLock) { loaded = null; testOverride = null; loadAttempted = false }
     }
 }

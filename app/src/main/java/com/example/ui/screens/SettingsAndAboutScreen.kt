@@ -323,25 +323,25 @@ fun SettingsScreen(
 
                 HorizontalDivider()
                 val voiceSelfTestResults by com.example.ui.voiceSelfTestResultsFlow(viewModel).collectAsStateWithLifecycle()
+                val extraManifestState by com.example.ui.extraVoiceManifestStateFlow(viewModel).collectAsStateWithLifecycle()
+                val extraStreamId by com.example.ui.extraVoiceStreamingIdFlow(viewModel).collectAsStateWithLifecycle()
                 SettingsVoiceSectionContent(
                     settings.voiceConfig, settings.language, strings, installedVoices, voiceDownloadStates, voiceSelfTestResults,
                     { viewModel.setVoiceLanguageOverride(it) }, { viewModel.setVoiceEngineMode(it) }, { viewModel.setSelectedPersianVoiceId(it) },
                     { viewModel.setEnglishVoiceSource(it) }, { viewModel.downloadVoicePack(it) }, { viewModel.cancelVoiceDownload(it) },
-                    { viewModel.deleteVoicePack(it) }, { viewModel.playVoicePackSample(it) }, { viewModel.setVoiceSpeechRate(it) }, { viewModel.setVoiceBoostDb(it) }, { viewModel.setPersianStreetNameVoiceMode(it) }
+                    { viewModel.deleteVoicePack(it) }, { viewModel.playVoicePackSample(it) }, { viewModel.setVoiceSpeechRate(it) },
+                    { viewModel.setVoiceBoostDb(it) }, { viewModel.setPersianStreetNameVoiceMode(it) }, extraManifestState,
+                    com.example.ui.isWifiAvailableForVoice(viewModel), extraStreamId,
+                    { com.example.ui.refreshExtraVoicesManifest(viewModel) }, { id, url -> com.example.ui.streamExtraVoiceRemoteSample(viewModel, id, url) }
                 )
 
                 HorizontalDivider()
                 val preferredEngineDisplay = ttsDiagnostics.engineLabel.ifBlank { ttsDiagnostics.enginePackage }
                 if (preferredEngineDisplay.isNotBlank()) {
-                    Text(
-                        text = "${strings.voicePreferredEngineLabel}: $preferredEngineDisplay",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("voice_preferred_engine_text")
-                    )
+                    Text("${strings.voicePreferredEngineLabel}: $preferredEngineDisplay", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("voice_preferred_engine_text"))
                 }
 
-                val hasBuiltInPersian = com.example.voice.VoicePackCatalog.PERSIAN_VOICES.any { installedVoices.containsKey(it.id) }
+                val hasBuiltInPersian = com.example.voice.VoicePackCatalog.allPersianVoices().any { installedVoices.containsKey(it.id) }
                 if (settings.language == AppLanguage.PERSIAN &&
                     settings.voiceConfig.engineMode == com.example.data.preferences.VoiceEngineMode.SYSTEM &&
                     !hasBuiltInPersian &&
