@@ -131,8 +131,8 @@ class OfflineVoiceTest {
 
     @Test
     fun catalog_hasAllVerifiedUrlsAndLanguages() {
-        assertEquals(4, VoicePackCatalog.ALL_VOICES.size)
-        assertEquals(3, VoicePackCatalog.PERSIAN_VOICES.size)
+        assertEquals(9, VoicePackCatalog.ALL_VOICES.size)
+        assertEquals(8, VoicePackCatalog.PERSIAN_VOICES.size)
         assertEquals(1, VoicePackCatalog.ENGLISH_VOICES.size)
         assertEquals(
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fa_IR-gyro-medium.tar.bz2",

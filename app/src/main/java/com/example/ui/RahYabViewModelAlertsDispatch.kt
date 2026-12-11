@@ -145,10 +145,8 @@ internal fun RahYabViewModel.dispatchNavigationAlertsImpl(
         evaluateSpeedBumpForNavigationImpl(state, fallbackLoc, speedMps)
     }
 
-    // Parking suggestions (muted in Minimal Alerts)
-    if (MinimalAlertsPolicy.isParkingSuggestionAudioAllowed(settings)) {
-        maybeSearchParkingNearActiveDestinationImpl(state)
-    }
+    // P1: Background parking search only (never speaks or shows card while driving, incl. Minimal Alerts)
+    maybeSearchParkingNearActiveDestinationImpl(state)
 
     // Traffic light voice notice (muted in Minimal Alerts & suppressed in quiet window)
     if (!inQuietWindow && MinimalAlertsPolicy.isAlertSoundAllowed(RoadAlertKind.TRAFFIC_SIGNAL, settings) &&

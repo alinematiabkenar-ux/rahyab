@@ -3,9 +3,7 @@ package com.example.voice
 import java.io.File
 
 enum class VoicePackLanguage(val code: String) {
-    PERSIAN("fa"),
-    BILINGUAL_FA_EN("fa_en"),
-    ENGLISH("en")
+    PERSIAN("fa"), BILINGUAL_FA_EN("fa_en"), ENGLISH("en")
 }
 
 data class VoicePackSpec(
@@ -18,22 +16,19 @@ data class VoicePackSpec(
     val language: VoicePackLanguage,
     val estimatedBytes: Long,
     val sampleTextEn: String,
-    val sampleTextFa: String
+    val sampleTextFa: String,
+    val modelKind: VoiceModelKind = VoiceModelKind.VITS
 ) {
-    val downloadUrl: String
-        get() = "${VoicePackCatalog.BASE_RELEASE_URL}$archiveName.tar.bz2"
-
-    val isPersianCapable: Boolean
-        get() = language == VoicePackLanguage.PERSIAN || language == VoicePackLanguage.BILINGUAL_FA_EN
-
-    val isBilingual: Boolean
-        get() = language == VoicePackLanguage.BILINGUAL_FA_EN
+    val downloadUrl: String get() = "${VoicePackCatalog.BASE_RELEASE_URL}$archiveName.tar.bz2"
+    val isPersianCapable: Boolean get() = language == VoicePackLanguage.PERSIAN || language == VoicePackLanguage.BILINGUAL_FA_EN
+    val isBilingual: Boolean get() = language == VoicePackLanguage.BILINGUAL_FA_EN
 }
 
 data class ValidatedVoiceFiles(
     val modelFile: File,
     val tokensFile: File,
-    val dataDir: File
+    val dataDir: File,
+    val vocoderFile: File? = null
 )
 
 data class InstalledVoicePack(
@@ -44,7 +39,9 @@ data class InstalledVoicePack(
     val dataDir: File,
     val sizeBytes: Long,
     val sha256: String,
-    val installedAtMs: Long
+    val installedAtMs: Long,
+    val modelKind: VoiceModelKind = VoiceModelKind.VITS,
+    val vocoderFile: File? = null
 )
 
 data class VoiceDownloadState(
@@ -62,81 +59,73 @@ object VoicePackCatalog {
 
     const val ID_FA_GYRO = "fa-gyro"
     const val ID_FA_AMIR = "fa-amir"
+    const val ID_FA_GANJI = VoicePackMatchaSupport.ID_FA_GANJI
+    const val ID_FA_GANJI_ADABI = VoicePackMatchaSupport.ID_FA_GANJI_ADABI
     const val ID_FA_EN_REZA_IBRAHIM = "fa-en-reza-ibrahim"
+    const val ID_FA_EN_MUSA = VoicePackMatchaSupport.ID_FA_EN_MUSA
+    const val ID_FA_EN_KHADIJAH = VoicePackMatchaSupport.ID_FA_EN_KHADIJAH
+    const val ID_FA_HAANIYE = VoicePackMatchaSupport.ID_FA_HAANIYE
     const val ID_EN_US = "en-us"
 
+    private val extraSpecs = VoicePackMatchaSupport.newPersianVoiceSpecs()
+
+    // Exact Settings order: Gyro, Amir, Ganji, Ganji Adabi, Reza & Ibrahim, Musa, Khadijah, Haaniye, then English
     val ALL_VOICES: List<VoicePackSpec> = listOf(
         VoicePackSpec(
-            id = ID_FA_GYRO,
-            archiveName = "vits-piper-fa_IR-gyro-medium",
-            displayNameEn = "Gyro (Persian)",
-            displayNameFa = "جایرو (فارسی)",
-            descriptionEn = "Clear, crisp Persian male voice",
-            descriptionFa = "صدای شفاف و واضح فارسی",
-            language = VoicePackLanguage.PERSIAN,
-            estimatedBytes = 66L * 1024L * 1024L,
-            sampleTextEn = "در ۳۰۰ متری، در چراغ راهنمایی دوم به راست بپیچید به Oak Street.",
-            sampleTextFa = "در ۳۰۰ متری، در چراغ راهنمایی دوم به راست بپیچید به Oak Street."
+            ID_FA_GYRO, "vits-piper-fa_IR-gyro-medium", "Gyro (Persian)", "جایرو (فارسی)",
+            "Clear, crisp Persian male voice", "صدای شفاف و واضح فارسی", VoicePackLanguage.PERSIAN, 66L * 1024L * 1024L,
+            "در ۳۰۰ متری، در چراغ راهنمایی دوم به راست بپیچید به Oak Street.", "در ۳۰۰ متری، در چراغ راهنمایی دوم به راست بپیچید به Oak Street."
         ),
         VoicePackSpec(
-            id = ID_FA_AMIR,
-            archiveName = "vits-piper-fa_IR-amir-medium",
-            displayNameEn = "Amir (Persian)",
-            displayNameFa = "امیر (فارسی)",
-            descriptionEn = "Warm, natural Persian male voice",
-            descriptionFa = "صدای گرم و طبیعی فارسی",
-            language = VoicePackLanguage.PERSIAN,
-            estimatedBytes = 66L * 1024L * 1024L,
-            sampleTextEn = "در ۵۰۰ متری، از خط راست برای خروجی 194B استفاده کنید.",
-            sampleTextFa = "در ۵۰۰ متری، از خط راست برای خروجی 194B استفاده کنید."
+            ID_FA_AMIR, "vits-piper-fa_IR-amir-medium", "Amir (Persian)", "امیر (فارسی)",
+            "Warm, natural Persian male voice", "صدای گرم و طبیعی فارسی", VoicePackLanguage.PERSIAN, 66L * 1024L * 1024L,
+            "در ۵۰۰ متری، از خط راست برای خروجی 194B استفاده کنید.", "در ۵۰۰ متری، از خط راست برای خروجی 194B استفاده کنید."
         ),
+        extraSpecs.getValue(ID_FA_GANJI),
+        extraSpecs.getValue(ID_FA_GANJI_ADABI),
         VoicePackSpec(
-            id = ID_FA_EN_REZA_IBRAHIM,
-            archiveName = "vits-piper-fa_en-rezahedayatfar-ibrahimwalk-medium",
-            displayNameEn = "Reza & Ibrahim (Persian + English)",
-            displayNameFa = "رضا و ابراهیم (دوزبانه فارسی و انگلیسی)",
-            descriptionEn = "Single bilingual voice for Persian directions with US street names",
-            descriptionFa = "صدای دوزبانه برای خواندن یکپارچه مسیر فارسی و نام خیابان‌های انگلیسی",
-            language = VoicePackLanguage.BILINGUAL_FA_EN,
-            estimatedBytes = 68L * 1024L * 1024L,
-            sampleTextEn = "در نیم مایلی، از خط راست وارد I-5 به سمت Portland شوید.",
-            sampleTextFa = "در نیم مایلی، از خط راست وارد I-5 به سمت Portland شوید."
+            ID_FA_EN_REZA_IBRAHIM, "vits-piper-fa_en-rezahedayatfar-ibrahimwalk-medium",
+            "Reza & Ibrahim (Persian + English)", "رضا و ابراهیم (دوزبانه فارسی و انگلیسی)",
+            "Single bilingual voice for Persian directions with US street names",
+            "صدای دوزبانه برای خواندن یکپارچه مسیر فارسی و نام خیابان‌های انگلیسی", VoicePackLanguage.BILINGUAL_FA_EN, 68L * 1024L * 1024L,
+            "در نیم مایلی، از خط راست وارد I-5 به سمت Portland شوید.", "در نیم مایلی، از خط راست وارد I-5 به سمت Portland شوید."
         ),
+        extraSpecs.getValue(ID_FA_EN_MUSA),
+        extraSpecs.getValue(ID_FA_EN_KHADIJAH),
+        extraSpecs.getValue(ID_FA_HAANIYE),
         VoicePackSpec(
-            id = ID_EN_US,
-            archiveName = "vits-piper-en_US-lessac-medium",
-            displayNameEn = "Lessac (US English)",
-            displayNameFa = "لساک (انگلیسی آمریکایی)",
-            descriptionEn = "Natural offline US English voice",
-            descriptionFa = "صدای طبیعی انگلیسی آمریکایی آفلاین",
-            language = VoicePackLanguage.ENGLISH,
-            estimatedBytes = 65L * 1024L * 1024L,
-            sampleTextEn = "In 500 feet, at the second traffic light, turn right onto Oak Street.",
-            sampleTextFa = "In 500 feet, at the second traffic light, turn right onto Oak Street."
+            ID_EN_US, "vits-piper-en_US-lessac-medium", "Lessac (US English)", "لساک (انگلیسی آمریکایی)",
+            "Natural offline US English voice", "صدای طبیعی انگلیسی آمریکایی آفلاین", VoicePackLanguage.ENGLISH, 65L * 1024L * 1024L,
+            "In 500 feet, at the second traffic light, turn right onto Oak Street.", "In 500 feet, at the second traffic light, turn right onto Oak Street."
         )
     )
 
     val PERSIAN_VOICES: List<VoicePackSpec> = ALL_VOICES.filter { it.isPersianCapable }
     val ENGLISH_VOICES: List<VoicePackSpec> = ALL_VOICES.filter { it.language == VoicePackLanguage.ENGLISH }
-
-    fun findById(id: String?): VoicePackSpec? =
-        ALL_VOICES.firstOrNull { it.id.equals(id, ignoreCase = true) }
+    fun findById(id: String?): VoicePackSpec? = ALL_VOICES.firstOrNull { it.id.equals(id, ignoreCase = true) }
 }
 
 object VoicePackValidator {
-    fun validateExtractedDir(voiceDir: File): ValidatedVoiceFiles? {
+    fun validateExtractedDir(
+        voiceDir: File, modelKind: VoiceModelKind = VoiceModelKind.VITS, voicesRootDir: File? = voiceDir.parentFile
+    ): ValidatedVoiceFiles? {
         if (!voiceDir.exists() || !voiceDir.isDirectory) return null
-        val candidates = buildList {
-            add(voiceDir)
-            voiceDir.listFiles()?.filter { it.isDirectory }?.forEach { add(it) }
-        }
+        val vocoder = if (modelKind == VoiceModelKind.MATCHA) {
+            val root = voicesRootDir ?: return null
+            VoicePackMatchaSupport.vocoderFile(root).takeIf { it.isFile && it.length() > 1024L } ?: return null
+        } else null
+        val candidates = buildList { add(voiceDir); voiceDir.listFiles()?.filter { it.isDirectory }?.forEach { add(it) } }
         for (dir in candidates) {
-            val onnx = dir.listFiles()?.firstOrNull { it.isFile && it.name.endsWith(".onnx") && it.length() > 1024L }
+            val files = dir.listFiles() ?: continue
+            val onnx = if (modelKind == VoiceModelKind.MATCHA) {
+                File(dir, "model.onnx").takeIf { it.isFile && it.length() > 1024L }
+                    ?: files.firstOrNull { it.isFile && it.name.endsWith(".onnx") && it.length() > 1024L }
+            } else {
+                files.firstOrNull { it.isFile && it.name.endsWith(".onnx") && it.length() > 1024L }
+            }
             val tokens = File(dir, "tokens.txt").takeIf { it.isFile && it.length() > 10L }
             val dataDir = File(dir, "espeak-ng-data").takeIf { it.isDirectory && (it.list()?.isNotEmpty() == true) }
-            if (onnx != null && tokens != null && dataDir != null) {
-                return ValidatedVoiceFiles(modelFile = onnx, tokensFile = tokens, dataDir = dataDir)
-            }
+            if (onnx != null && tokens != null && dataDir != null) return ValidatedVoiceFiles(onnx, tokens, dataDir, vocoder)
         }
         return null
     }

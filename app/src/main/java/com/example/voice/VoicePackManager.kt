@@ -59,20 +59,13 @@ class VoicePackManager(
         if (voicesRootDir.exists() && voicesRootDir.isDirectory) {
             for (spec in VoicePackCatalog.ALL_VOICES) {
                 val dir = File(voicesRootDir, spec.id)
-                val valid = VoicePackValidator.validateExtractedDir(dir) ?: continue
+                val valid = VoicePackValidator.validateExtractedDir(dir, spec.modelKind, voicesRootDir) ?: continue
                 val meta = readMetadata(dir)
                 val sizeBytes = meta?.optLong("sizeBytes", 0L)?.takeIf { it > 0L } ?: dirSizeBytes(dir)
                 val sha256 = meta?.optString("sha256", "").orEmpty()
                 val installedAt = meta?.optLong("installedAtMs", dir.lastModified()) ?: dir.lastModified()
                 found[spec.id] = InstalledVoicePack(
-                    id = spec.id,
-                    voiceDir = dir,
-                    modelFile = valid.modelFile,
-                    tokensFile = valid.tokensFile,
-                    dataDir = valid.dataDir,
-                    sizeBytes = sizeBytes,
-                    sha256 = sha256,
-                    installedAtMs = installedAt
+                    spec.id, dir, valid.modelFile, valid.tokensFile, valid.dataDir, sizeBytes, sha256, installedAt, spec.modelKind, valid.vocoderFile
                 )
             }
         }
@@ -120,10 +113,10 @@ class VoicePackManager(
     fun deleteVoice(voiceId: String): Boolean {
         cancelDownload(voiceId)
         val dir = File(voicesRootDir, voiceId)
-        val partFile = File(voicesRootDir, "$voiceId.tar.bz2.part")
-        runCatching { partFile.delete() }
+        runCatching { File(voicesRootDir, "$voiceId.tar.bz2.part").delete() }
         val deleted = if (dir.exists()) dir.deleteRecursively() else true
-        refreshInstalledVoices()
+        val remaining = refreshInstalledVoices()
+        VoicePackMatchaSupport.cleanupVocoderIfNoMatchaInstalled(voicesRootDir, remaining)
         _downloadStates.update { it - voiceId }
         return deleted
     }
@@ -134,8 +127,17 @@ class VoicePackManager(
         val stagingDir = File(voicesRootDir, "${spec.id}.staging")
         val targetDir = File(voicesRootDir, spec.id)
         try {
+            val needVocoder = spec.modelKind == VoiceModelKind.MATCHA && !VoicePackMatchaSupport.isVocoderInstalled(voicesRootDir)
+            val vocoderBudget = if (needVocoder) VoicePackMatchaSupport.VOCODER_EXPECTED_BYTES else 0L
+            if (needVocoder) {
+                VoicePackMatchaSupport.downloadVocoderIfNeeded(voicesRootDir, okHttpClient, { scope.isActive }) { dl, tot ->
+                    val combinedTotal = tot + spec.estimatedBytes
+                    val frac = if (combinedTotal > 0L) (dl.toFloat() / combinedTotal).coerceIn(0f, 0.45f) else 0f
+                    setDownloadState(spec.id, VoiceDownloadState(spec.id, isDownloading = true, progressFraction = frac, downloadedBytes = dl, totalBytes = combinedTotal))
+                }
+            }
             var existingBytes = if (partFile.exists()) partFile.length() else 0L
-            setDownloadState(spec.id, VoiceDownloadState(spec.id, isDownloading = true, downloadedBytes = existingBytes, totalBytes = spec.estimatedBytes))
+            setDownloadState(spec.id, VoiceDownloadState(spec.id, isDownloading = true, downloadedBytes = vocoderBudget + existingBytes, totalBytes = vocoderBudget + spec.estimatedBytes))
 
             val reqBuilder = Request.Builder().url(spec.downloadUrl)
             if (existingBytes > 0L) reqBuilder.header("Range", "bytes=$existingBytes-")
@@ -143,10 +145,7 @@ class VoicePackManager(
                 if (resp.code == 416) {
                     // Already completely downloaded
                 } else if (!resp.isSuccessful) {
-                    if (existingBytes > 0L && resp.code != 206) {
-                        partFile.delete()
-                        existingBytes = 0L
-                    }
+                    if (existingBytes > 0L && resp.code != 206) { partFile.delete(); existingBytes = 0L }
                     throw IllegalStateException("HTTP ${resp.code}")
                 } else {
                     val append = resp.code == 206 && existingBytes > 0L
@@ -156,18 +155,16 @@ class VoicePackManager(
                     val bodyStream = resp.body?.byteStream() ?: throw IllegalStateException("Empty body")
                     FileOutputStream(partFile, append).use { out ->
                         val buf = ByteArray(32 * 1024)
-                        var downloaded = existingBytes
-                        var lastEmit = 0L
+                        var downloaded = existingBytes; var lastEmit = 0L
                         while (scope.isActive) {
-                            val read = bodyStream.read(buf)
-                            if (read < 0) break
-                            out.write(buf, 0, read)
-                            downloaded += read
+                            val read = bodyStream.read(buf); if (read < 0) break
+                            out.write(buf, 0, read); downloaded += read
                             val now = System.currentTimeMillis()
                             if (now - lastEmit >= 180L || downloaded >= totalBytes) {
                                 lastEmit = now
-                                val frac = if (totalBytes > 0L) (downloaded.toFloat() / totalBytes).coerceIn(0f, 0.92f) else 0f
-                                setDownloadState(spec.id, VoiceDownloadState(spec.id, isDownloading = true, progressFraction = frac, downloadedBytes = downloaded, totalBytes = totalBytes))
+                                val combDl = vocoderBudget + downloaded; val combTot = vocoderBudget + totalBytes
+                                val frac = if (combTot > 0L) (combDl.toFloat() / combTot).coerceIn(0f, 0.92f) else 0f
+                                setDownloadState(spec.id, VoiceDownloadState(spec.id, isDownloading = true, progressFraction = frac, downloadedBytes = combDl, totalBytes = combTot))
                             }
                         }
                     }
@@ -180,8 +177,8 @@ class VoicePackManager(
             stagingDir.mkdirs()
             extractTarBz2(partFile, stagingDir)
 
-            VoicePackValidator.validateExtractedDir(stagingDir)
-                ?: throw IllegalStateException("Invalid voice pack: missing .onnx, tokens.txt, or espeak-ng-data")
+            VoicePackValidator.validateExtractedDir(stagingDir, spec.modelKind, voicesRootDir)
+                ?: throw IllegalStateException("Invalid voice pack: missing model, tokens.txt, espeak-ng-data, or vocoder")
 
             val finalSize = dirSizeBytes(stagingDir)
             writeMetadata(stagingDir, finalSize, sha256, System.currentTimeMillis())

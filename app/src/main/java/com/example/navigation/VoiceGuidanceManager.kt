@@ -121,7 +121,7 @@ class VoiceGuidanceManager(
     fun playBuiltInVoicePackSample(voiceId: String, onResult: ((Boolean, String?) -> Unit)? = null): Boolean = offlineCoordinator?.playVoicePackSample(voiceId, onResult) == true
     fun hasBuiltInPersianInstalled(): Boolean = offlineCoordinator?.hasInstalledPersianBuiltIn() == true
     fun getVoiceSelfTest(): com.example.voice.VoiceSelfTest? = offlineCoordinator?.selfTest
-    fun setOnBuiltInPersianFailedListener(listener: ((String) -> Unit)?) { offlineCoordinator?.onBuiltInPersianFailedOnce = listener }
+    fun setOnBuiltInPersianFailedListener(listener: ((String) -> Unit)?, switched: ((com.example.voice.VoicePackSpec) -> Unit)? = null) { offlineCoordinator?.onBuiltInPersianFailedOnce = listener; offlineCoordinator?.onBuiltInPersianSwitchedOnce = switched }
     private fun canUseBuiltIn(lang: AppLanguage): Boolean = engineSelector.testEngineDriver == null && offlineCoordinator?.canHandleBuiltIn(lang) == true
     private fun isAnyEngineReadyFor(lang: AppLanguage): Boolean = canUseBuiltIn(lang) || engineSelector.isReadyForLanguage(lang)
 

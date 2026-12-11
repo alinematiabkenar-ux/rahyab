@@ -13,32 +13,15 @@ import kotlinx.coroutines.flow.asStateFlow
  * Kept separate from Android Context so unit tests can verify live state sync cleanly.
  */
 class SharedNavigationStateStore {
-    val _selectedPlace = MutableStateFlow<PlaceSearchResult?>(null)
-    val selectedPlace: StateFlow<PlaceSearchResult?> = _selectedPlace.asStateFlow()
-
-    val _candidateRoutes = MutableStateFlow<List<OfflineRoute>>(emptyList())
-    val candidateRoutes: StateFlow<List<OfflineRoute>> = _candidateRoutes.asStateFlow()
-
-    val _selectedRouteIndex = MutableStateFlow(0)
-    val selectedRouteIndex: StateFlow<Int> = _selectedRouteIndex.asStateFlow()
-
-    val _isCalculatingRoute = MutableStateFlow(false)
-    val isCalculatingRoute: StateFlow<Boolean> = _isCalculatingRoute.asStateFlow()
-
-    val _isWaitingForGpsForRoute = MutableStateFlow(false)
-    val isWaitingForGpsForRoute: StateFlow<Boolean> = _isWaitingForGpsForRoute.asStateFlow()
-
-    val _routeError = MutableStateFlow<String?>(null)
-    val routeError: StateFlow<String?> = _routeError.asStateFlow()
-
-    val _missingStatesForRoute = MutableStateFlow<List<UsStateInfo>>(emptyList())
-    val missingStatesForRoute: StateFlow<List<UsStateInfo>> = _missingStatesForRoute.asStateFlow()
-
-    val _navigationState = MutableStateFlow(ActiveNavigationState())
-    val navigationState: StateFlow<ActiveNavigationState> = _navigationState.asStateFlow()
-
-    val _visibleCameras = MutableStateFlow<List<RoadHazardPoint>>(emptyList())
-    val visibleCameras: StateFlow<List<RoadHazardPoint>> = _visibleCameras.asStateFlow()
+    val _selectedPlace = MutableStateFlow<PlaceSearchResult?>(null); val selectedPlace: StateFlow<PlaceSearchResult?> = _selectedPlace.asStateFlow()
+    val _candidateRoutes = MutableStateFlow<List<OfflineRoute>>(emptyList()); val candidateRoutes: StateFlow<List<OfflineRoute>> = _candidateRoutes.asStateFlow()
+    val _selectedRouteIndex = MutableStateFlow(0); val selectedRouteIndex: StateFlow<Int> = _selectedRouteIndex.asStateFlow()
+    val _isCalculatingRoute = MutableStateFlow(false); val isCalculatingRoute: StateFlow<Boolean> = _isCalculatingRoute.asStateFlow()
+    val _isWaitingForGpsForRoute = MutableStateFlow(false); val isWaitingForGpsForRoute: StateFlow<Boolean> = _isWaitingForGpsForRoute.asStateFlow()
+    val _routeError = MutableStateFlow<String?>(null); val routeError: StateFlow<String?> = _routeError.asStateFlow()
+    val _missingStatesForRoute = MutableStateFlow<List<UsStateInfo>>(emptyList()); val missingStatesForRoute: StateFlow<List<UsStateInfo>> = _missingStatesForRoute.asStateFlow()
+    val _navigationState = MutableStateFlow(ActiveNavigationState()); val navigationState: StateFlow<ActiveNavigationState> = _navigationState.asStateFlow()
+    val _visibleCameras = MutableStateFlow<List<RoadHazardPoint>>(emptyList()); val visibleCameras: StateFlow<List<RoadHazardPoint>> = _visibleCameras.asStateFlow()
 
     val _visibleTrafficLights = MutableStateFlow<List<RoadHazardPoint>>(emptyList())
     val visibleTrafficLights: StateFlow<List<RoadHazardPoint>> = _visibleTrafficLights.asStateFlow()
@@ -55,28 +38,37 @@ class SharedNavigationStateStore {
     val _freeDriveAheadAlert = MutableStateFlow<AheadAlert?>(null)
     val freeDriveAheadAlert: StateFlow<AheadAlert?> = _freeDriveAheadAlert.asStateFlow()
 
-    val _userHeadingDegrees = MutableStateFlow(0f)
-    val userHeadingDegrees: StateFlow<Float> = _userHeadingDegrees.asStateFlow()
-
-    val _isHeadingUpMode = MutableStateFlow(true)
-    val isHeadingUpMode: StateFlow<Boolean> = _isHeadingUpMode.asStateFlow()
-
-    val _simulationSpeedMultiplier = MutableStateFlow(1)
-    val simulationSpeedMultiplier: StateFlow<Int> = _simulationSpeedMultiplier.asStateFlow()
-
+    val _userHeadingDegrees = MutableStateFlow(0f); val userHeadingDegrees: StateFlow<Float> = _userHeadingDegrees.asStateFlow()
+    val _isHeadingUpMode = MutableStateFlow(true); val isHeadingUpMode: StateFlow<Boolean> = _isHeadingUpMode.asStateFlow()
+    val _simulationSpeedMultiplier = MutableStateFlow(1); val simulationSpeedMultiplier: StateFlow<Int> = _simulationSpeedMultiplier.asStateFlow()
     val _cachedWeatherAlerts = MutableStateFlow<List<WeatherAlertItem>>(emptyList())
     val _dismissedWeatherAlertIds = MutableStateFlow<Set<String>>(emptySet())
-    val _displayPose = MutableStateFlow<DisplayPose?>(null)
-    val displayPose: StateFlow<DisplayPose?> = _displayPose.asStateFlow()
+    val _displayPose = MutableStateFlow<DisplayPose?>(null); val displayPose: StateFlow<DisplayPose?> = _displayPose.asStateFlow()
     private val poseSeqCounter = java.util.concurrent.atomic.AtomicLong(0L)
+    @Volatile private var lastPosePublishElapsedMs: Long = Long.MIN_VALUE
+    @Volatile private var lastPublishedPoseElapsedMs: Long = 0L
+    val phonePoseIntervalTracker = PoseIntervalTracker()
 
     fun publishDisplayPose(
         navState: ActiveNavigationState = _navigationState.value, gpsFix: GpsFix? = null,
         userHeadingDegrees: Float = _userHeadingDegrees.value, nowElapsedMs: Long = CarSyncDiagnosticsStore.monotonicMs()
     ): DisplayPose? {
-        val pose = DisplayPoseResolver.resolve(poseSeqCounter.incrementAndGet(), navState, gpsFix, userHeadingDegrees, nowElapsedMs) ?: return null
-        _displayPose.value = pose
+        val raw = DisplayPoseResolver.resolve(poseSeqCounter.incrementAndGet(), navState, gpsFix, userHeadingDegrees, nowElapsedMs) ?: return null
+        val monoElapsed = maxOf(raw.poseElapsedMs, lastPublishedPoseElapsedMs)
+        val pose = if (monoElapsed != raw.poseElapsedMs) raw.copy(poseElapsedMs = monoElapsed) else raw
+        lastPublishedPoseElapsedMs = pose.poseElapsedMs; lastPosePublishElapsedMs = nowElapsedMs; _displayPose.value = pose
         CarSyncDiagnosticsStore.recordPosePublished(pose.seq, pose.source, pose.routeId, nowElapsedMs)
+        return pose
+    }
+
+    fun publishHeadingOnlyDisplayPose(
+        newBearingDeg: Float, navState: ActiveNavigationState = _navigationState.value, nowElapsedMs: Long = CarSyncDiagnosticsStore.monotonicMs()
+    ): DisplayPose? {
+        val last = _displayPose.value
+        if (!FreeDriveHeadingPosePolicy.shouldPublishHeadingOnlyPose(last, lastPosePublishElapsedMs, navState.isNavigating, navState.isSimulatingDrive, newBearingDeg, nowElapsedMs)) return null
+        val pose = FreeDriveHeadingPosePolicy.buildHeadingOnlyPose(poseSeqCounter.incrementAndGet(), last!!, newBearingDeg)
+        _displayPose.value = pose; lastPosePublishElapsedMs = nowElapsedMs
+        CarSyncDiagnosticsStore.recordHeadingOnlyPose(pose.seq, nowElapsedMs)
         return pose
     }
 

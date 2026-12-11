@@ -28,18 +28,7 @@ fun interface SherpaTtsFactory {
 
 object DefaultSherpaTtsFactory : SherpaTtsFactory {
     override fun create(voice: InstalledVoicePack, lengthScale: Float, numThreads: Int): SherpaTtsInstance {
-        val vits = OfflineTtsVitsModelConfig(
-            model = voice.modelFile.absolutePath,
-            tokens = voice.tokensFile.absolutePath,
-            dataDir = voice.dataDir.absolutePath,
-            lengthScale = lengthScale
-        )
-        val modelConfig = OfflineTtsModelConfig(
-            vits = vits,
-            numThreads = numThreads,
-            debug = false,
-            provider = "cpu"
-        )
+        val modelConfig = VoicePackMatchaSupport.buildModelConfig(voice, lengthScale, numThreads)
         // Pass null AssetManager because model files are in filesDir
         val tts = OfflineTts(assetManager = null, config = OfflineTtsConfig(model = modelConfig))
         return object : SherpaTtsInstance {

@@ -765,6 +765,7 @@ fun MapLibreMapContainer(
             runCatching { style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_GPS_PUCK)?.setGeoJson(RouteGeoJsonCache.EMPTY_FEATURE_COLLECTION) }
             return@LaunchedEffect
         }
+        if (displayPose?.isHeadingOnly == true && activeNavRoute == null && syncAnimator.hasPose()) return@LaunchedEffect
         val cmdMatchesMarker = cameraCommand != null &&
             kotlin.math.abs(cameraCommand.vehicleLat - displayLoc.lat) < 1e-6 &&
             kotlin.math.abs(cameraCommand.vehicleLon - displayLoc.lon) < 1e-6 &&
@@ -892,26 +893,23 @@ fun MapLibreMapContainer(
         ensureSyncFrameLoopRunning()
     }
 
-    // Smoothly rotate map camera bearing in heading-up mode ONLY when stationary (< 3 mph),
-    // so driving GPS camera animations (~1s) are never interrupted by compass ticks.
-    LaunchedEffect(mapLibreMap, throttledHeadingDegrees, isHeadingUpMode, isCameraFollowing, activeNavRoute, selectedPlace, gpsFix) {
-        val map = mapLibreMap ?: return@LaunchedEffect
-        val speedMps = gpsFix?.speedMps ?: 0f
-        if (!isHeadingUpMode || !isCameraFollowing || activeNavRoute != null || selectedPlace != null || speedMps > 1.34f) {
-            return@LaunchedEffect
-        }
-        val currentBearing = map.cameraPosition.bearing.toFloat()
-        val diff = abs(CompassTracker.shortestAngleDelta(currentBearing, throttledHeadingDegrees))
-        if (lastAppliedHeadingBearing.isNaN() || diff > 3.0f) {
-            lastAppliedHeadingBearing = throttledHeadingDegrees
-            val topPadding = if (mapView.height > 0) (mapView.height * 0.34) else 0.0
-            val updatedPos = CameraPosition.Builder(map.cameraPosition)
-                .bearing(throttledHeadingDegrees.toDouble())
-                .padding(doubleArrayOf(0.0, topPadding, 0.0, 0.0))
-                .build()
-            runCatching {
-                map.animateCamera(CameraUpdateFactory.newCameraPosition(updatedPos), 280)
-            }
+    // F1: Free-drive heading-only DisplayPose rotates marker (and camera if heading-up) together over 150 ms.
+    LaunchedEffect(mapLibreMap, loadedStyle, displayPose?.seq, isHeadingUpMode, isCameraFollowing, activeNavRoute, selectedPlace) {
+        val pose = displayPose ?: return@LaunchedEffect
+        if (!pose.isHeadingOnly || activeNavRoute != null) return@LaunchedEffect
+        val map = mapLibreMap
+        val rotateCam = map != null && isHeadingUpMode && isCameraFollowing && selectedPlace == null
+        val camPos = if (rotateCam) map.cameraPosition else null
+        if (rotateCam) { runCatching { map.cancelTransitions() }; syncAnimator.resumeCameraFollow(); lastAppliedHeadingBearing = pose.bearingDeg }
+        if (syncAnimator.onHeadingOnlyUpdate(
+                nowMs = SystemClock.uptimeMillis(), markerBearing = pose.bearingDeg,
+                camBearing = if (rotateCam) pose.bearingDeg.toDouble() else null,
+                durationMs = com.example.navigation.FreeDriveHeadingPosePolicy.HEADING_ONLY_ANIM_MS,
+                seedCamLat = camPos?.target?.latitude, seedCamLon = camPos?.target?.longitude,
+                seedCamZoom = camPos?.zoom, seedCamTilt = camPos?.tilt, seedCamBearing = camPos?.bearing, seedPadding = camPos?.padding
+            )
+        ) {
+            ensureSyncFrameLoopRunning()
         }
     }
 

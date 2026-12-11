@@ -43,15 +43,14 @@ object SpeechTextNormalizer {
     fun normalize(
         text: String,
         language: AppLanguage,
-        hasBilingualOrEnglishVoice: Boolean = true
+        hasBilingualOrEnglishVoice: Boolean = true,
+        transliterateLatinToPersian: Boolean = false,
+        translitDictionary: TranslitDictionary? = TranslitDictionaryHolder.currentOrNull()
     ): String {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return ""
-        return if (language == AppLanguage.PERSIAN) {
-            normalizePersian(trimmed, hasBilingualOrEnglishVoice)
-        } else {
-            normalizeEnglish(trimmed)
-        }
+        return if (language == AppLanguage.PERSIAN) normalizePersian(trimmed, hasBilingualOrEnglishVoice, transliterateLatinToPersian, translitDictionary)
+        else normalizeEnglish(trimmed)
     }
 
     fun normalizeEnglish(raw: String): String {
@@ -104,7 +103,12 @@ object SpeechTextNormalizer {
         return s.replace(Regex("""\s{2,}"""), " ").trim()
     }
 
-    fun normalizePersian(raw: String, hasBilingualOrEnglishVoice: Boolean): String {
+    fun normalizePersian(
+        raw: String, hasBilingualOrEnglishVoice: Boolean,
+        transliterateLatinToPersian: Boolean = false,
+        translitDictionary: TranslitDictionary? = TranslitDictionaryHolder.currentOrNull()
+    ): String {
+        if (transliterateLatinToPersian) return EnglishToPersianTransliterator.normalizePersianSentenceWithTransliteration(raw, translitDictionary)
         var s = persianDigitsToAscii(raw)
         // Road codes inside Persian sentences
         s = Regex("""\bI[-\s]?(\d{1,3})([NSEW])?\b""").replace(s) { m ->
@@ -172,10 +176,7 @@ object SpeechTextNormalizer {
             s = replaceWordSuffix(s, "Rd", "Road")
         }
         // Standalone numbers -> Persian words (handles "300 متری", "500 فوتی", etc.)
-        s = Regex("""\b(\d{1,5})\b""").replace(s) { m ->
-            val n = m.groupValues[1].toIntOrNull() ?: return@replace m.value
-            intToPersianWords(n)
-        }
+        s = Regex("""\b(\d{1,5})\b""").replace(s) { m -> m.groupValues[1].toIntOrNull()?.let { intToPersianWords(it) } ?: m.value }
         return s.replace(Regex("""\s{2,}"""), " ").trim()
     }
 
@@ -223,12 +224,10 @@ object SpeechTextNormalizer {
     }
 
     fun persianDigitsToAscii(input: String): String = buildString(input.length) {
-        for (ch in input) {
-            when (ch) {
-                in '۰'..'۹' -> append(('0'.code + (ch.code - '۰'.code)).toChar())
-                in '٠'..'٩' -> append(('0'.code + (ch.code - '٠'.code)).toChar())
-                else -> append(ch)
-            }
+        for (ch in input) when (ch) {
+            in '۰'..'۹' -> append(('0'.code + (ch.code - '۰'.code)).toChar())
+            in '٠'..'٩' -> append(('0'.code + (ch.code - '٠'.code)).toChar())
+            else -> append(ch)
         }
     }
 

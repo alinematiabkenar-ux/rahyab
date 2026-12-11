@@ -3,26 +3,11 @@ package com.example.navigation
 import com.example.data.search.OfflinePlaceSearchEngine
 import kotlin.math.abs
 
-/**
- * Single-clock synchronized pose for BOTH the vehicle marker (at its true map-matched road
- * position) AND the map camera (which may include bounded forward look-ahead framing).
- *
- * Driving marker and camera from the exact same interpolation parameter guarantees zero phase
- * lag, zero rubber-banding between marker and moving map, and coherent mid-animation retargeting.
- */
+/** Single-clock synchronized pose for BOTH the vehicle marker and map camera. */
 data class SynchronizedMapPose(
-    val markerLat: Double,
-    val markerLon: Double,
-    val markerBearing: Float,
-    val camLat: Double,
-    val camLon: Double,
-    val camZoom: Double,
-    val camTilt: Double,
-    val camBearing: Double,
-    val padLeft: Double,
-    val padTop: Double,
-    val padRight: Double,
-    val padBottom: Double,
+    val markerLat: Double, val markerLon: Double, val markerBearing: Float,
+    val camLat: Double, val camLon: Double, val camZoom: Double, val camTilt: Double, val camBearing: Double,
+    val padLeft: Double, val padTop: Double, val padRight: Double, val padBottom: Double,
     val updateCamera: Boolean
 ) {
     fun paddingArray(): DoubleArray = doubleArrayOf(padLeft, padTop, padRight, padBottom)
@@ -30,24 +15,11 @@ data class SynchronizedMapPose(
 
 /**
  * Pure-Kotlin shared animation clock driving vehicle marker and map camera together on Phone
- * and Android Auto.
- *
- * Guarantees:
- * - Rejects stale out-of-order GPS fix timestamps so old positions never pull the marker back.
- * - Snaps/coalesces directly to the latest reliable fix after a GPS gap (>= 3 s or >= 120 m)
- *   without replaying a backlog of intermediate positions.
- * - Mid-animation retargets start from the exact sampled pose at `nowMs` (no jumps or overlapping
- *   animations).
- * - Uses linear pacing during continuous follow updates (constant velocity, zero ease-in-out lag)
- *   and smooth cubic ease-out for Turn Focus enter/tighten/exit or manual recenter transitions.
- * - Yields camera completely when the user pans/pinches while continuing to animate the marker.
+ * and Android Auto with linear follow pacing, cubic ease-out transitions, and heading-only rotation.
  */
 class SynchronizedFollowAnimator {
 
-    enum class Easing {
-        LINEAR,
-        CUBIC_OUT
-    }
+    enum class Easing { LINEAR, CUBIC_OUT }
 
     private var startPose: SynchronizedMapPose? = null
     private var targetPose: SynchronizedMapPose? = null
@@ -58,18 +30,12 @@ class SynchronizedFollowAnimator {
     private var isCameraFollowing: Boolean = true
     private var hasInitializedPose: Boolean = false
 
-    val isAnimating: Boolean
-        get() = startPose != null && targetPose != null && durationMs > 0L
-
+    val isAnimating: Boolean get() = startPose != null && targetPose != null && durationMs > 0L
     fun hasPose(): Boolean = hasInitializedPose
 
     fun reset() {
-        startPose = null
-        targetPose = null
-        startTimeMs = 0L
-        durationMs = 0L
-        lastAcceptedFixTimestampMs = 0L
-        hasInitializedPose = false
+        startPose = null; targetPose = null; startTimeMs = 0L; durationMs = 0L
+        lastAcceptedFixTimestampMs = 0L; hasInitializedPose = false
     }
 
     fun pauseCameraFollow() {
@@ -176,56 +142,65 @@ class SynchronizedFollowAnimator {
         return true
     }
 
-    /**
-     * Updates ONLY the vehicle marker while the user is manually panning/pinching the map.
-     * Never modifies or commands the camera.
-     */
-    fun onMarkerOnlyUpdate(
+    /** F1: Rotates marker (and optionally camera) over 150 ms without moving position or changing fix timestamp. */
+    fun onHeadingOnlyUpdate(
         nowMs: Long,
-        fixTimestampMs: Long,
-        markerLat: Double,
-        markerLon: Double,
         markerBearing: Float,
-        durationMs: Int = 220,
-        forceSnap: Boolean = false
+        camBearing: Double?,
+        durationMs: Int = FreeDriveHeadingPosePolicy.HEADING_ONLY_ANIM_MS,
+        seedCamLat: Double? = null,
+        seedCamLon: Double? = null,
+        seedCamZoom: Double? = null,
+        seedCamTilt: Double? = null,
+        seedCamBearing: Double? = null,
+        seedPadding: DoubleArray? = null
     ): Boolean {
-        if (!forceSnap && fixTimestampMs > 0L && lastAcceptedFixTimestampMs > 0L &&
-            fixTimestampMs < lastAcceptedFixTimestampMs
-        ) {
-            return false
-        }
+        val current = sample(nowMs) ?: return false
+        val normMarker = CompassTracker.normalizeAngle(markerBearing)
+        val rotateCam = camBearing != null && isCameraFollowing
+        val baseFrom = if (rotateCam && !current.updateCamera && seedCamLat != null && seedCamLon != null) {
+            current.copy(
+                camLat = seedCamLat, camLon = seedCamLon,
+                camZoom = seedCamZoom ?: current.camZoom, camTilt = seedCamTilt ?: current.camTilt,
+                camBearing = CompassTracker.normalizeAngle((seedCamBearing ?: current.camBearing).toFloat()).toDouble(),
+                padLeft = seedPadding?.getOrElse(0) { current.padLeft } ?: current.padLeft,
+                padTop = seedPadding?.getOrElse(1) { current.padTop } ?: current.padTop,
+                padRight = seedPadding?.getOrElse(2) { current.padRight } ?: current.padRight,
+                padBottom = seedPadding?.getOrElse(3) { current.padBottom } ?: current.padBottom,
+                updateCamera = true
+            )
+        } else current.copy(updateCamera = rotateCam)
+        val nextCamBearing = if (rotateCam && camBearing != null) CompassTracker.normalizeAngle(camBearing.toFloat()).toDouble() else baseFrom.camBearing
+        startPose = baseFrom
+        targetPose = baseFrom.copy(markerBearing = normMarker, camBearing = nextCamBearing, updateCamera = rotateCam)
+        startTimeMs = nowMs
+        this.durationMs = durationMs.toLong().coerceIn(MIN_ANIM_MS, 500L)
+        easing = Easing.LINEAR
+        hasInitializedPose = true
+        return true
+    }
+
+    /** Updates ONLY the vehicle marker while the user is manually panning/pinching; never commands the camera. */
+    fun onMarkerOnlyUpdate(
+        nowMs: Long, fixTimestampMs: Long, markerLat: Double, markerLon: Double, markerBearing: Float,
+        durationMs: Int = 220, forceSnap: Boolean = false
+    ): Boolean {
+        if (!forceSnap && fixTimestampMs > 0L && lastAcceptedFixTimestampMs > 0L && fixTimestampMs < lastAcceptedFixTimestampMs) return false
         val current = sample(nowMs)
-        val gapTimeMs = if (fixTimestampMs > 0L && lastAcceptedFixTimestampMs > 0L) {
-            fixTimestampMs - lastAcceptedFixTimestampMs
-        } else 0L
-        val jumpMeters = if (current != null) {
-            OfflinePlaceSearchEngine.haversineMeters(current.markerLat, current.markerLon, markerLat, markerLon)
-        } else 0.0
+        val gapTimeMs = if (fixTimestampMs > 0L && lastAcceptedFixTimestampMs > 0L) fixTimestampMs - lastAcceptedFixTimestampMs else 0L
+        val jumpMeters = if (current != null) OfflinePlaceSearchEngine.haversineMeters(current.markerLat, current.markerLon, markerLat, markerLon) else 0.0
         val isGpsGapSnap = current != null && (gapTimeMs >= GPS_GAP_SNAP_MS || jumpMeters >= GPS_GAP_SNAP_METERS)
         if (fixTimestampMs > 0L) lastAcceptedFixTimestampMs = fixTimestampMs
-
         val base = current ?: SynchronizedMapPose(
-            markerLat = markerLat, markerLon = markerLon, markerBearing = CompassTracker.normalizeAngle(markerBearing),
-            camLat = markerLat, camLon = markerLon, camZoom = 15.0, camTilt = 0.0, camBearing = markerBearing.toDouble(),
-            padLeft = 0.0, padTop = 0.0, padRight = 0.0, padBottom = 0.0, updateCamera = false
+            markerLat, markerLon, CompassTracker.normalizeAngle(markerBearing),
+            markerLat, markerLon, 15.0, 0.0, markerBearing.toDouble(), 0.0, 0.0, 0.0, 0.0, false
         )
-        val nextTarget = base.copy(
-            markerLat = markerLat,
-            markerLon = markerLon,
-            markerBearing = CompassTracker.normalizeAngle(markerBearing),
-            updateCamera = false
-        )
+        val nextTarget = base.copy(markerLat = markerLat, markerLon = markerLon, markerBearing = CompassTracker.normalizeAngle(markerBearing), updateCamera = false)
         if (forceSnap || isGpsGapSnap || current == null || durationMs <= 0) {
-            startPose = nextTarget
-            targetPose = nextTarget
-            startTimeMs = nowMs
-            this.durationMs = 0L
+            startPose = nextTarget; targetPose = nextTarget; startTimeMs = nowMs; this.durationMs = 0L
         } else {
-            startPose = base.copy(updateCamera = false)
-            targetPose = nextTarget
-            startTimeMs = nowMs
-            this.durationMs = durationMs.toLong().coerceIn(MIN_ANIM_MS, 500L)
-            easing = Easing.LINEAR
+            startPose = base.copy(updateCamera = false); targetPose = nextTarget; startTimeMs = nowMs
+            this.durationMs = durationMs.toLong().coerceIn(MIN_ANIM_MS, 500L); easing = Easing.LINEAR
         }
         hasInitializedPose = true
         return true

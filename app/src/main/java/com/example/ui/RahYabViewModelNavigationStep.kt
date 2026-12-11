@@ -176,12 +176,11 @@ internal fun RahYabViewModel.applyNavigationStepResultImpl(
         if (isDriveMode && _originalFinalDestination.value != null) {
             onArrivedAtChosenParkingImpl()
         } else {
+            if (isDriveMode) onArrivedForDestinationParkingImpl(state)
             arrivalEndJob?.cancel()
             arrivalEndJob = viewModelScope.launch {
                 delay(6000L)
-                if (_navigationState.value.hasArrived) {
-                    stopNavigation()
-                }
+                if (_navigationState.value.hasArrived) stopNavigationImpl(preserveArrivalParkingCard = true)
             }
         }
     } else {

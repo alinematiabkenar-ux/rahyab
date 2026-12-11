@@ -58,7 +58,8 @@ data class VoicePreferencesConfig(
     val englishVoiceSource: EnglishVoiceSource = EnglishVoiceSource.SYSTEM_GOOGLE,
     val voiceLanguageOverride: VoiceLanguageOverride = VoiceLanguageOverride.SAME_AS_APP,
     val speechRate: Float = 1.0f,
-    val boostDb: Float = 0f
+    val boostDb: Float = 0f,
+    val persianStreetNameMode: PersianStreetNameVoiceMode = PersianStreetNameVoiceMode.PERSIAN_VOICE
 )
 
 object VoicePreferencesHelper {
@@ -84,7 +85,8 @@ object VoicePreferencesHelper {
             englishVoiceSource = EnglishVoiceSource.fromCode(prefs[KEY_ENGLISH_VOICE_SOURCE]),
             voiceLanguageOverride = VoiceLanguageOverride.fromCode(prefs[KEY_VOICE_LANGUAGE_OVERRIDE]),
             speechRate = SherpaOfflineTtsEngine.clampSpeechRate(prefs[KEY_VOICE_SPEECH_RATE] ?: 1.0f),
-            boostDb = (prefs[KEY_VOICE_BOOST_DB] ?: 0f).coerceIn(PcmAudioDsp.MIN_BOOST_DB, PcmAudioDsp.MAX_BOOST_DB)
+            boostDb = (prefs[KEY_VOICE_BOOST_DB] ?: 0f).coerceIn(PcmAudioDsp.MIN_BOOST_DB, PcmAudioDsp.MAX_BOOST_DB),
+            persianStreetNameMode = PersianStreetNameVoiceMode.fromCode(prefs[VoiceStreetNameModePref.KEY_PERSIAN_STREET_NAME_VOICE_MODE])
         )
     }
 }
@@ -117,14 +119,10 @@ suspend fun UserPreferencesRepository.setVoiceLanguageOverride(override: VoiceLa
 
 suspend fun UserPreferencesRepository.setVoiceSpeechRate(rate: Float) {
     val clamped = SherpaOfflineTtsEngine.clampSpeechRate(rate)
-    appContext.rahYabDataStore.edit {
-        it[VoicePreferencesHelper.KEY_VOICE_SPEECH_RATE] = clamped
-    }
+    appContext.rahYabDataStore.edit { it[VoicePreferencesHelper.KEY_VOICE_SPEECH_RATE] = clamped }
 }
 
 suspend fun UserPreferencesRepository.setVoiceBoostDb(boostDb: Float) {
     val clamped = boostDb.coerceIn(PcmAudioDsp.MIN_BOOST_DB, PcmAudioDsp.MAX_BOOST_DB)
-    appContext.rahYabDataStore.edit {
-        it[VoicePreferencesHelper.KEY_VOICE_BOOST_DB] = clamped
-    }
+    appContext.rahYabDataStore.edit { it[VoicePreferencesHelper.KEY_VOICE_BOOST_DB] = clamped }
 }

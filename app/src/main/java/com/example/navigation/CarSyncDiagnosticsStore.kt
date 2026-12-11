@@ -22,6 +22,7 @@ data class CarSyncDiagnosticsSnapshot(
     val reroutesBlocked: Int = 0,
     val carAnimRestartsPerMin: Int = 0,
     val carDupSeqDropped: Int = 0,
+    val headingOnlyPoses: Int = 0,
     val avgCarApplyLagMs: Long = 0L,
     val maxCarApplyLagMs: Long = 0L,
     val avgDivergenceMeters: Double = 0.0,
@@ -31,11 +32,7 @@ data class CarSyncDiagnosticsSnapshot(
     val recentEvents: List<CarSyncEvent> = emptyList()
 )
 
-/**
- * S1: Thread-safe ring buffer (last 300 events) and rolling metrics for phone-to-Android-Auto
- * sync diagnostics (owner handoffs, reroute decisions, GPS profile holds, pose seq/lag, and
- * 1 Hz phone-vs-car drawn position divergence).
- */
+/** S1/F1: Thread-safe ring buffer (last 300 events) and rolling metrics for phone-to-car sync diagnostics. */
 object CarSyncDiagnosticsStore {
     const val MAX_EVENTS = 300
     private const val RESTART_WINDOW_MS = 60_000L
@@ -57,6 +54,7 @@ object CarSyncDiagnosticsStore {
     private var reroutesByHeadless = 0
     private var reroutesBlocked = 0
     private var carDupSeqDropped = 0
+    private var headingOnlyPoses = 0
     private var lagSumMs = 0L
     private var lagCount = 0L
     private var maxLagMs = 0L
@@ -83,38 +81,24 @@ object CarSyncDiagnosticsStore {
     fun setCarSessionConnected(connected: Boolean) {
         synchronized(lock) {
             carSessionConnected = connected
-            if (!connected) {
-                lastCarAtMs = 0L
-            }
+            if (!connected) lastCarAtMs = 0L
             publishLocked(monotonicMs())
         }
     }
 
     fun recordOwnerChange(
-        from: String,
-        to: String,
-        generation: Long,
-        reason: String,
-        nowElapsedMs: Long = monotonicMs()
+        from: String, to: String, generation: Long, reason: String, nowElapsedMs: Long = monotonicMs()
     ) {
         synchronized(lock) {
-            currentOwner = to
-            ownerGeneration = generation
-            if (from != to && from != "NONE" && to != "NONE") {
-                handoffCount++
-            }
+            currentOwner = to; ownerGeneration = generation
+            if (from != to && from != "NONE" && to != "NONE") handoffCount++
             appendEventLocked(nowElapsedMs, "OWNER_CHANGE", "$from->$to gen=$generation ($reason)")
             publishLocked(nowElapsedMs)
         }
     }
 
     fun recordRerouteRequest(
-        origin: String,
-        reason: String,
-        offRouteMeters: Double,
-        accepted: Boolean,
-        detail: String,
-        nowElapsedMs: Long = monotonicMs()
+        origin: String, reason: String, offRouteMeters: Double, accepted: Boolean, detail: String, nowElapsedMs: Long = monotonicMs()
     ) {
         synchronized(lock) {
             if (accepted) {
@@ -132,11 +116,7 @@ object CarSyncDiagnosticsStore {
         }
     }
 
-    fun recordRerouteResult(
-        applied: Boolean,
-        detail: String,
-        nowElapsedMs: Long = monotonicMs()
-    ) {
+    fun recordRerouteResult(applied: Boolean, detail: String, nowElapsedMs: Long = monotonicMs()) {
         synchronized(lock) {
             val status = if (applied) "APPLIED" else "DISCARDED"
             appendEventLocked(nowElapsedMs, "REROUTE_RESULT", "$status $detail".trim())
@@ -144,12 +124,7 @@ object CarSyncDiagnosticsStore {
         }
     }
 
-    fun recordGpsProfile(
-        profileLabel: String,
-        intervalMs: Long,
-        holds: Set<GpsForegroundHold>,
-        nowElapsedMs: Long = monotonicMs()
-    ) {
+    fun recordGpsProfile(profileLabel: String, intervalMs: Long, holds: Set<GpsForegroundHold>, nowElapsedMs: Long = monotonicMs()) {
         synchronized(lock) {
             val holdsStr = if (holds.isEmpty()) "none" else holds.joinToString("+") { it.name }
             activeGpsProfile = "$profileLabel [$holdsStr]"
@@ -158,12 +133,7 @@ object CarSyncDiagnosticsStore {
         }
     }
 
-    fun recordPosePublished(
-        seq: Long,
-        source: String,
-        routeId: String?,
-        nowElapsedMs: Long = monotonicMs()
-    ) {
+    fun recordPosePublished(seq: Long, source: String, routeId: String?, nowElapsedMs: Long = monotonicMs()) {
         synchronized(lock) {
             if (nowElapsedMs - lastPoseEventMs >= POSE_EVENT_MIN_INTERVAL_MS || lastPoseEventMs == 0L) {
                 lastPoseEventMs = nowElapsedMs
@@ -173,20 +143,19 @@ object CarSyncDiagnosticsStore {
         }
     }
 
-    fun recordCarPoseApplied(
-        seq: Long,
-        lagMs: Long,
-        restartedAnimation: Boolean,
-        nowElapsedMs: Long = monotonicMs()
-    ) {
+    fun recordHeadingOnlyPose(seq: Long, nowElapsedMs: Long = monotonicMs()) {
+        synchronized(lock) {
+            headingOnlyPoses++
+            publishLocked(nowElapsedMs)
+        }
+    }
+
+    fun recordCarPoseApplied(seq: Long, lagMs: Long, restartedAnimation: Boolean, nowElapsedMs: Long = monotonicMs()) {
         synchronized(lock) {
             val clampedLag = lagMs.coerceAtLeast(0L)
-            lagSumMs += clampedLag
-            lagCount++
+            lagSumMs += clampedLag; lagCount++
             if (clampedLag > maxLagMs) maxLagMs = clampedLag
-            if (restartedAnimation) {
-                animRestartTimes.addLast(nowElapsedMs)
-            }
+            if (restartedAnimation) animRestartTimes.addLast(nowElapsedMs)
             pruneRestartsLocked(nowElapsedMs)
             if (nowElapsedMs - lastCarApplyEventMs >= POSE_EVENT_MIN_INTERVAL_MS || clampedLag >= 500L) {
                 lastCarApplyEventMs = nowElapsedMs
@@ -197,48 +166,31 @@ object CarSyncDiagnosticsStore {
     }
 
     fun recordCarDuplicateSeqDropped(nowElapsedMs: Long = monotonicMs()) {
-        synchronized(lock) {
-            carDupSeqDropped++
-            publishLocked(nowElapsedMs)
-        }
+        synchronized(lock) { carDupSeqDropped++; publishLocked(nowElapsedMs) }
     }
 
-    fun recordPhoneDrawnPose(
-        lat: Double,
-        lon: Double,
-        nowElapsedMs: Long = monotonicMs()
-    ) {
+    fun recordPhoneDrawnPose(lat: Double, lon: Double, nowElapsedMs: Long = monotonicMs()) {
         synchronized(lock) {
-            lastPhoneLat = lat
-            lastPhoneLon = lon
-            lastPhoneAtMs = nowElapsedMs
+            lastPhoneLat = lat; lastPhoneLon = lon; lastPhoneAtMs = nowElapsedMs
             maybeSampleDivergenceLocked(nowElapsedMs)
         }
     }
 
-    fun recordCarDrawnPose(
-        lat: Double,
-        lon: Double,
-        nowElapsedMs: Long = monotonicMs()
-    ) {
+    fun recordCarDrawnPose(lat: Double, lon: Double, nowElapsedMs: Long = monotonicMs()) {
         synchronized(lock) {
-            lastCarLat = lat
-            lastCarLon = lon
-            lastCarAtMs = nowElapsedMs
+            lastCarLat = lat; lastCarLon = lon; lastCarAtMs = nowElapsedMs
             maybeSampleDivergenceLocked(nowElapsedMs)
         }
     }
 
     private fun maybeSampleDivergenceLocked(nowElapsedMs: Long) {
-        if (!carSessionConnected) return
-        if (lastPhoneAtMs <= 0L || lastCarAtMs <= 0L) return
+        if (!carSessionConnected || lastPhoneAtMs <= 0L || lastCarAtMs <= 0L) return
         if (nowElapsedMs - lastPhoneAtMs > POSE_FRESHNESS_MS || nowElapsedMs - lastCarAtMs > POSE_FRESHNESS_MS) return
         if (nowElapsedMs - lastDivergenceSampleMs < DIVERGENCE_SAMPLE_INTERVAL_MS && lastDivergenceSampleMs != 0L) return
         lastDivergenceSampleMs = nowElapsedMs
         val dist = GeoMath.haversineMeters(lastPhoneLat, lastPhoneLon, lastCarLat, lastCarLon)
         if (dist.isFinite()) {
-            divSumMeters += dist
-            divCount++
+            divSumMeters += dist; divCount++
             if (dist > maxDivMeters) maxDivMeters = dist
             publishLocked(nowElapsedMs)
         }
@@ -260,20 +212,12 @@ object CarSyncDiagnosticsStore {
         val avgLag = if (lagCount > 0L) lagSumMs / lagCount else 0L
         val avgDiv = if (divCount > 0L) divSumMeters / divCount.toDouble() else 0.0
         _snapshot.value = CarSyncDiagnosticsSnapshot(
-            currentOwner = currentOwner,
-            ownerGeneration = ownerGeneration,
-            handoffCount = handoffCount,
-            reroutesByPhone = reroutesByPhone,
-            reroutesByHeadless = reroutesByHeadless,
-            reroutesBlocked = reroutesBlocked,
-            carAnimRestartsPerMin = animRestartTimes.size,
-            carDupSeqDropped = carDupSeqDropped,
-            avgCarApplyLagMs = avgLag,
-            maxCarApplyLagMs = maxLagMs,
-            avgDivergenceMeters = avgDiv,
-            maxDivergenceMeters = maxDivMeters,
-            activeGpsProfile = activeGpsProfile,
-            carSessionConnected = carSessionConnected,
+            currentOwner = currentOwner, ownerGeneration = ownerGeneration, handoffCount = handoffCount,
+            reroutesByPhone = reroutesByPhone, reroutesByHeadless = reroutesByHeadless, reroutesBlocked = reroutesBlocked,
+            carAnimRestartsPerMin = animRestartTimes.size, carDupSeqDropped = carDupSeqDropped,
+            headingOnlyPoses = headingOnlyPoses, avgCarApplyLagMs = avgLag, maxCarApplyLagMs = maxLagMs,
+            avgDivergenceMeters = avgDiv, maxDivergenceMeters = maxDivMeters,
+            activeGpsProfile = activeGpsProfile, carSessionConnected = carSessionConnected,
             recentEvents = events.toList().reversed()
         )
     }
@@ -288,40 +232,26 @@ object CarSyncDiagnosticsStore {
             appendLine("Reroutes: phone=${snap.reroutesByPhone}, headless=${snap.reroutesByHeadless}, blocked=${snap.reroutesBlocked}")
             appendLine("Car anim restarts/min: ${snap.carAnimRestartsPerMin}")
             appendLine("Car dup seq dropped: ${snap.carDupSeqDropped}")
+            appendLine("Heading-only poses: ${snap.headingOnlyPoses}")
             appendLine("Car apply lag: avg=${snap.avgCarApplyLagMs}ms, max=${snap.maxCarApplyLagMs}ms")
             appendLine(String.format(Locale.US, "Phone-car divergence: avg=%.1fm, max=%.1fm", snap.avgDivergenceMeters, snap.maxDivergenceMeters))
             appendLine("GPS profile: ${snap.activeGpsProfile}")
             appendLine("--- Events (${snap.recentEvents.size}) ---")
-            snap.recentEvents.forEach { ev ->
-                appendLine("[${ev.elapsedMs}ms] ${ev.type}: ${ev.detail}")
-            }
+            snap.recentEvents.forEach { ev -> appendLine("[${ev.elapsedMs}ms] ${ev.type}: ${ev.detail}") }
         }
     }
 
     fun clearForTest() {
         synchronized(lock) {
-            events.clear()
-            animRestartTimes.clear()
-            currentOwner = "NONE"
-            ownerGeneration = 0L
-            handoffCount = 0
-            reroutesByPhone = 0
-            reroutesByHeadless = 0
-            reroutesBlocked = 0
-            carDupSeqDropped = 0
-            lagSumMs = 0L
-            lagCount = 0L
-            maxLagMs = 0L
-            divSumMeters = 0.0
-            divCount = 0L
-            maxDivMeters = 0.0
-            activeGpsProfile = "—"
-            carSessionConnected = false
-            lastPoseEventMs = 0L
-            lastCarApplyEventMs = 0L
-            lastDivergenceSampleMs = 0L
-            lastPhoneAtMs = 0L
-            lastCarAtMs = 0L
+            events.clear(); animRestartTimes.clear()
+            currentOwner = "NONE"; ownerGeneration = 0L; handoffCount = 0
+            reroutesByPhone = 0; reroutesByHeadless = 0; reroutesBlocked = 0
+            carDupSeqDropped = 0; headingOnlyPoses = 0
+            lagSumMs = 0L; lagCount = 0L; maxLagMs = 0L
+            divSumMeters = 0.0; divCount = 0L; maxDivMeters = 0.0
+            activeGpsProfile = "—"; carSessionConnected = false
+            lastPoseEventMs = 0L; lastCarApplyEventMs = 0L; lastDivergenceSampleMs = 0L
+            lastPhoneAtMs = 0L; lastCarAtMs = 0L
             _snapshot.value = CarSyncDiagnosticsSnapshot()
         }
     }

@@ -43,52 +43,34 @@ class CarPoseGate {
         }
         val prevElapsed = lastPoseElapsedMs
         lastSeq = pose.seq
-        if (pose.poseElapsedMs > 0L) {
+        if (!pose.isHeadingOnly && pose.poseElapsedMs > 0L) {
             lastPoseElapsedMs = pose.poseElapsedMs
         }
         return Decision.Accepted(prevElapsed)
     }
 
-    fun reset() {
-        lastSeq = -1L
-        lastPoseElapsedMs = -1L
-    }
+    fun reset() { lastSeq = -1L; lastPoseElapsedMs = -1L }
 }
 
-/**
- * S6: Throttles `reloadMapStyleIfNeeded()` calls from the camera path to at most once
- * every 3 seconds or 300 meters of movement.
- */
+/** S6: Throttles `reloadMapStyleIfNeeded()` calls from the camera path to at most once every 3 s or 300 m. */
 class StyleReloadThrottle {
     private var lastCheckElapsedMs: Long = -1L
     private var lastLat: Double = Double.NaN
     private var lastLon: Double = Double.NaN
 
     fun shouldCheck(lat: Double, lon: Double, nowElapsedMs: Long, force: Boolean = false): Boolean {
-        if (force || lastCheckElapsedMs < 0L || lastLat.isNaN()) {
-            markChecked(lat, lon, nowElapsedMs)
-            return true
-        }
+        if (force || lastCheckElapsedMs < 0L || lastLat.isNaN()) { markChecked(lat, lon, nowElapsedMs); return true }
         val dt = nowElapsedMs - lastCheckElapsedMs
         val dist = GeoMath.haversineMeters(lastLat, lastLon, lat, lon)
-        if (dt >= MIN_INTERVAL_MS || dist >= MIN_DISTANCE_METERS) {
-            markChecked(lat, lon, nowElapsedMs)
-            return true
-        }
+        if (dt >= MIN_INTERVAL_MS || dist >= MIN_DISTANCE_METERS) { markChecked(lat, lon, nowElapsedMs); return true }
         return false
     }
 
     private fun markChecked(lat: Double, lon: Double, nowElapsedMs: Long) {
-        lastCheckElapsedMs = nowElapsedMs
-        lastLat = lat
-        lastLon = lon
+        lastCheckElapsedMs = nowElapsedMs; lastLat = lat; lastLon = lon
     }
 
-    fun reset() {
-        lastCheckElapsedMs = -1L
-        lastLat = Double.NaN
-        lastLon = Double.NaN
-    }
+    fun reset() { lastCheckElapsedMs = -1L; lastLat = Double.NaN; lastLon = Double.NaN }
 
     companion object {
         const val MIN_INTERVAL_MS = 3_000L
@@ -96,10 +78,7 @@ class StyleReloadThrottle {
     }
 }
 
-/**
- * S6: Drives Android Auto vehicle puck and map camera strictly from shared [DisplayPose],
- * using the same [SynchronizedFollowAnimator] and [CameraFollowController] parameters as phone.
- */
+/** S6/F1: Drives Android Auto vehicle puck and map camera strictly from shared [DisplayPose]. */
 class CarPoseFollower(
     private val clockElapsedMs: () -> Long = { CarSyncDiagnosticsStore.monotonicMs() }
 ) {
@@ -118,80 +97,62 @@ class CarPoseFollower(
     private var lastFocusManeuverIndex: Int = -1
     private var lastFocusStage: TurnFocusStage = TurnFocusStage.NONE
     private var lastFocusSnapshot: CarCameraSnapshot? = null
+    private var lastValidPoseIntervalMs: Long = 0L
 
-    /**
-     * Updates route/reroute/focus tracking from `navigationState`.
-     * Returns true when a single forced camera update should be applied (route changed,
-     * rerouting started/ended, or turn focus state changed).
-     */
     fun onNavigationStateChanged(nav: ActiveNavigationState, map: MapLibreMap?): Boolean {
-        if (!nav.turnFocusActive && userPannedDuringFocus) {
-            userPannedDuringFocus = false
-        }
+        if (!nav.turnFocusActive && userPannedDuringFocus) userPannedDuringFocus = false
         val routeChanged = nav.route?.id != lastRouteId
         val rerouteChanged = nav.isRerouting != wasRerouting
         val focusChanged = nav.turnFocusCameraActive != wasFocusCameraActive ||
             (nav.turnFocusCameraActive && (nav.turnFocusManeuverIndex != lastFocusManeuverIndex || nav.turnFocusStage != lastFocusStage))
-
         if (nav.isRerouting || routeChanged) {
             if (routeChanged || (nav.isRerouting && !wasRerouting)) {
                 syncAnimator.pauseCameraFollow()
                 runCatching { map?.cancelTransitions() }
             }
-            lastRouteId = nav.route?.id
-            wasFocusCameraActive = false
-            lastFocusManeuverIndex = -1
-            lastFocusStage = TurnFocusStage.NONE
-            lastFocusSnapshot = null
+            lastRouteId = nav.route?.id; wasFocusCameraActive = false; lastFocusManeuverIndex = -1
+            lastFocusStage = TurnFocusStage.NONE; lastFocusSnapshot = null
         }
         wasRerouting = nav.isRerouting
         return routeChanged || rerouteChanged || focusChanged
     }
 
     fun pauseFollow(map: MapLibreMap?, turnFocusActive: Boolean) {
-        isFollowing = false
-        syncAnimator.pauseCameraFollow()
-        runCatching { map?.cancelTransitions() }
+        isFollowing = false; syncAnimator.pauseCameraFollow(); runCatching { map?.cancelTransitions() }
         if (turnFocusActive) userPannedDuringFocus = true
         followController.recordUserMapGesture(clockElapsedMs())
     }
 
-    fun resumeFollow() {
-        userPannedDuringFocus = false
-        isFollowing = true
-    }
+    fun resumeFollow() { userPannedDuringFocus = false; isFollowing = true }
 
-    /**
-     * Applies a shared [DisplayPose] to the car's synchronized animator.
-     * Returns true if the pose was accepted and the frame loop should be ensured running.
-     */
     fun onDisplayPose(
-        pose: DisplayPose,
-        nav: ActiveNavigationState,
-        settings: UserSettings,
-        map: MapLibreMap?,
-        surfaceWidth: Int,
-        surfaceHeight: Int,
-        area: Rect,
-        surfacePixelRatio: Float,
-        simMultiplier: Int,
-        force: Boolean = false
+        pose: DisplayPose, nav: ActiveNavigationState, settings: UserSettings, map: MapLibreMap?,
+        surfaceWidth: Int, surfaceHeight: Int, area: Rect, surfacePixelRatio: Float, simMultiplier: Int, force: Boolean = false
     ): Boolean {
         val gate = poseGate.evaluate(pose, force = force)
         if (gate !is CarPoseGate.Decision.Accepted) return false
-
         val nowElapsedMs = clockElapsedMs()
         val nowUptimeMs = SystemClock.uptimeMillis()
-        val lagMs = if (pose.poseElapsedMs > 0L) (nowElapsedMs - pose.poseElapsedMs).coerceAtLeast(0L) else 0L
 
+        if (pose.isHeadingOnly && !force) {
+            val rotateCam = isFollowing && map != null && !nav.isRerouting && !pose.isNavigating
+            val camPos = if (rotateCam) map.cameraPosition else null
+            return syncAnimator.onHeadingOnlyUpdate(
+                nowMs = nowUptimeMs, markerBearing = pose.bearingDeg,
+                camBearing = if (rotateCam) pose.bearingDeg.toDouble() else null,
+                durationMs = com.example.navigation.FreeDriveHeadingPosePolicy.HEADING_ONLY_ANIM_MS,
+                seedCamLat = camPos?.target?.latitude, seedCamLon = camPos?.target?.longitude,
+                seedCamZoom = camPos?.zoom, seedCamTilt = camPos?.tilt, seedCamBearing = camPos?.bearing, seedPadding = camPos?.padding
+            )
+        }
+
+        val lagMs = if (pose.poseElapsedMs > 0L) (nowElapsedMs - pose.poseElapsedMs).coerceAtLeast(0L) else 0L
         if (map == null || !isFollowing || nav.isRerouting) {
             val accepted = syncAnimator.onMarkerOnlyUpdate(
                 nowMs = nowUptimeMs, fixTimestampMs = pose.poseElapsedMs,
                 markerLat = pose.lat, markerLon = pose.lon, markerBearing = pose.bearingDeg, durationMs = 200
             )
-            if (accepted) {
-                CarSyncDiagnosticsStore.recordCarPoseApplied(pose.seq, lagMs, restartedAnimation = false, nowElapsedMs = nowElapsedMs)
-            }
+            if (accepted) CarSyncDiagnosticsStore.recordCarPoseApplied(pose.seq, lagMs, restartedAnimation = false, nowElapsedMs = nowElapsedMs)
             return accepted
         }
 
@@ -242,8 +203,12 @@ class CarPoseFollower(
             anchorLowerThird = update.anchorLowerThird; anchorLowerQuarter = false
             val baseAnimMs = DisplayPoseResolver.computePoseAnimDurationMs(
                 prevPoseElapsedMs = gate.prevPoseElapsedMs, currentPoseElapsedMs = pose.poseElapsedMs,
-                isSimulated = pose.isSimulated, simMultiplier = simMultiplier, forceImmediate = force || exitingFocus
+                isSimulated = pose.isSimulated, simMultiplier = simMultiplier,
+                forceImmediate = force || exitingFocus, lastValidIntervalMs = lastValidPoseIntervalMs
             )
+            if (!pose.isSimulated) {
+                lastValidPoseIntervalMs = DisplayPoseResolver.nextLastValidIntervalMs(gate.prevPoseElapsedMs, pose.poseElapsedMs, lastValidPoseIntervalMs)
+            }
             animMs = CarCameraProfile.resolveCarCameraAnimMs(false, false, exitingFocus, nav.turnFocusEnterAnimMs, baseAnimMs)
             isTransition = exitingFocus || force
         }
@@ -302,8 +267,7 @@ class CarPoseFollower(
         userPannedDuringFocus = false
         lastRouteId = null
         wasRerouting = false
-        lastFocusManeuverIndex = -1
-        lastFocusStage = TurnFocusStage.NONE
-        lastFocusSnapshot = null
+        lastFocusManeuverIndex = -1; lastFocusStage = TurnFocusStage.NONE
+        lastFocusSnapshot = null; lastValidPoseIntervalMs = 0L
     }
 }

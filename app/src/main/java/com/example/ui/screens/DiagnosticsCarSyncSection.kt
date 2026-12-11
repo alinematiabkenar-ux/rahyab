@@ -59,14 +59,9 @@ fun DiagnosticsCarSyncCard(
             )
             CarSyncRow(strings.diagCarSyncAnimRestartsLabel, "${snap.carAnimRestartsPerMin}")
             CarSyncRow(strings.diagCarSyncDupSeqLabel, "${snap.carDupSeqDropped}")
-            CarSyncRow(
-                strings.diagCarSyncApplyLagLabel,
-                "${snap.avgCarApplyLagMs} ms / ${snap.maxCarApplyLagMs} ms"
-            )
-            CarSyncRow(
-                strings.diagCarSyncDivergenceLabel,
-                String.format(Locale.US, "%.1f m / %.1f m", snap.avgDivergenceMeters, snap.maxDivergenceMeters)
-            )
+            CarSyncRow(strings.diagCarSyncHeadingPosesLabel, "${snap.headingOnlyPoses}")
+            CarSyncRow(strings.diagCarSyncApplyLagLabel, "${snap.avgCarApplyLagMs} ms / ${snap.maxCarApplyLagMs} ms")
+            CarSyncRow(strings.diagCarSyncDivergenceLabel, String.format(Locale.US, "%.1f m / %.1f m", snap.avgDivergenceMeters, snap.maxDivergenceMeters))
             CarSyncRow(strings.diagCarSyncGpsProfileLabel, snap.activeGpsProfile)
 
             OutlinedButton(

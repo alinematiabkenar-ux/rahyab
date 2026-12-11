@@ -10,27 +10,23 @@ import com.example.i18n.AppStrings
 import com.example.voice.VoiceSelfTestResult
 import com.example.voice.VoiceSelfTestStatus
 
-/**
- * V2: Displays the persisted self-test result ("Working" or "Not working: <reason>")
- * next to each installed built-in voice pack in Settings.
- */
+/** V2/F3: Displays persisted self-test status ("Working", "Not working: <reason>", or "Not working; using <other>"). */
 @Composable
 fun SettingsVoiceStatusBadge(
     voiceId: String,
     result: VoiceSelfTestResult?,
-    strings: AppStrings
+    strings: AppStrings,
+    fallbackVoiceName: String? = null
 ) {
     if (result == null) return
     val isPass = result.status == VoiceSelfTestStatus.PASS
-    val text = if (isPass) {
-        strings.voiceStatusWorking
-    } else {
-        strings.voiceStatusNotWorkingFormat.format(result.reason.ifBlank { "unknown" })
+    val text = when {
+        isPass -> strings.voiceStatusWorking
+        !fallbackVoiceName.isNullOrBlank() -> strings.voiceStatusNotWorkingUsingFormat.format(fallbackVoiceName)
+        else -> strings.voiceStatusNotWorkingFormat.format(result.reason.ifBlank { "unknown" })
     }
     Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = FontWeight.SemiBold,
+        text = text, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
         color = if (isPass) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
         modifier = Modifier.testTag("voice_selftest_status_$voiceId")
     )

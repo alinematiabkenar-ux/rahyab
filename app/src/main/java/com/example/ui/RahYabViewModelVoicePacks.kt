@@ -9,6 +9,7 @@ import com.example.data.preferences.setSelectedPersianVoiceId
 import com.example.data.preferences.setVoiceBoostDb
 import com.example.data.preferences.setVoiceEngineMode
 import com.example.data.preferences.setVoiceLanguageOverride
+import com.example.data.preferences.setPersianStreetNameVoiceMode
 import com.example.data.preferences.setVoiceSpeechRate
 import com.example.i18n.stringsFor
 import com.example.navigation.ActiveNavigationState
@@ -82,17 +83,10 @@ internal fun RahYabViewModel.setEnglishVoiceSourceImpl(source: EnglishVoiceSourc
     }
 }
 
-internal fun RahYabViewModel.setVoiceLanguageOverrideImpl(override: VoiceLanguageOverride) {
-    viewModelScope.launch { prefs.setVoiceLanguageOverride(override) }
-}
-
-internal fun RahYabViewModel.setVoiceSpeechRateImpl(rate: Float) {
-    viewModelScope.launch { prefs.setVoiceSpeechRate(rate) }
-}
-
-internal fun RahYabViewModel.setVoiceBoostDbImpl(boostDb: Float) {
-    viewModelScope.launch { prefs.setVoiceBoostDb(boostDb) }
-}
+internal fun RahYabViewModel.setVoiceLanguageOverrideImpl(override: VoiceLanguageOverride) { viewModelScope.launch { prefs.setVoiceLanguageOverride(override) } }
+internal fun RahYabViewModel.setVoiceSpeechRateImpl(rate: Float) { viewModelScope.launch { prefs.setVoiceSpeechRate(rate) } }
+internal fun RahYabViewModel.setVoiceBoostDbImpl(boostDb: Float) { viewModelScope.launch { prefs.setVoiceBoostDb(boostDb) } }
+internal fun RahYabViewModel.setPersianStreetNameVoiceModeImpl(mode: com.example.data.preferences.PersianStreetNameVoiceMode) { viewModelScope.launch { prefs.setPersianStreetNameVoiceMode(mode) } }
 
 /**
  * V5: Feeds the next 2 planned maneuver phrases to [VoiceGuidanceManager] so they are

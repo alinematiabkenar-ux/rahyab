@@ -125,22 +125,18 @@ internal fun RahYabViewModel.initializeViewModel() {
             if (targetHeading != null) {
                 val normalized = CompassTracker.normalizeAngle(targetHeading)
                 val nowMs = SystemClock.elapsedRealtime()
+                val nav = _navigationState.value
+                val canPublishHeadingOnly = !nav.isNavigating && !nav.isSimulatingDrive &&
+                    navigationHub.ownerTracker.isCurrentOwner(com.example.navigation.NavigationOwner.PHONE)
                 if (!hasHeadingSample) {
-                    hasHeadingSample = true
-                    lastHeadingEmitElapsedMs = nowMs
-                    _userHeadingDegrees.value = normalized
+                    hasHeadingSample = true; lastHeadingEmitElapsedMs = nowMs; _userHeadingDegrees.value = normalized
+                    if (canPublishHeadingOnly) navigationHub.stateStore.publishHeadingOnlyDisplayPose(normalized, nav, nowMs)
                 } else if (nowMs - lastHeadingEmitElapsedMs >= 100L) {
-                    val blended = CompassTracker.lerpAngle(
-                        _userHeadingDegrees.value,
-                        normalized,
-                        0.45f
-                    )
-                    val delta = abs(
-                        CompassTracker.shortestAngleDelta(_userHeadingDegrees.value, blended)
-                    )
-                    if (delta > 2.0f) {
-                        lastHeadingEmitElapsedMs = nowMs
-                        _userHeadingDegrees.value = blended
+                    val blended = CompassTracker.lerpAngle(_userHeadingDegrees.value, normalized, 0.45f)
+                    val delta = abs(CompassTracker.shortestAngleDelta(_userHeadingDegrees.value, blended))
+                    if (delta >= 2.0f) {
+                        lastHeadingEmitElapsedMs = nowMs; _userHeadingDegrees.value = blended
+                        if (canPublishHeadingOnly) navigationHub.stateStore.publishHeadingOnlyDisplayPose(blended, nav, nowMs)
                     }
                 }
             }
@@ -254,7 +250,7 @@ internal fun RahYabViewModel.handleFreeDriveGpsFixImpl(rawFix: GpsFix) {
         voiceManager.speakAlert(alertToSpeak, s.language, s.distanceUnit)
     }
     val heading = if (fix.speedMps > LocationTracker.MIN_BEARING_SPEED_MPS && fix.hasBearing) fix.bearing else _userHeadingDegrees.value
-    evaluateSpeedBumpForFreeDriveImpl(fix); evaluateTrafficLightVoiceImpl(fix.lat, fix.lon, heading, true)
+    evaluateSpeedBumpForFreeDriveImpl(fix); evaluateTrafficLightVoiceImpl(fix.lat, fix.lon, heading, true); checkArrivalParkingAutoHideImpl(fix.speedMps)
     val publishedPose = navigationHub.stateStore.publishDisplayPose(_navigationState.value, fix, heading)
 
     val isPlaceOrPreviewOpen = _selectedPlace.value != null || _candidateRoutes.value.isNotEmpty()
@@ -272,11 +268,12 @@ internal fun RahYabViewModel.handleFreeDriveGpsFixImpl(rawFix: GpsFix) {
         simulationSpeedMultiplier = 1, forceImmediate = forceImmediate
     ) ?: return
 
+    val poseElapsed = publishedPose?.poseElapsedMs ?: fix.elapsedRealtimeMs
+    val animMs = navigationHub.stateStore.phonePoseIntervalTracker.nextAnimDurationMs(poseElapsed, false, 1, forceImmediate)
     _cameraCommand.value = CameraTargetCommand(
         lat = update.lat, lon = update.lon, zoom = update.zoom, tilt = update.tilt, bearing = update.bearing,
-        animationDurationMs = update.animationDurationMs, anchorLowerThird = update.anchorLowerThird,
-        vehicleLat = fix.lat, vehicleLon = fix.lon, vehicleBearing = heading.toDouble(),
-        fixTimestampMs = publishedPose?.poseElapsedMs ?: fix.elapsedRealtimeMs
+        animationDurationMs = animMs, anchorLowerThird = update.anchorLowerThird,
+        vehicleLat = fix.lat, vehicleLon = fix.lon, vehicleBearing = heading.toDouble(), fixTimestampMs = poseElapsed
     )
 }
 

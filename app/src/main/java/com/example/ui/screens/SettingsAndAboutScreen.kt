@@ -327,7 +327,7 @@ fun SettingsScreen(
                     settings.voiceConfig, settings.language, strings, installedVoices, voiceDownloadStates, voiceSelfTestResults,
                     { viewModel.setVoiceLanguageOverride(it) }, { viewModel.setVoiceEngineMode(it) }, { viewModel.setSelectedPersianVoiceId(it) },
                     { viewModel.setEnglishVoiceSource(it) }, { viewModel.downloadVoicePack(it) }, { viewModel.cancelVoiceDownload(it) },
-                    { viewModel.deleteVoicePack(it) }, { viewModel.playVoicePackSample(it) }, { viewModel.setVoiceSpeechRate(it) }, { viewModel.setVoiceBoostDb(it) }
+                    { viewModel.deleteVoicePack(it) }, { viewModel.playVoicePackSample(it) }, { viewModel.setVoiceSpeechRate(it) }, { viewModel.setVoiceBoostDb(it) }, { viewModel.setPersianStreetNameVoiceMode(it) }
                 )
 
                 HorizontalDivider()
@@ -1282,7 +1282,7 @@ fun SettingsScreen(
                     Text(strings.overtureAttributionLinkLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Text(
-                    text = strings.openSourceLicensesBody,
+                    text = "${strings.openSourceLicensesBody}\n\n${strings.aboutTranslitLicenseNotice}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

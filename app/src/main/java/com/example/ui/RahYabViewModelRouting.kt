@@ -151,7 +151,7 @@ internal fun RahYabViewModel.startNavigationImpl(forceSimulate: Boolean? = null)
     }
     val wasAlreadyNavigating = _navigationState.value.isNavigating
 
-    stopInternalNavJobsImpl()
+    stopInternalNavJobsImpl(); clearArrivalParkingCardOnlyImpl()
     navigationHub.rerouteCoordinator.reset()
     navController.reset()
     hpmsFallbackCache.reset()
@@ -322,7 +322,7 @@ internal fun RahYabViewModel.dismissJunctionPreviewImpl() {
     )
 }
 
-internal fun RahYabViewModel.stopNavigationImpl() {
+internal fun RahYabViewModel.stopNavigationImpl(preserveArrivalParkingCard: Boolean = false) {
     val wasSimulating = _navigationState.value.isSimulatingDrive
     stopInternalNavJobsImpl()
     _simulationSpeedMultiplier.value = 1
@@ -342,7 +342,7 @@ internal fun RahYabViewModel.stopNavigationImpl() {
     resetTurnFocusImpl()
     invalidatePendingCameraCommandsImpl()
     speedLimitDropTracker.reset()
-    clearDestinationParkingStateImpl()
+    if (!preserveArrivalParkingCard || !arrivalParkingController.isPreservingArrivalState()) clearDestinationParkingStateImpl()
     NavigationForegroundService.stop(app)
     _isCameraFollowing.value = true
     val ref = getEffectiveReferenceLocation()

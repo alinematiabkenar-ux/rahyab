@@ -4,9 +4,7 @@ import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 data class PrerenderCacheKey(
-    val normalizedText: String,
-    val voiceId: String,
-    val rateHundredths: Int
+    val normalizedText: String, val voiceId: String, val rateHundredths: Int, val streetNameMode: String = ""
 )
 
 /**
@@ -25,12 +23,8 @@ class VoicePrerenderCache(
         Thread(r, "RahYab-VoicePrerender").apply { isDaemon = true }
     }
 
-    fun makeKey(normalizedText: String, voiceId: String, speechRate: Float): PrerenderCacheKey =
-        PrerenderCacheKey(
-            normalizedText = normalizedText,
-            voiceId = voiceId,
-            rateHundredths = (SherpaOfflineTtsEngine.clampSpeechRate(speechRate) * 100f).roundToInt()
-        )
+    fun makeKey(normalizedText: String, voiceId: String, speechRate: Float, streetNameMode: String = ""): PrerenderCacheKey =
+        PrerenderCacheKey(normalizedText, voiceId, (SherpaOfflineTtsEngine.clampSpeechRate(speechRate) * 100f).roundToInt(), streetNameMode)
 
     fun get(key: PrerenderCacheKey): SynthesizedPcm? = synchronized(lock) { lru[key] }
 
@@ -46,21 +40,17 @@ class VoicePrerenderCache(
      * Pre-renders up to the next 2 planned phrases off the main/playback thread.
      */
     fun prerenderPlannedAsync(
-        plannedPhrases: List<String>,
-        voiceId: String,
-        speechRate: Float,
+        plannedPhrases: List<String>, voiceId: String, speechRate: Float, streetNameMode: String = "",
         synthesize: (String) -> SynthesizedPcm?
     ) {
         val targets = plannedPhrases.filter { it.isNotBlank() }.distinct().take(MAX_PRERENDER_AHEAD)
         if (targets.isEmpty()) return
         executor.execute {
             for (phrase in targets) {
-                val key = makeKey(phrase, voiceId, speechRate)
+                val key = makeKey(phrase, voiceId, speechRate, streetNameMode)
                 if (get(key) != null) continue
                 val pcm = runCatching { synthesize(phrase) }.getOrNull() ?: continue
-                if (pcm.samples.isNotEmpty()) {
-                    put(key, pcm)
-                }
+                if (pcm.samples.isNotEmpty()) put(key, pcm)
             }
         }
     }

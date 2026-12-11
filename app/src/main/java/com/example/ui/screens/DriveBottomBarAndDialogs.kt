@@ -284,7 +284,7 @@ internal fun DriveModalsAndDialogs(
                     ) {
                         Text(strings.overtureAttributionLinkLabel)
                     }
-                    Text(strings.openSourceLicensesBody, style = MaterialTheme.typography.bodySmall)
+                    Text("${strings.openSourceLicensesBody}\n\n${strings.aboutTranslitLicenseNotice}", style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = {

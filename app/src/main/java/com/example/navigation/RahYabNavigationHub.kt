@@ -53,21 +53,15 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
     val ownerTracker = NavigationOwnerTracker()
     val rerouteCoordinator = RerouteCoordinator(hubScope, ownerTracker)
 
-    @Volatile
-    private var phoneDelegate: PhoneNavigationDelegate? = null
+    @Volatile private var phoneDelegate: PhoneNavigationDelegate? = null
     private val headlessLaneVoice = HeadlessLaneVoiceCoordinator()
     private val headlessAutoNavigator = HeadlessAutoNavigator(app, stateStore, hubScope)
-    private var headlessGpsJob: Job? = null
-    private var headlessSimJob: Job? = null
-    private var headlessArrivalJob: Job? = null
+    private var headlessGpsJob: Job? = null; private var headlessSimJob: Job? = null; private var headlessArrivalJob: Job? = null
     private var headlessCachedHazards: List<RoadHazardPoint> = emptyList()
     private var headlessCachedFraCrossings: List<com.example.data.packs.FraCrossingRecord> = emptyList()
     private val headlessHpmsFallbackCache = HpmsSpeedFallbackCache()
-    @Volatile
-    private var isCarSessionConnected: Boolean = false
-    @Volatile
-    private var phoneUiInForeground: Boolean = false
-
+    @Volatile private var isCarSessionConnected: Boolean = false
+    @Volatile private var phoneUiInForeground: Boolean = false
     val isCarSessionActive: Boolean get() = isCarSessionConnected
     val isPhoneUiInForeground: Boolean get() = phoneUiInForeground
 
@@ -109,22 +103,17 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
         isCarSessionConnected = connected
         CarSyncDiagnosticsStore.setCarSessionConnected(connected)
         app.locationTracker.setForegroundHold(GpsForegroundHold.CAR_SESSION, connected)
+        app.compassTracker.setCarSessionActive(connected)
         if (connected) {
             headlessAutoNavigator.triggerLocalPackBootstrapAsync()
             app.locationTracker.startTracking()
             if (phoneDelegate == null) {
-                ownerTracker.transitionTo(
-                    NavigationOwner.HEADLESS,
-                    "car_connected_headless",
-                    activateGrace = navigationState.value.isNavigating
-                )
+                ownerTracker.transitionTo(NavigationOwner.HEADLESS, "car_connected_headless", activateGrace = navigationState.value.isNavigating)
                 startHeadlessDriverIfNeeded()
             }
         } else if (phoneDelegate == null && !navigationState.value.isNavigating) {
-            headlessAutoNavigator.cancelPendingRoute()
-            rerouteCoordinator.cancelActive("car_disconnected")
-            stopHeadlessLoops()
-            ownerTracker.transitionTo(NavigationOwner.NONE, "car_disconnected")
+            headlessAutoNavigator.cancelPendingRoute(); rerouteCoordinator.cancelActive("car_disconnected")
+            stopHeadlessLoops(); ownerTracker.transitionTo(NavigationOwner.NONE, "car_disconnected")
         }
     }
 
@@ -342,7 +331,20 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
                 }
             }
         } else {
+            app.compassTracker.startIfActive()
             headlessGpsJob = hubScope.launch {
+                launch {
+                    app.compassTracker.headingDegrees.collect { hdg ->
+                        if (hdg == null || !ownerTracker.isCurrentOwner(NavigationOwner.HEADLESS)) return@collect
+                        val cur = navigationState.value
+                        if (cur.isNavigating || cur.isSimulatingDrive) return@collect
+                        val fix = app.locationTracker.currentFix.value
+                        if (fix != null && fix.speedMps > LocationTracker.MIN_BEARING_SPEED_MPS && fix.hasBearing) return@collect
+                        val norm = CompassTracker.normalizeAngle(hdg)
+                        stateStore._userHeadingDegrees.value = norm
+                        stateStore.publishHeadingOnlyDisplayPose(norm, cur)
+                    }
+                }
                 app.locationTracker.currentFix.collect { rawFix ->
                     if (rawFix == null || !ownerTracker.isCurrentOwner(NavigationOwner.HEADLESS)) return@collect
                     val fix = SharedFixPreprocessor.prepareFix(rawFix)

@@ -73,7 +73,8 @@ fun SettingsVoiceSectionContent(
     onDeleteVoice: (String) -> Unit,
     onPlaySample: (String) -> Unit,
     onSpeechRateChange: (Float) -> Unit,
-    onBoostDbChange: (Float) -> Unit
+    onBoostDbChange: (Float) -> Unit,
+    onSelectPersianStreetNameMode: (com.example.data.preferences.PersianStreetNameVoiceMode) -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -135,14 +136,20 @@ fun SettingsVoiceSectionContent(
 
         HorizontalDivider()
         Text(strings.voicePersianCatalogTitle, style = MaterialTheme.typography.labelLarge)
+        val hasInstalledMatcha = installedVoices.values.any { it.modelKind == com.example.voice.VoiceModelKind.MATCHA }
         VoicePackCatalog.PERSIAN_VOICES.forEach { spec ->
+            val isSel = voiceConfig.selectedPersianVoiceId == spec.id && installedVoices.containsKey(spec.id)
+            val fbName = if (isSel) com.example.voice.PersianVoiceFallbackResolver.findFallbackSpec(spec.id, installedVoices.keys, selfTestResults)?.let {
+                if (appLanguage == AppLanguage.PERSIAN) it.displayNameFa else it.displayNameEn
+            } else null
             VoicePackCardRow(
-                spec, appLanguage, strings, installedVoices[spec.id], downloadStates[spec.id], selfTestResults[spec.id],
-                voiceConfig.selectedPersianVoiceId == spec.id && installedVoices.containsKey(spec.id),
+                spec, appLanguage, strings, installedVoices[spec.id], downloadStates[spec.id], selfTestResults[spec.id], isSel, fbName, hasInstalledMatcha,
                 { onSelectPersianVoice(spec.id) }, { onDownloadVoice(spec.id) }, { onCancelDownload(spec.id) }, { onDeleteVoice(spec.id) }, { onPlaySample(spec.id) }
             )
         }
 
+        HorizontalDivider()
+        SettingsVoiceStreetNameRow(voiceConfig.persianStreetNameMode, strings, onSelectPersianStreetNameMode)
         HorizontalDivider()
         Text(strings.voiceEnglishSourceTitle, style = MaterialTheme.typography.labelLarge)
         Row(
@@ -169,7 +176,7 @@ fun SettingsVoiceSectionContent(
         VoicePackCatalog.ENGLISH_VOICES.forEach { spec ->
             VoicePackCardRow(
                 spec, appLanguage, strings, installedVoices[spec.id], downloadStates[spec.id], selfTestResults[spec.id],
-                voiceConfig.englishVoiceSource == EnglishVoiceSource.BUILT_IN && installedVoices.containsKey(spec.id),
+                voiceConfig.englishVoiceSource == EnglishVoiceSource.BUILT_IN && installedVoices.containsKey(spec.id), null, hasInstalledMatcha,
                 { onSelectEnglishSource(EnglishVoiceSource.BUILT_IN) }, { onDownloadVoice(spec.id) }, { onCancelDownload(spec.id) }, { onDeleteVoice(spec.id) }, { onPlaySample(spec.id) }
             )
         }
@@ -196,35 +203,24 @@ fun SettingsVoiceSectionContent(
             style = MaterialTheme.typography.labelMedium
         )
         Slider(
-            value = voiceConfig.boostDb,
-            onValueChange = onBoostDbChange,
-            valueRange = PcmAudioDsp.MIN_BOOST_DB..PcmAudioDsp.MAX_BOOST_DB,
-            steps = 5,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("voice_boost_db_slider")
+            value = voiceConfig.boostDb, onValueChange = onBoostDbChange,
+            valueRange = PcmAudioDsp.MIN_BOOST_DB..PcmAudioDsp.MAX_BOOST_DB, steps = 5,
+            modifier = Modifier.fillMaxWidth().testTag("voice_boost_db_slider")
         )
     }
 }
 
 @Composable
 private fun VoicePackCardRow(
-    spec: VoicePackSpec,
-    appLanguage: AppLanguage,
-    strings: AppStrings,
-    installed: InstalledVoicePack?,
-    downloadState: VoiceDownloadState?,
-    selfTestResult: com.example.voice.VoiceSelfTestResult?,
-    isSelected: Boolean,
-    onSelect: () -> Unit,
-    onDownload: () -> Unit,
-    onCancel: () -> Unit,
-    onDelete: () -> Unit,
-    onPlaySample: () -> Unit
+    spec: VoicePackSpec, appLanguage: AppLanguage, strings: AppStrings, installed: InstalledVoicePack?,
+    downloadState: VoiceDownloadState?, selfTestResult: com.example.voice.VoiceSelfTestResult?,
+    isSelected: Boolean, fallbackVoiceName: String?, hasInstalledMatcha: Boolean,
+    onSelect: () -> Unit, onDownload: () -> Unit, onCancel: () -> Unit, onDelete: () -> Unit, onPlaySample: () -> Unit
 ) {
     val name = if (appLanguage == AppLanguage.PERSIAN) spec.displayNameFa else spec.displayNameEn
     val desc = if (appLanguage == AppLanguage.PERSIAN) spec.descriptionFa else spec.descriptionEn
-    val sizeMb = ((installed?.sizeBytes ?: spec.estimatedBytes) / (1024L * 1024L)).coerceAtLeast(1L)
+    val rawBytes = installed?.sizeBytes ?: com.example.voice.VoicePackMatchaSupport.displayedDownloadBytes(spec, hasInstalledMatcha)
+    val sizeMb = (rawBytes / (1024L * 1024L)).coerceAtLeast(1L)
     val sizeLabel = BilingualFormatter.localizeDigits("${sizeMb} MB", appLanguage)
 
     Surface(
@@ -239,7 +235,7 @@ private fun VoicePackCardRow(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text("$desc • $sizeLabel", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (installed != null) SettingsVoiceStatusBadge(spec.id, selfTestResult, strings)
+                    if (installed != null) SettingsVoiceStatusBadge(spec.id, selfTestResult, strings, fallbackVoiceName)
                 }
                 if (installed != null) {
                     IconButton(
@@ -325,17 +321,10 @@ private fun VoicePackCardRow(
                     }
                 }
             } else {
-                if (!downloadState?.errorMessage.isNullOrBlank()) {
-                    val errText = if (downloadState?.errorMessage == VoicePackManager.ERROR_WIFI_REQUIRED) {
-                        strings.voiceDownloadWifiRequiredNotice
-                    } else {
-                        downloadState?.errorMessage.orEmpty()
-                    }
-                    Text(
-                        text = errText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
+                val dlErr = downloadState?.errorMessage
+                if (!dlErr.isNullOrBlank()) {
+                    val errText = if (dlErr == VoicePackManager.ERROR_WIFI_REQUIRED) strings.voiceDownloadWifiRequiredNotice else dlErr
+                    Text(errText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
                 OutlinedButton(
                     onClick = onDownload,

@@ -390,7 +390,7 @@ internal fun RahYabViewModel.computeFocusOrFollowCameraCommandImpl(
     val effectiveAnimMs = when {
         exitAnim -> CarCameraProfile.FOCUS_EXIT_ANIM_MS
         state.isSimulatingDrive -> cameraAnimMs
-        else -> update.animationDurationMs
+        else -> navigationHub.stateStore.phonePoseIntervalTracker.nextAnimDurationMs(fixTimestampMs, false, simMultiplier, forceRecenterNow)
     }
     return CameraTargetCommand(
         lat = update.lat,

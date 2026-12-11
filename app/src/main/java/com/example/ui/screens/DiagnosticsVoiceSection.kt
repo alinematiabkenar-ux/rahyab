@@ -95,15 +95,12 @@ fun DiagnosticsVoiceSectionContent(strings: AppStrings, onCopied: (String) -> Un
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Text(
-                            text = "${utt.status.name}$reasonPart",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        Text("${utt.status.name}$reasonPart", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
         }
+        DiagnosticsVoiceTranslitSection(strings = strings, onCopied = onCopied)
     }
 }
 

@@ -46,6 +46,7 @@ class CompassTracker(context: Context) : SensorEventListener {
     private var isListening = false
     private var isAppInForeground = true
     private var isNavigating = false
+    private var isCarSessionActive = false
 
     private var declinationDegrees: Float = 0f
     private var smoothedHeading: Float? = null
@@ -60,31 +61,15 @@ class CompassTracker(context: Context) : SensorEventListener {
 
     fun updateLocationForDeclination(lat: Double, lon: Double, altitudeMeters: Double = 0.0) {
         runCatching {
-            val field = GeomagneticField(
-                lat.toFloat(),
-                lon.toFloat(),
-                altitudeMeters.toFloat(),
-                System.currentTimeMillis()
-            )
+            val field = GeomagneticField(lat.toFloat(), lon.toFloat(), altitudeMeters.toFloat(), System.currentTimeMillis())
             declinationDegrees = field.declination
         }
     }
 
-    fun setAppInForeground(inForeground: Boolean) {
-        if (isAppInForeground == inForeground) return
-        isAppInForeground = inForeground
-        syncListeningState()
-    }
-
-    fun setNavigationMode(active: Boolean) {
-        if (isNavigating == active) return
-        isNavigating = active
-        syncListeningState()
-    }
-
-    fun startIfActive() {
-        syncListeningState()
-    }
+    fun setAppInForeground(inForeground: Boolean) { if (isAppInForeground != inForeground) { isAppInForeground = inForeground; syncListeningState() } }
+    fun setNavigationMode(active: Boolean) { if (isNavigating != active) { isNavigating = active; syncListeningState() } }
+    fun setCarSessionActive(active: Boolean) { if (isCarSessionActive != active) { isCarSessionActive = active; syncListeningState() } }
+    fun startIfActive() { syncListeningState() }
 
     fun stop() {
         if (!isListening) return
@@ -93,12 +78,8 @@ class CompassTracker(context: Context) : SensorEventListener {
     }
 
     private fun syncListeningState() {
-        val shouldListen = isAppInForeground || isNavigating
-        if (shouldListen && !isListening) {
-            startListening()
-        } else if (!shouldListen && isListening) {
-            stop()
-        }
+        val shouldListen = isAppInForeground || isNavigating || isCarSessionActive
+        if (shouldListen && !isListening) startListening() else if (!shouldListen && isListening) stop()
     }
 
     private fun startListening() {
