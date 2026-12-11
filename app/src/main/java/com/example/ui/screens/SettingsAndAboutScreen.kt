@@ -322,22 +322,12 @@ fun SettingsScreen(
                 }
 
                 HorizontalDivider()
+                val voiceSelfTestResults by com.example.ui.voiceSelfTestResultsFlow(viewModel).collectAsStateWithLifecycle()
                 SettingsVoiceSectionContent(
-                    voiceConfig = settings.voiceConfig,
-                    appLanguage = settings.language,
-                    strings = strings,
-                    installedVoices = installedVoices,
-                    downloadStates = voiceDownloadStates,
-                    onSelectVoiceLanguage = { viewModel.setVoiceLanguageOverride(it) },
-                    onSelectEngineMode = { viewModel.setVoiceEngineMode(it) },
-                    onSelectPersianVoice = { viewModel.setSelectedPersianVoiceId(it) },
-                    onSelectEnglishSource = { viewModel.setEnglishVoiceSource(it) },
-                    onDownloadVoice = { viewModel.downloadVoicePack(it) },
-                    onCancelDownload = { viewModel.cancelVoiceDownload(it) },
-                    onDeleteVoice = { viewModel.deleteVoicePack(it) },
-                    onPlaySample = { viewModel.playVoicePackSample(it) },
-                    onSpeechRateChange = { viewModel.setVoiceSpeechRate(it) },
-                    onBoostDbChange = { viewModel.setVoiceBoostDb(it) }
+                    settings.voiceConfig, settings.language, strings, installedVoices, voiceDownloadStates, voiceSelfTestResults,
+                    { viewModel.setVoiceLanguageOverride(it) }, { viewModel.setVoiceEngineMode(it) }, { viewModel.setSelectedPersianVoiceId(it) },
+                    { viewModel.setEnglishVoiceSource(it) }, { viewModel.downloadVoicePack(it) }, { viewModel.cancelVoiceDownload(it) },
+                    { viewModel.deleteVoicePack(it) }, { viewModel.playVoicePackSample(it) }, { viewModel.setVoiceSpeechRate(it) }, { viewModel.setVoiceBoostDb(it) }
                 )
 
                 HorizontalDivider()

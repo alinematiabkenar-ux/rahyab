@@ -118,8 +118,10 @@ class VoiceGuidanceManager(
     }
     fun setNavigating(navigating: Boolean) { offlineCoordinator?.setNavigating(navigating) }
     fun updatePlannedNextPhrases(appLanguage: AppLanguage, phrases: List<String>) { offlineCoordinator?.updatePlannedNextPhrases(resolveEffectiveLanguage(appLanguage), phrases) }
-    fun playBuiltInVoicePackSample(voiceId: String): Boolean = offlineCoordinator?.playVoicePackSample(voiceId) == true
+    fun playBuiltInVoicePackSample(voiceId: String, onResult: ((Boolean, String?) -> Unit)? = null): Boolean = offlineCoordinator?.playVoicePackSample(voiceId, onResult) == true
     fun hasBuiltInPersianInstalled(): Boolean = offlineCoordinator?.hasInstalledPersianBuiltIn() == true
+    fun getVoiceSelfTest(): com.example.voice.VoiceSelfTest? = offlineCoordinator?.selfTest
+    fun setOnBuiltInPersianFailedListener(listener: ((String) -> Unit)?) { offlineCoordinator?.onBuiltInPersianFailedOnce = listener }
     private fun canUseBuiltIn(lang: AppLanguage): Boolean = engineSelector.testEngineDriver == null && offlineCoordinator?.canHandleBuiltIn(lang) == true
     private fun isAnyEngineReadyFor(lang: AppLanguage): Boolean = canUseBuiltIn(lang) || engineSelector.isReadyForLanguage(lang)
 
@@ -132,13 +134,10 @@ class VoiceGuidanceManager(
             val handled = offlineCoordinator!!.trySpeak(
                 rawText = text, targetLanguage = effectiveLanguage, priority = priority,
                 isStillValid = isStillValid, forcePreempt = forcePreempt,
-                onStarted = { stageTracker.markStarted(context) },
-                onCompleted = { stageTracker.markCompleted(context) },
-                onNotConsumed = { notifyStageNotConsumed(context) },
+                onStarted = { stageTracker.markStarted(context) }, onCompleted = { stageTracker.markCompleted(context) }, onNotConsumed = { notifyStageNotConsumed(context) },
                 onFallbackToSystem = {
-                    if (voiceEnabled && isStillValid() && engineSelector.isReadyForLanguage(effectiveLanguage)) {
-                        speechQueue.speakRaw(text, effectiveLanguage, priority, context, isStillValid, forcePreempt)
-                    }
+                    if (effectiveLanguage == AppLanguage.PERSIAN && !isPersianVoiceAvailable.value) com.example.voice.VoiceDiagnosticsStore.recordFallbackReason("fallback_without_persian_system_voice")
+                    if (voiceEnabled && isStillValid() && engineSelector.isReadyForLanguage(effectiveLanguage)) speechQueue.speakRaw(text, effectiveLanguage, priority, context, isStillValid, forcePreempt)
                 }
             )
             if (handled) return true

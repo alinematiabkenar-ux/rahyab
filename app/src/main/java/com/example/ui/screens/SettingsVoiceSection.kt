@@ -63,6 +63,7 @@ fun SettingsVoiceSectionContent(
     strings: AppStrings,
     installedVoices: Map<String, InstalledVoicePack>,
     downloadStates: Map<String, VoiceDownloadState>,
+    selfTestResults: Map<String, com.example.voice.VoiceSelfTestResult> = emptyMap(),
     onSelectVoiceLanguage: (VoiceLanguageOverride) -> Unit,
     onSelectEngineMode: (VoiceEngineMode) -> Unit,
     onSelectPersianVoice: (String) -> Unit,
@@ -136,17 +137,9 @@ fun SettingsVoiceSectionContent(
         Text(strings.voicePersianCatalogTitle, style = MaterialTheme.typography.labelLarge)
         VoicePackCatalog.PERSIAN_VOICES.forEach { spec ->
             VoicePackCardRow(
-                spec = spec,
-                appLanguage = appLanguage,
-                strings = strings,
-                installed = installedVoices[spec.id],
-                downloadState = downloadStates[spec.id],
-                isSelected = voiceConfig.selectedPersianVoiceId == spec.id && installedVoices.containsKey(spec.id),
-                onSelect = { onSelectPersianVoice(spec.id) },
-                onDownload = { onDownloadVoice(spec.id) },
-                onCancel = { onCancelDownload(spec.id) },
-                onDelete = { onDeleteVoice(spec.id) },
-                onPlaySample = { onPlaySample(spec.id) }
+                spec, appLanguage, strings, installedVoices[spec.id], downloadStates[spec.id], selfTestResults[spec.id],
+                voiceConfig.selectedPersianVoiceId == spec.id && installedVoices.containsKey(spec.id),
+                { onSelectPersianVoice(spec.id) }, { onDownloadVoice(spec.id) }, { onCancelDownload(spec.id) }, { onDeleteVoice(spec.id) }, { onPlaySample(spec.id) }
             )
         }
 
@@ -175,17 +168,9 @@ fun SettingsVoiceSectionContent(
         }
         VoicePackCatalog.ENGLISH_VOICES.forEach { spec ->
             VoicePackCardRow(
-                spec = spec,
-                appLanguage = appLanguage,
-                strings = strings,
-                installed = installedVoices[spec.id],
-                downloadState = downloadStates[spec.id],
-                isSelected = voiceConfig.englishVoiceSource == EnglishVoiceSource.BUILT_IN && installedVoices.containsKey(spec.id),
-                onSelect = { onSelectEnglishSource(EnglishVoiceSource.BUILT_IN) },
-                onDownload = { onDownloadVoice(spec.id) },
-                onCancel = { onCancelDownload(spec.id) },
-                onDelete = { onDeleteVoice(spec.id) },
-                onPlaySample = { onPlaySample(spec.id) }
+                spec, appLanguage, strings, installedVoices[spec.id], downloadStates[spec.id], selfTestResults[spec.id],
+                voiceConfig.englishVoiceSource == EnglishVoiceSource.BUILT_IN && installedVoices.containsKey(spec.id),
+                { onSelectEnglishSource(EnglishVoiceSource.BUILT_IN) }, { onDownloadVoice(spec.id) }, { onCancelDownload(spec.id) }, { onDeleteVoice(spec.id) }, { onPlaySample(spec.id) }
             )
         }
 
@@ -229,6 +214,7 @@ private fun VoicePackCardRow(
     strings: AppStrings,
     installed: InstalledVoicePack?,
     downloadState: VoiceDownloadState?,
+    selfTestResult: com.example.voice.VoiceSelfTestResult?,
     isSelected: Boolean,
     onSelect: () -> Unit,
     onDownload: () -> Unit,
@@ -245,30 +231,15 @@ private fun VoicePackCardRow(
         shape = RoundedCornerShape(14.dp),
         color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
         else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-        border = BorderStroke(
-            width = if (isSelected) 1.5.dp else 1.dp,
-            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("voice_pack_card_${spec.id}")
+        border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().testTag("voice_pack_card_${spec.id}")
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = "$desc • $sizeLabel",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Text("$desc • $sizeLabel", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (installed != null) SettingsVoiceStatusBadge(spec.id, selfTestResult, strings)
                 }
                 if (installed != null) {
                     IconButton(

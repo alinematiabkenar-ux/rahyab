@@ -28,13 +28,11 @@ import java.util.Locale
  * playback ms, completed/interrupted + reason).
  */
 @Composable
-fun DiagnosticsVoiceSectionContent(strings: AppStrings) {
+fun DiagnosticsVoiceSectionContent(strings: AppStrings, onCopied: (String) -> Unit = {}) {
     val snapshot by VoiceDiagnosticsStore.snapshot.collectAsStateWithLifecycle()
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("diag_offline_voice_section"),
+        modifier = Modifier.fillMaxWidth().testTag("diag_offline_voice_section"),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         VoiceDiagRow(strings.diagVoiceEngineLabel, snapshot.activeEngine)
@@ -47,9 +45,7 @@ fun DiagnosticsVoiceSectionContent(strings: AppStrings) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("diag_voice_abi_notice")
+                modifier = Modifier.fillMaxWidth().testTag("diag_voice_abi_notice")
             ) {
                 Text(
                     text = snapshot.abiFallbackNotice!!,
@@ -62,6 +58,7 @@ fun DiagnosticsVoiceSectionContent(strings: AppStrings) {
         if (!snapshot.lastFallbackReason.isNullOrBlank()) {
             VoiceDiagRow(strings.diagVoiceFallbackLabel, snapshot.lastFallbackReason!!)
         }
+        DiagnosticsVoiceCopyButton(strings = strings, snapshot = snapshot, onCopied = onCopied)
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
         Text(
@@ -80,14 +77,9 @@ fun DiagnosticsVoiceSectionContent(strings: AppStrings) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("diag_voice_utterance_$idx")
+                    modifier = Modifier.fillMaxWidth().testTag("diag_voice_utterance_$idx")
                 ) {
-                    Column(
-                        modifier = Modifier.padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
+                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = utt.textPreview,
                             style = MaterialTheme.typography.bodySmall,

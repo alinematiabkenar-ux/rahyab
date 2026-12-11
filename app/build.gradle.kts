@@ -142,7 +142,8 @@ dependencies {
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.androidx.car.app)
   implementation(libs.androidx.car.app.projected)
-  implementation(files("libs/sherpa-onnx-2.0.4-arm64.aar"))
+  // Pinned to 1.13.8: sherpa-onnx 2.x has no espeak-ng frontend for Piper voices (generate returns 0 samples).
+  implementation(files("libs/sherpa-onnx-1.13.8-arm64.aar"))
   implementation(libs.commons.compress)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

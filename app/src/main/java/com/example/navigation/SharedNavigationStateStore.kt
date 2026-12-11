@@ -66,39 +66,35 @@ class SharedNavigationStateStore {
 
     val _cachedWeatherAlerts = MutableStateFlow<List<WeatherAlertItem>>(emptyList())
     val _dismissedWeatherAlertIds = MutableStateFlow<Set<String>>(emptySet())
+    val _displayPose = MutableStateFlow<DisplayPose?>(null)
+    val displayPose: StateFlow<DisplayPose?> = _displayPose.asStateFlow()
+    private val poseSeqCounter = java.util.concurrent.atomic.AtomicLong(0L)
+
+    fun publishDisplayPose(
+        navState: ActiveNavigationState = _navigationState.value, gpsFix: GpsFix? = null,
+        userHeadingDegrees: Float = _userHeadingDegrees.value, nowElapsedMs: Long = CarSyncDiagnosticsStore.monotonicMs()
+    ): DisplayPose? {
+        val pose = DisplayPoseResolver.resolve(poseSeqCounter.incrementAndGet(), navState, gpsFix, userHeadingDegrees, nowElapsedMs) ?: return null
+        _displayPose.value = pose
+        CarSyncDiagnosticsStore.recordPosePublished(pose.seq, pose.source, pose.routeId, nowElapsedMs)
+        return pose
+    }
 
     fun startSessionSnapshot(
-        route: OfflineRoute,
-        destinationName: String,
-        destinationAddress: String = "",
-        isSimulating: Boolean = false
+        route: OfflineRoute, destinationName: String, destinationAddress: String = "", isSimulating: Boolean = false
     ) {
         val first = route.maneuvers.firstOrNull()
         _navigationState.value = ActiveNavigationState(
-            isNavigating = true,
-            route = route,
-            destinationName = destinationName,
-            destinationAddress = destinationAddress,
-            currentManeuverIndex = 0,
-            distanceToNextManeuverMeters = first?.lengthMeters ?: route.distanceMeters,
+            isNavigating = true, route = route, destinationName = destinationName, destinationAddress = destinationAddress,
+            currentManeuverIndex = 0, distanceToNextManeuverMeters = first?.lengthMeters ?: route.distanceMeters,
             timeToNextManeuverSeconds = first?.timeSeconds ?: route.durationSeconds,
-            remainingDistanceMeters = route.distanceMeters,
-            remainingTimeSeconds = route.durationSeconds,
-            snappedLocation = route.shape.firstOrNull(),
-            isSimulatingDrive = isSimulating
+            remainingDistanceMeters = route.distanceMeters, remainingTimeSeconds = route.durationSeconds,
+            snappedLocation = route.shape.firstOrNull(), isSimulatingDrive = isSimulating
         )
     }
 
-    fun updateNavigationState(state: ActiveNavigationState) {
-        _navigationState.value = state
-    }
-
-    fun clearSession() {
-        _navigationState.value = ActiveNavigationState()
-        _freeDriveAheadAlert.value = null
-        _aheadTrafficLightMeters.value = null
-        _isWaitingForGpsForRoute.value = false
-    }
+    fun updateNavigationState(state: ActiveNavigationState) { _navigationState.value = state }
+    fun clearSession() { _navigationState.value = ActiveNavigationState(); _freeDriveAheadAlert.value = null; _aheadTrafficLightMeters.value = null; _isWaitingForGpsForRoute.value = false }
 }
 
 /**

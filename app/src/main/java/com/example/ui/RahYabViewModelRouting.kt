@@ -119,6 +119,7 @@ private fun RahYabViewModel.switchActiveNavigationRouteImpl(newRoute: OfflineRou
         lanePulseManeuverIndex = -1,
         dismissedJunctionManeuverIndex = -1
     )
+    navigationHub.stateStore.publishDisplayPose(_navigationState.value, currentGpsFix.value, _userHeadingDegrees.value)
 
     val firstInstruction = initialManeuver?.streetNames?.firstOrNull()?.ifBlank { initialManeuver.instructionEn }
         ?: initialManeuver?.instructionEn
@@ -151,6 +152,7 @@ internal fun RahYabViewModel.startNavigationImpl(forceSimulate: Boolean? = null)
     val wasAlreadyNavigating = _navigationState.value.isNavigating
 
     stopInternalNavJobsImpl()
+    navigationHub.rerouteCoordinator.reset()
     navController.reset()
     hpmsFallbackCache.reset()
     speedBumpEvaluator.reset()
@@ -205,7 +207,7 @@ internal fun RahYabViewModel.startNavigationImpl(forceSimulate: Boolean? = null)
         showLaneStrip = isDriveMode && initialManeuver?.lanes?.isNotEmpty() == true &&
             initialDist <= NavigationSessionController.laneStripWindowMeters(s.distanceUnit)
     )
-
+    navigationHub.stateStore.publishDisplayPose(_navigationState.value, currentGpsFix.value, initialBearing)
     _freeDriveAheadAlert.value = null
 
     // Pre-fetch road hazards (cameras, railroad crossings, school zones, stop signs, traffic signals) along route
@@ -294,17 +296,14 @@ internal fun RahYabViewModel.startGpsLossWatchdogImpl() {
             if (elapsed >= 4500L && !_navigationState.value.isSimulatingDrive) {
                 val deadReckoned = navController.advanceDeadReckoning(_navigationState.value, 1.5)
                 _navigationState.value = deadReckoned
+                val drPose = navigationHub.stateStore.publishDisplayPose(deadReckoned, null, deadReckoned.snappedBearing)
                 if (_isCameraFollowing.value) {
                     deadReckoned.snappedLocation?.let { loc ->
                         val heading = if (_isHeadingUpMode.value) deadReckoned.snappedBearing else 0f
                         computeFocusOrFollowCameraCommandImpl(
-                            state = deadReckoned,
-                            targetLoc = loc,
-                            speedMps = deadReckoned.currentSpeedMps,
-                            heading = heading,
-                            simMultiplier = 1,
-                            cameraAnimMs = 450,
-                            forceRecenterNow = false
+                            state = deadReckoned, targetLoc = loc, speedMps = deadReckoned.currentSpeedMps,
+                            heading = heading, simMultiplier = 1, cameraAnimMs = 450, forceRecenterNow = false,
+                            fixTimestampMs = drPose?.poseElapsedMs ?: android.os.SystemClock.elapsedRealtime()
                         )?.let { cmd -> _cameraCommand.value = cmd }
                     }
                 }
@@ -337,6 +336,7 @@ internal fun RahYabViewModel.stopNavigationImpl() {
     currentAssumedLane = com.example.navigation.AssumedLane.UNKNOWN
     laneVoiceCueScheduler.reset()
     _navigationState.value = ActiveNavigationState()
+    navigationHub.rerouteCoordinator.reset()
     navController.reset()
     hpmsFallbackCache.reset()
     resetTurnFocusImpl()

@@ -6,15 +6,16 @@ import com.example.data.preferences.VoiceEngineMode
 import com.example.data.preferences.VoicePreferencesConfig
 import com.example.i18n.AppLanguage
 import com.example.navigation.SpeechPriority
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Coordinates the complete V2-V10 offline neural voice pipeline:
- * - Resolves effective voice language (V9) & built-in vs system engine selection (V8)
- * - Auto-defaults Persian to Built-in when any Persian voice pack is installed (V8)
- * - Normalizes text (V7), checks 8-clip LRU pre-render cache (V5), stitches mixed Persian+English (V6)
- * - Plays whole-utterance PCM through a single AudioTrack with ducking focus & priority queue (V4/V10)
- * - Records every utterance and per-utterance fallback reason into [VoiceDiagnosticsStore] (V11)
+ * Coordinates V2-V10 offline neural voice pipeline:
+ * - Resolves effective voice language (V9), built-in vs system engine selection (V8), and self-test status (V2)
+ * - Auto-defaults Persian to Built-in when installed & passing self-test; falls back when self-test FAILs
+ * - Preloads Persian + English models together on navigation start (V3)
+ * - Reports true sample synthesis/playback outcome (V2) and logs all utterances/fallbacks to [VoiceDiagnosticsStore]
  */
 class OfflineVoiceCoordinator(
     context: Context,
@@ -22,13 +23,17 @@ class OfflineVoiceCoordinator(
     onAcquireDuckingFocus: () -> Unit,
     onReleaseDuckingFocus: () -> Unit,
     private val backend: OfflineSynthesizerBackend = SherpaOfflineTtsEngine(),
-    private val clockMs: () -> Long = { System.currentTimeMillis() }
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    val selfTest: VoiceSelfTest = VoiceSelfTest(File(context.applicationContext.filesDir, "voices"), backend, clockMs = clockMs)
 ) {
     private val appContext = context.applicationContext
     private val systemEnglishSynth = SystemEnglishSegmentSynthesizer(appContext)
     private val prerenderCache = VoicePrerenderCache()
     private val configRef = AtomicReference(VoicePreferencesConfig())
     private val plannedNextRef = AtomicReference<Pair<AppLanguage, List<String>>>(AppLanguage.ENGLISH to emptyList())
+    private val failedFallbackNotified = AtomicBoolean(false)
+
+    @Volatile var onBuiltInPersianFailedOnce: ((String) -> Unit)? = null
 
     private val player = NavPcmAudioPlayer(
         onAcquireDuckingFocus = onAcquireDuckingFocus,
@@ -40,9 +45,7 @@ class OfflineVoiceCoordinator(
     }
 
     val currentConfig: VoicePreferencesConfig get() = configRef.get()
-
-    val isNativeAbiUnsupported: Boolean
-        get() = (backend as? SherpaOfflineTtsEngine)?.isNativeAbiUnsupported == true
+    val isNativeAbiUnsupported: Boolean get() = (backend as? SherpaOfflineTtsEngine)?.isNativeAbiUnsupported == true
 
     fun updateConfig(config: VoicePreferencesConfig) {
         val prev = configRef.getAndSet(config)
@@ -51,14 +54,12 @@ class OfflineVoiceCoordinator(
             kotlin.math.abs(prev.speechRate - config.speechRate) > 0.01f
         ) {
             prerenderCache.clear()
+            if (prev.selectedPersianVoiceId != config.selectedPersianVoiceId) failedFallbackNotified.set(false)
         }
         val activeLang = config.voiceLanguageOverride.resolveLanguage(AppLanguage.PERSIAN)
         val builtIn = resolveBuiltInPack(activeLang)
-        if (builtIn != null) {
-            VoiceDiagnosticsStore.updateActiveEngine("Built-in (sherpa-onnx)", builtIn.first.id)
-        } else {
-            VoiceDiagnosticsStore.updateActiveEngine("System TTS", "System default")
-        }
+        if (builtIn != null) VoiceDiagnosticsStore.updateActiveEngine("Built-in (sherpa-onnx)", builtIn.first.id)
+        else VoiceDiagnosticsStore.updateActiveEngine("System TTS", "System default")
     }
 
     fun resolveEffectiveLanguage(appLanguage: AppLanguage): AppLanguage =
@@ -70,17 +71,23 @@ class OfflineVoiceCoordinator(
         return when (targetLanguage) {
             AppLanguage.PERSIAN -> {
                 if (cfg.engineUserSelected && cfg.engineMode == VoiceEngineMode.SYSTEM) return null
-                val chosenId = cfg.selectedPersianVoiceId
-                val pack = packManager.getInstalledVoice(chosenId)
+                val pack = packManager.getInstalledVoice(cfg.selectedPersianVoiceId)
                     ?: packManager.firstInstalledPersianVoiceId()?.let { packManager.getInstalledVoice(it) }
                     ?: return null
+                if (selfTest.isVoiceFailed(pack.id)) {
+                    if (failedFallbackNotified.compareAndSet(false, true)) {
+                        val reason = selfTest.getResult(pack.id)?.reason.orEmpty()
+                        onBuiltInPersianFailedOnce?.invoke(reason)
+                    }
+                    return null
+                }
                 val spec = VoicePackCatalog.findById(pack.id) ?: return null
                 spec to pack
             }
             AppLanguage.ENGLISH -> {
-                if (cfg.engineMode != VoiceEngineMode.BUILT_IN) return null
-                if (cfg.englishVoiceSource != EnglishVoiceSource.BUILT_IN) return null
+                if (cfg.engineMode != VoiceEngineMode.BUILT_IN || cfg.englishVoiceSource != EnglishVoiceSource.BUILT_IN) return null
                 val pack = packManager.getInstalledVoice(VoicePackCatalog.ID_EN_US) ?: return null
+                if (selfTest.isVoiceFailed(pack.id)) return null
                 val spec = VoicePackCatalog.findById(pack.id) ?: return null
                 spec to pack
             }
@@ -88,21 +95,22 @@ class OfflineVoiceCoordinator(
     }
 
     fun canHandleBuiltIn(targetLanguage: AppLanguage): Boolean = resolveBuiltInPack(targetLanguage) != null
-
-    fun hasInstalledPersianBuiltIn(): Boolean =
-        !isNativeAbiUnsupported && packManager.hasAnyInstalledPersianVoice()
-
+    fun hasInstalledPersianBuiltIn(): Boolean = !isNativeAbiUnsupported && resolveBuiltInPack(AppLanguage.PERSIAN) != null
     fun isSpeakingOrQueued(): Boolean = player.isSpeakingOrQueued()
 
     fun setNavigating(navigating: Boolean) {
         backend.setNavigating(navigating)
-        if (navigating) {
+        if (navigating && backend is SherpaOfflineTtsEngine) {
             val cfg = configRef.get()
-            val prefLang = cfg.voiceLanguageOverride.resolveLanguage(AppLanguage.PERSIAN)
-            val pair = resolveBuiltInPack(prefLang) ?: resolveBuiltInPack(AppLanguage.ENGLISH)
-            if (pair != null && backend is SherpaOfflineTtsEngine) {
-                backend.preloadAsync(pair.second, cfg.speechRate)
+            val toPreload = buildList {
+                resolveBuiltInPack(AppLanguage.PERSIAN)?.second?.let { add(it) }
+                packManager.getInstalledVoice(VoicePackCatalog.ID_EN_US)?.let { en ->
+                    if (!selfTest.isVoiceFailed(en.id) &&
+                        (cfg.englishVoiceSource == EnglishVoiceSource.BUILT_IN || isNotEmpty())
+                    ) add(en)
+                }
             }
+            if (toPreload.isNotEmpty()) backend.preloadVoicesAsync(toPreload, cfg.speechRate)
         }
     }
 
@@ -111,19 +119,13 @@ class OfflineVoiceCoordinator(
     }
 
     fun trySpeak(
-        rawText: String,
-        targetLanguage: AppLanguage,
-        priority: SpeechPriority,
-        isStillValid: () -> Boolean = { true },
-        forcePreempt: Boolean = false,
-        onStarted: (() -> Unit)? = null,
-        onCompleted: (() -> Unit)? = null,
-        onNotConsumed: ((String) -> Unit)? = null,
+        rawText: String, targetLanguage: AppLanguage, priority: SpeechPriority,
+        isStillValid: () -> Boolean = { true }, forcePreempt: Boolean = false,
+        onStarted: (() -> Unit)? = null, onCompleted: (() -> Unit)? = null, onNotConsumed: ((String) -> Unit)? = null,
         onFallbackToSystem: (reason: String) -> Unit
     ): Boolean {
         if (rawText.isBlank()) return false
-        val pair = resolveBuiltInPack(targetLanguage) ?: return false
-        val (spec, pack) = pair
+        val (spec, pack) = resolveBuiltInPack(targetLanguage) ?: return false
         val cfg = configRef.get()
         val offlinePriority = mapPriority(priority)
         val maxWaitMs = when (offlinePriority) {
@@ -132,7 +134,7 @@ class OfflineVoiceCoordinator(
             OfflineVoicePriority.CRITICAL_ALERT -> 5_000L
             OfflineVoicePriority.INFO -> 4_500L
         }
-        val enPack = packManager.getInstalledVoice(VoicePackCatalog.ID_EN_US)
+        val enPack = packManager.getInstalledVoice(VoicePackCatalog.ID_EN_US)?.takeUnless { selfTest.isVoiceFailed(it.id) }
         val hasBilingualOrEn = spec.isBilingual || enPack != null || cfg.englishVoiceSource == EnglishVoiceSource.SYSTEM_GOOGLE
         val normalized = SpeechTextNormalizer.normalize(rawText, targetLanguage, hasBilingualOrEn)
         if (normalized.isBlank()) return false
@@ -142,76 +144,50 @@ class OfflineVoiceCoordinator(
         VoiceDiagnosticsStore.updateActiveEngine("Built-in (sherpa-onnx)", spec.id)
 
         player.enqueue(
-            priority = offlinePriority,
-            textPreview = rawText.take(80),
-            maxWaitMs = maxWaitMs,
-            forcePreempt = forcePreempt,
-            isStillValid = isStillValid,
+            priority = offlinePriority, textPreview = rawText.take(80), maxWaitMs = maxWaitMs,
+            forcePreempt = forcePreempt, isStillValid = isStillValid,
             synthesizeAction = {
                 val cached = prerenderCache.get(cacheKey)
-                if (cached != null) {
-                    cacheHit = true
-                    cached
-                } else {
-                    val synthesized = synthesizeWithSpec(normalized, targetLanguage, spec, pack, enPack, cfg.speechRate)
-                    if (synthesized != null) prerenderCache.put(cacheKey, synthesized)
-                    synthesized
+                if (cached != null) { cacheHit = true; cached }
+                else {
+                    val synth = synthesizeWithSpec(normalized, targetLanguage, spec, pack, enPack, cfg.speechRate)
+                    if (synth != null) prerenderCache.put(cacheKey, synth)
+                    synth
                 }
             },
             onPlaybackResult = { status, reason, pcm, startLatencyMs, playbackMs ->
                 VoiceDiagnosticsStore.recordUtterance(
                     VoiceUtteranceDiag(
-                        timestampMs = clockMs(),
-                        textPreview = rawText.take(72),
-                        engineUsed = "Built-in (sherpa-onnx)",
-                        voiceId = spec.id,
-                        synthesisMs = if (cacheHit) 0L else (pcm?.synthesisMs ?: 0L),
-                        rtf = pcm?.rtf ?: 0.0,
-                        startLatencyMs = startLatencyMs,
-                        playbackMs = playbackMs,
-                        status = status,
-                        reason = reason,
-                        cacheHit = cacheHit
+                        clockMs(), rawText.take(72), "Built-in (sherpa-onnx)", spec.id,
+                        if (cacheHit) 0L else (pcm?.synthesisMs ?: 0L), pcm?.rtf ?: 0.0,
+                        startLatencyMs, playbackMs, status, reason, cacheHit
                     )
                 )
                 when (status) {
-                    VoiceUtteranceStatus.COMPLETED -> {
-                        onStarted?.invoke()
-                        onCompleted?.invoke()
-                    }
-                    VoiceUtteranceStatus.INTERRUPTED,
-                    VoiceUtteranceStatus.DROPPED_STALE,
-                    VoiceUtteranceStatus.FAILED -> onNotConsumed?.invoke(reason)
+                    VoiceUtteranceStatus.COMPLETED -> { onStarted?.invoke(); onCompleted?.invoke() }
+                    VoiceUtteranceStatus.INTERRUPTED, VoiceUtteranceStatus.DROPPED_STALE, VoiceUtteranceStatus.FAILED -> onNotConsumed?.invoke(reason)
                     VoiceUtteranceStatus.FALLBACK_SYSTEM_TTS -> Unit
                 }
             },
             onFallbackToSystem = { reason ->
-                VoiceDiagnosticsStore.recordFallbackReason(reason)
+                val detail = VoiceDiagnosticsStore.snapshot.value.lastFallbackReason?.takeIf { it.isNotBlank() } ?: reason
+                VoiceDiagnosticsStore.recordFallbackReason(detail)
                 VoiceDiagnosticsStore.recordUtterance(
-                    VoiceUtteranceDiag(
-                        timestampMs = clockMs(),
-                        textPreview = rawText.take(72),
-                        engineUsed = "System TTS (fallback)",
-                        voiceId = spec.id,
-                        synthesisMs = 0L,
-                        rtf = 0.0,
-                        startLatencyMs = 0L,
-                        playbackMs = 0L,
-                        status = VoiceUtteranceStatus.FALLBACK_SYSTEM_TTS,
-                        reason = reason,
-                        cacheHit = false
-                    )
+                    VoiceUtteranceDiag(clockMs(), rawText.take(72), "System TTS (fallback)", spec.id, 0L, 0.0, 0L, 0L, VoiceUtteranceStatus.FALLBACK_SYSTEM_TTS, detail, false)
                 )
-                onFallbackToSystem(reason)
+                onFallbackToSystem(detail)
             }
         )
         return true
     }
 
-    fun playVoicePackSample(voiceId: String): Boolean {
-        if (isNativeAbiUnsupported) return false
-        val spec = VoicePackCatalog.findById(voiceId) ?: return false
-        val pack = packManager.getInstalledVoice(voiceId) ?: return false
+    fun playVoicePackSample(voiceId: String, onResult: ((success: Boolean, reason: String?) -> Unit)? = null): Boolean {
+        if (isNativeAbiUnsupported) {
+            val r = VoiceDiagnosticsStore.snapshot.value.abiFallbackNotice ?: "arm64_required"
+            onResult?.invoke(false, r); return false
+        }
+        val spec = VoicePackCatalog.findById(voiceId) ?: run { onResult?.invoke(false, "unknown_voice"); return false }
+        val pack = packManager.getInstalledVoice(voiceId) ?: run { onResult?.invoke(false, "voice_not_installed"); return false }
         val cfg = configRef.get()
         val lang = if (spec.isPersianCapable) AppLanguage.PERSIAN else AppLanguage.ENGLISH
         val sampleText = if (lang == AppLanguage.PERSIAN) spec.sampleTextFa else spec.sampleTextEn
@@ -220,90 +196,53 @@ class OfflineVoiceCoordinator(
         VoiceDiagnosticsStore.updateActiveEngine("Built-in (sherpa-onnx)", spec.id)
 
         player.enqueue(
-            priority = OfflineVoicePriority.IMMINENT_MANEUVER,
-            textPreview = sampleText.take(80),
-            maxWaitMs = 8_000L,
-            forcePreempt = true,
-            isStillValid = { true },
-            synthesizeAction = {
-                synthesizeWithSpec(normalized, lang, spec, pack, enPack, cfg.speechRate)
-            },
+            priority = OfflineVoicePriority.IMMINENT_MANEUVER, textPreview = sampleText.take(80), maxWaitMs = 8_000L,
+            forcePreempt = true, isStillValid = { true },
+            synthesizeAction = { synthesizeWithSpec(normalized, lang, spec, pack, enPack, cfg.speechRate) },
             onPlaybackResult = { status, reason, pcm, startLatencyMs, playbackMs ->
                 VoiceDiagnosticsStore.recordUtterance(
-                    VoiceUtteranceDiag(
-                        timestampMs = clockMs(),
-                        textPreview = sampleText.take(72),
-                        engineUsed = "Built-in (sherpa-onnx)",
-                        voiceId = spec.id,
-                        synthesisMs = pcm?.synthesisMs ?: 0L,
-                        rtf = pcm?.rtf ?: 0.0,
-                        startLatencyMs = startLatencyMs,
-                        playbackMs = playbackMs,
-                        status = status,
-                        reason = reason,
-                        cacheHit = false
-                    )
+                    VoiceUtteranceDiag(clockMs(), sampleText.take(72), "Built-in (sherpa-onnx)", spec.id, pcm?.synthesisMs ?: 0L, pcm?.rtf ?: 0.0, startLatencyMs, playbackMs, status, reason, false)
                 )
+                if (status == VoiceUtteranceStatus.COMPLETED) onResult?.invoke(true, null)
+                else if (status != VoiceUtteranceStatus.INTERRUPTED) onResult?.invoke(false, reason.ifBlank { status.name })
             },
             onFallbackToSystem = { reason ->
-                VoiceDiagnosticsStore.recordFallbackReason("sample_failed:$reason")
+                val detail = VoiceDiagnosticsStore.snapshot.value.lastFallbackReason?.takeIf { it.isNotBlank() } ?: reason
+                VoiceDiagnosticsStore.recordFallbackReason("sample_failed:$detail")
+                onResult?.invoke(false, detail)
             }
         )
         return true
     }
 
     private fun synthesizeWithSpec(
-        normalizedText: String,
-        targetLanguage: AppLanguage,
-        spec: VoicePackSpec,
-        pack: InstalledVoicePack,
-        englishPack: InstalledVoicePack?,
-        speechRate: Float
-    ): SynthesizedPcm? {
-        return if (targetLanguage == AppLanguage.PERSIAN) {
-            MixedLanguagePcmStitcher.synthesizePersianOrMixed(
-                normalizedText = normalizedText,
-                persianSpec = spec,
-                persianPack = pack,
-                englishPack = englishPack,
-                speechRate = speechRate,
-                backend = backend,
-                synthesizeEnglishFallback = { latinSeg ->
-                    if (configRef.get().englishVoiceSource == EnglishVoiceSource.SYSTEM_GOOGLE) {
-                        systemEnglishSynth.synthesizeEnglishToPcm(latinSeg)
-                    } else null
-                }
-            )
-        } else {
-            backend.synthesize(pack, normalizedText, speechRate)
+        normalizedText: String, targetLanguage: AppLanguage, spec: VoicePackSpec,
+        pack: InstalledVoicePack, englishPack: InstalledVoicePack?, speechRate: Float
+    ): SynthesizedPcm? = if (targetLanguage == AppLanguage.PERSIAN) {
+        MixedLanguagePcmStitcher.synthesizePersianOrMixed(
+            normalizedText, spec, pack, englishPack, speechRate, backend
+        ) { latinSeg ->
+            if (configRef.get().englishVoiceSource == EnglishVoiceSource.SYSTEM_GOOGLE) systemEnglishSynth.synthesizeEnglishToPcm(latinSeg) else null
         }
+    } else {
+        backend.synthesize(pack, normalizedText, speechRate)
     }
 
     private fun schedulePrerenderOfPlannedPhrases() {
         val (lang, phrases) = plannedNextRef.get()
         if (phrases.isEmpty()) return
-        val pair = resolveBuiltInPack(lang) ?: return
-        val (spec, pack) = pair
+        val (spec, pack) = resolveBuiltInPack(lang) ?: return
         val cfg = configRef.get()
         val enPack = packManager.getInstalledVoice(VoicePackCatalog.ID_EN_US)
         val hasBilingualOrEn = spec.isBilingual || enPack != null || cfg.englishVoiceSource == EnglishVoiceSource.SYSTEM_GOOGLE
-        val normalizedTargets = phrases.mapNotNull { raw ->
-            SpeechTextNormalizer.normalize(raw, lang, hasBilingualOrEn).takeIf { it.isNotBlank() }
-        }
-        prerenderCache.prerenderPlannedAsync(normalizedTargets, spec.id, cfg.speechRate) { norm ->
-            synthesizeWithSpec(norm, lang, spec, pack, enPack, cfg.speechRate)
-        }
+        val targets = phrases.mapNotNull { SpeechTextNormalizer.normalize(it, lang, hasBilingualOrEn).takeIf { n -> n.isNotBlank() } }
+        prerenderCache.prerenderPlannedAsync(targets, spec.id, cfg.speechRate) { synthesizeWithSpec(it, lang, spec, pack, enPack, cfg.speechRate) }
     }
 
-    fun stopAll(reason: String = "explicit_stop") {
-        player.stopAll(reason)
-    }
+    fun stopAll(reason: String = "explicit_stop") = player.stopAll(reason)
 
     fun shutdown() {
-        player.stopAll("shutdown")
-        prerenderCache.clear()
-        systemEnglishSynth.shutdown()
-        backend.releaseAll()
+        player.stopAll("shutdown"); prerenderCache.clear(); systemEnglishSynth.shutdown(); backend.releaseAll()
     }
 
     companion object {

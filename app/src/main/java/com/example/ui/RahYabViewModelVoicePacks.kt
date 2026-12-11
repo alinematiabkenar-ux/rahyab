@@ -14,17 +14,16 @@ import com.example.i18n.stringsFor
 import com.example.navigation.ActiveNavigationState
 import com.example.navigation.VoiceGuidanceManager
 import com.example.voice.VoicePackCatalog
-import com.example.voice.VoicePackManager
 import kotlinx.coroutines.launch
 
 internal fun RahYabViewModel.initializeOfflineVoicePacksImpl() {
+    setupVoiceFailureHooksAndStartupSelfTestImpl()
     voicePackManager.onVoiceInstalledCallback = { spec ->
+        runVoiceSelfTestForPackImpl(spec.id)
         viewModelScope.launch {
             if (spec.isPersianCapable) {
                 val cfg = settings.value.voiceConfig
-                if (!cfg.engineUserSelected) {
-                    prefs.setVoiceEngineMode(VoiceEngineMode.BUILT_IN, userInitiated = false)
-                }
+                if (!cfg.engineUserSelected) prefs.setVoiceEngineMode(VoiceEngineMode.BUILT_IN, userInitiated = false)
                 if (voicePackManager.getInstalledVoice(cfg.selectedPersianVoiceId) == null) {
                     prefs.setSelectedPersianVoiceId(spec.id)
                 }
@@ -44,28 +43,21 @@ internal fun RahYabViewModel.downloadVoicePackImpl(voiceId: String, allowMobileD
     voicePackManager.downloadVoice(voiceId = voiceId, wifiOnly = wifiOnly)
 }
 
-internal fun RahYabViewModel.cancelVoiceDownloadImpl(voiceId: String) {
-    voicePackManager.cancelDownload(voiceId)
-}
+internal fun RahYabViewModel.cancelVoiceDownloadImpl(voiceId: String) = voicePackManager.cancelDownload(voiceId)
 
 internal fun RahYabViewModel.deleteVoicePackImpl(voiceId: String) {
     val deleted = voicePackManager.deleteVoice(voiceId)
+    voiceManager.getVoiceSelfTest()?.clearResult(voiceId)
     if (deleted) {
         val nextFa = voicePackManager.firstInstalledPersianVoiceId()
         if (nextFa != null && settings.value.voiceConfig.selectedPersianVoiceId == voiceId) {
             viewModelScope.launch { prefs.setSelectedPersianVoiceId(nextFa) }
         }
-        val str = stringsFor(settings.value.language)
-        _snackbarMessage.value = str.voicePackDeletedToast
+        _snackbarMessage.value = stringsFor(settings.value.language).voicePackDeletedToast
     }
 }
 
-internal fun RahYabViewModel.playVoicePackSampleImpl(voiceId: String) {
-    val ok = voiceManager.playBuiltInVoicePackSample(voiceId)
-    if (!ok) {
-        _snackbarMessage.value = stringsFor(settings.value.language).voiceSampleInitFailedError
-    }
-}
+internal fun RahYabViewModel.playVoicePackSampleImpl(voiceId: String) = playVoicePackSampleWithOutcomeImpl(voiceId)
 
 internal fun RahYabViewModel.setVoiceEngineModeImpl(mode: VoiceEngineMode) {
     viewModelScope.launch { prefs.setVoiceEngineMode(mode, userInitiated = true) }
@@ -76,12 +68,18 @@ internal fun RahYabViewModel.setSelectedPersianVoiceIdImpl(voiceId: String) {
         prefs.setSelectedPersianVoiceId(voiceId)
         if (voicePackManager.getInstalledVoice(voiceId) != null) {
             prefs.setVoiceEngineMode(VoiceEngineMode.BUILT_IN, userInitiated = true)
+            runVoiceSelfTestForPackImpl(voiceId)
         }
     }
 }
 
 internal fun RahYabViewModel.setEnglishVoiceSourceImpl(source: EnglishVoiceSource) {
-    viewModelScope.launch { prefs.setEnglishVoiceSource(source) }
+    viewModelScope.launch {
+        prefs.setEnglishVoiceSource(source)
+        if (source == EnglishVoiceSource.BUILT_IN && voicePackManager.getInstalledVoice(VoicePackCatalog.ID_EN_US) != null) {
+            runVoiceSelfTestForPackImpl(VoicePackCatalog.ID_EN_US)
+        }
+    }
 }
 
 internal fun RahYabViewModel.setVoiceLanguageOverrideImpl(override: VoiceLanguageOverride) {
@@ -106,16 +104,8 @@ internal fun RahYabViewModel.updatePlannedVoicePhrasesImpl(state: ActiveNavigati
     val idx = state.currentManeuverIndex
     val s = settings.value
     val upcoming = buildList {
-        val next1 = route.maneuvers.getOrNull(idx + 1)
-        val next2 = route.maneuvers.getOrNull(idx + 2)
-        if (next1 != null) {
-            add(VoiceGuidanceManager.formatSpokenInstruction(next1, 300.0, s.distanceUnit, s.language, includeLaneGuidance = false))
-        }
-        if (next2 != null) {
-            add(VoiceGuidanceManager.formatSpokenInstruction(next2, 300.0, s.distanceUnit, s.language, includeLaneGuidance = false))
-        }
+        route.maneuvers.getOrNull(idx + 1)?.let { add(VoiceGuidanceManager.formatSpokenInstruction(it, 300.0, s.distanceUnit, s.language, includeLaneGuidance = false)) }
+        route.maneuvers.getOrNull(idx + 2)?.let { add(VoiceGuidanceManager.formatSpokenInstruction(it, 300.0, s.distanceUnit, s.language, includeLaneGuidance = false)) }
     }
-    if (upcoming.isNotEmpty()) {
-        voiceManager.updatePlannedNextPhrases(s.language, upcoming)
-    }
+    if (upcoming.isNotEmpty()) voiceManager.updatePlannedNextPhrases(s.language, upcoming)
 }

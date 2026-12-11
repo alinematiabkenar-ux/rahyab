@@ -309,20 +309,11 @@ fun DiagnosticsScreen(
                 }
             }
 
-            // 1b. Android Auto Car Screen Diagnostics (A4)
-            item {
-                DiagnosticsCarScreenCard(diag = carScreenDiag, strings = strings)
-            }
-
+            // 1b. Android Auto Car Screen & Car Sync Diagnostics (A4 / S1)
+            item { DiagnosticsCarScreenCard(diag = carScreenDiag, strings = strings) }
+            item { DiagnosticsCarSyncCard(strings = strings, onCopied = { viewModel.showSnackbar(it) }) }
             // 1c. Map Display Diagnostics (T5)
-            item {
-                DiagnosticsMapDisplayCard(
-                    settings = settings,
-                    diag = mapDisplayDiag,
-                    strings = strings,
-                    language = language
-                )
-            }
+            item { DiagnosticsMapDisplayCard(settings = settings, diag = mapDisplayDiag, strings = strings, language = language) }
 
             // 2. Installed Map Packs
             item {
@@ -595,7 +586,7 @@ fun DiagnosticsScreen(
             // 4d. V11 Built-in Offline Voice Diagnostics (engine, voice, model load time, last 20 utterances)
             item {
                 DiagCard(title = strings.diagSectionOfflineVoice, icon = Icons.Filled.RecordVoiceOver) {
-                    DiagnosticsVoiceSectionContent(strings = strings)
+                    DiagnosticsVoiceSectionContent(strings = strings, onCopied = { viewModel.showSnackbar(it) })
                 }
             }
 
@@ -823,7 +814,7 @@ fun DiagnosticsScreen(
 }
 
 @Composable
-private fun DiagCard(
+internal fun DiagCard(
     title: String,
     icon: ImageVector,
     content: @Composable () -> Unit

@@ -162,8 +162,9 @@ internal object CarMapStyleHelper {
             style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_DESTINATION)?.setGeoJson(destFc)
 
             if (updatePuck) {
-                val displayLoc = nav.snappedLocation ?: fix?.let { LatLon(it.lat, it.lon) }
-                val bearing = if (nav.isNavigating) nav.snappedBearing else hub.userHeadingDegrees.value
+                val pose = hub.displayPose.value
+                val displayLoc = pose?.let { LatLon(it.lat, it.lon) } ?: nav.snappedLocation ?: fix?.let { LatLon(it.lat, it.lon) }
+                val bearing = pose?.bearingDeg ?: if (nav.isNavigating) nav.snappedBearing else hub.userHeadingDegrees.value
                 if (displayLoc != null) {
                     val activeOverlay = if (nav.isNavigating && laneHighlightEnabled) laneOverlay else null
                     val shifted = if (activeOverlay != null && nav.route != null && currentZoom >= com.example.map.LaneDisplayShiftController.MIN_VISIBLE_ZOOM) {
@@ -172,9 +173,7 @@ internal object CarMapStyleHelper {
                         com.example.map.LaneDisplayShiftController.shiftPointPerpendicular(displayLoc, proj?.routeBearingDeg ?: bearing.toDouble(), activeOverlay.origin ?: displayLoc, offset)
                     } else displayLoc
                     updatePuckPose(style, shifted.lat, shifted.lon, bearing, positionMarkerStyle)
-                } else {
-                    style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_GPS_PUCK)?.setGeoJson(emptyFc)
-                }
+                } else style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_GPS_PUCK)?.setGeoJson(emptyFc)
             }
             val activeOverlay = if (nav.isNavigating && laneHighlightEnabled) laneOverlay else null
             val arrow = if (nav.isNavigating && !nav.hasArrived) {

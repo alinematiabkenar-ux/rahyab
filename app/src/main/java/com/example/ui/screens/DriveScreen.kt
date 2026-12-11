@@ -80,7 +80,7 @@ fun DriveScreen(
     val missingStatesForRoute by viewModel.missingStatesForRoute.collectAsStateWithLifecycle()
     val selectedTravelMode by viewModel.selectedTravelMode.collectAsStateWithLifecycle()
     val modePreviewSummaries by viewModel.modePreviewSummaries.collectAsStateWithLifecycle()
-    val navState by viewModel.navigationState.collectAsStateWithLifecycle()
+    val navState by viewModel.navigationState.collectAsStateWithLifecycle(); val displayPose by viewModel.displayPose.collectAsStateWithLifecycle()
     val activeReports by viewModel.activeUserReports.collectAsStateWithLifecycle()
     val cameraCmd by viewModel.cameraCommand.collectAsStateWithLifecycle()
     val cameraGeneration by viewModel.cameraGeneration.collectAsStateWithLifecycle()
@@ -163,7 +163,7 @@ fun DriveScreen(
             installedImageryPacks = installedImagery, terrainSummits = terrainSummits,
             language = language, useDevOnlineBasemap = settings.devOnlineOregonMode, packsChangedTick = packsTick,
             gpsFix = if (navState.isSimulatingDrive) null else gpsFix,
-            snappedNavLocation = if (navState.isNavigating) navState.snappedLocation else null,
+            snappedNavLocation = if (navState.isNavigating) navState.snappedLocation else null, displayPose = displayPose,
             userHeadingDegrees = userHeadingDegrees,
             isHeadingUpMode = isHeadingUpMode,
             isCameraFollowing = isCameraFollowing,

@@ -766,6 +766,25 @@ interface AppStrings {
     val diagVoiceRecentUtterancesTitle: String
     val diagVoiceNoUtterances: String
     val diagVoiceCacheHitTag: String
+    // VOICEFIX (V2) + CARSYNC (S1)
+    val voiceSelfTestPhrase: String
+    val voiceStatusWorking: String
+    val voiceStatusNotWorkingFormat: String
+    val voiceSampleFailedFormat: String
+    val voiceBuiltInFailedFallbackNotice: String
+    val diagVoiceCopyButton: String
+    val diagVoiceCopiedToast: String
+    val diagSectionCarSync: String
+    val diagCarSyncOwnerLabel: String
+    val diagCarSyncHandoffsLabel: String
+    val diagCarSyncReroutesLabel: String
+    val diagCarSyncAnimRestartsLabel: String
+    val diagCarSyncDupSeqLabel: String
+    val diagCarSyncApplyLagLabel: String
+    val diagCarSyncDivergenceLabel: String
+    val diagCarSyncGpsProfileLabel: String
+    val diagCarSyncCopyButton: String
+    val diagCarSyncCopiedToast: String
 }
 
 val LocalAppStrings = compositionLocalOf<AppStrings> { EnglishStrings }

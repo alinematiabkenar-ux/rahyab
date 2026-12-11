@@ -56,28 +56,8 @@ internal object CarMapActionsHelper {
             .build()
     }
 
-    fun toCarDistance(meters: Double, unit: DistanceUnit): Distance {
-        val safeMeters = meters.coerceAtLeast(0.0)
-        return if (unit == DistanceUnit.METRIC) {
-            if (safeMeters >= 1000.0) {
-                val km = safeMeters / 1000.0
-                if (km >= 10.0) {
-                    Distance.create(km, Distance.UNIT_KILOMETERS)
-                } else {
-                    Distance.create(km, Distance.UNIT_KILOMETERS_P1)
-                }
-            } else {
-                Distance.create(safeMeters, Distance.UNIT_METERS)
-            }
-        } else {
-            val miles = safeMeters / 1609.344
-            when {
-                miles >= 10.0 -> Distance.create(miles, Distance.UNIT_MILES)
-                miles >= 0.2 -> Distance.create(miles, Distance.UNIT_MILES_P1)
-                else -> Distance.create(safeMeters * 3.28084, Distance.UNIT_FEET)
-            }
-        }
-    }
+    fun toCarDistance(meters: Double, unit: DistanceUnit): Distance =
+        CarTripRefreshPolicy.toPhoneAlignedCarDistance(meters, unit)
 
     fun buildRouteSummarySpannable(
         durationSeconds: Double,

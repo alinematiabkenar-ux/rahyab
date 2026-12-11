@@ -237,72 +237,46 @@ internal fun RahYabViewModel.refreshNearbyTrafficLightsImpl(lat: Double, lon: Do
     }
 }
 
-internal fun RahYabViewModel.handleFreeDriveGpsFixImpl(fix: GpsFix) {
+internal fun RahYabViewModel.handleFreeDriveGpsFixImpl(rawFix: GpsFix) {
+    if (!navigationHub.ownerTracker.isCurrentOwner(com.example.navigation.NavigationOwner.PHONE)) return
+    val fix = com.example.navigation.SharedFixPreprocessor.prepareFix(rawFix)
     val s = settings.value
     refreshNearbyCamerasImpl(fix.lat, fix.lon)
     refreshNearbyTrafficLightsImpl(fix.lat, fix.lon)
     refreshNearbyStopSignsImpl(fix.lat, fix.lon)
 
-    // Visual-only approaching traffic light within ~300 ft (no voice)
-    _aheadTrafficLightMeters.value = if (s.showTrafficLights) {
-        navController.findAheadTrafficLightMeters(fix, _visibleTrafficLights.value)
-    } else {
-        null
-    }
+    _aheadTrafficLightMeters.value = if (s.showTrafficLights) navController.findAheadTrafficLightMeters(fix, _visibleTrafficLights.value) else null
 
-    // Evaluate speed cameras & red light cameras ahead during free driving
-    val (freeDriveAlert, alertToSpeak) = navController.evaluateFreeDriveCameraAlert(
-        fix = fix,
-        cameras = _visibleCameras.value,
-        settings = s
-    )
+    val (freeDriveAlert, alertToSpeak) = navController.evaluateFreeDriveCameraAlert(fix = fix, cameras = _visibleCameras.value, settings = s)
     _freeDriveAheadAlert.value = freeDriveAlert
     if (alertToSpeak != null) {
         voiceManager.playCameraAlertSound()
         voiceManager.speakAlert(alertToSpeak, s.language, s.distanceUnit)
     }
-    evaluateSpeedBumpForFreeDriveImpl(fix); evaluateTrafficLightVoiceImpl(fix.lat, fix.lon, if (fix.hasBearing && fix.speedMps > 1.3f) fix.bearing else _userHeadingDegrees.value, true)
+    val heading = if (fix.speedMps > LocationTracker.MIN_BEARING_SPEED_MPS && fix.hasBearing) fix.bearing else _userHeadingDegrees.value
+    evaluateSpeedBumpForFreeDriveImpl(fix); evaluateTrafficLightVoiceImpl(fix.lat, fix.lon, heading, true)
+    val publishedPose = navigationHub.stateStore.publishDisplayPose(_navigationState.value, fix, heading)
 
     val isPlaceOrPreviewOpen = _selectedPlace.value != null || _candidateRoutes.value.isNotEmpty()
     val nowElapsed = SystemClock.elapsedRealtime()
     var forceImmediate = false
-    if (cameraFollowController.shouldAutoRecenter(
-            isCameraFollowing = _isCameraFollowing.value,
-            isPlaceOrPreviewOpen = isPlaceOrPreviewOpen,
-            speedMps = fix.speedMps,
-            nowMs = nowElapsed
-        )
-    ) {
+    if (cameraFollowController.shouldAutoRecenter(_isCameraFollowing.value, isPlaceOrPreviewOpen, fix.speedMps, nowElapsed)) {
         _isCameraFollowing.value = true
         forceImmediate = true
     }
     if (!_isCameraFollowing.value || isPlaceOrPreviewOpen) return
 
-    val heading = if (fix.speedMps > LocationTracker.MIN_BEARING_SPEED_MPS && fix.hasBearing) {
-        fix.bearing
-    } else {
-        _userHeadingDegrees.value
-    }
     val update = cameraFollowController.computeFollowCameraUpdate(
-        lat = fix.lat,
-        lon = fix.lon,
-        speedMps = fix.speedMps,
-        headingDegrees = heading,
-        isHeadingUpMode = _isHeadingUpMode.value,
-        is3DView = s.is3DView,
-        isNavigating = false,
-        simulationSpeedMultiplier = 1,
-        forceImmediate = forceImmediate
+        lat = fix.lat, lon = fix.lon, speedMps = fix.speedMps, headingDegrees = heading,
+        isHeadingUpMode = _isHeadingUpMode.value, is3DView = s.is3DView, isNavigating = false,
+        simulationSpeedMultiplier = 1, forceImmediate = forceImmediate
     ) ?: return
 
     _cameraCommand.value = CameraTargetCommand(
-        lat = update.lat,
-        lon = update.lon,
-        zoom = update.zoom,
-        tilt = update.tilt,
-        bearing = update.bearing,
-        animationDurationMs = update.animationDurationMs,
-        anchorLowerThird = update.anchorLowerThird
+        lat = update.lat, lon = update.lon, zoom = update.zoom, tilt = update.tilt, bearing = update.bearing,
+        animationDurationMs = update.animationDurationMs, anchorLowerThird = update.anchorLowerThird,
+        vehicleLat = fix.lat, vehicleLon = fix.lon, vehicleBearing = heading.toDouble(),
+        fixTimestampMs = publishedPose?.poseElapsedMs ?: fix.elapsedRealtimeMs
     )
 }
 
@@ -415,7 +389,7 @@ internal fun RahYabViewModel.emitImmediateFollowCameraImpl(is3DViewOverride: Boo
             bearing = heading.toDouble(), animationDurationMs = 420, anchorLowerThird = false, anchorLowerQuarter = true,
             routeId = nav.route?.id, maneuverIndex = nav.turnFocusManeuverIndex, generation = _cameraGeneration.value,
             isFocusCommand = true, vehicleLat = ref.lat, vehicleLon = ref.lon, vehicleBearing = heading.toDouble(),
-            fixTimestampMs = fix?.timestampMs ?: System.currentTimeMillis(), isRecenterOrSnap = true, isTransitionAnim = true,
+            fixTimestampMs = fix?.elapsedRealtimeMs?.takeIf { it > 0L } ?: SystemClock.elapsedRealtime(), isRecenterOrSnap = true, isTransitionAnim = true,
             junctionPivotLat = pivot?.lat, junctionPivotLon = pivot?.lon
         )
         return
@@ -430,6 +404,6 @@ internal fun RahYabViewModel.emitImmediateFollowCameraImpl(is3DViewOverride: Boo
         animationDurationMs = update.animationDurationMs, anchorLowerThird = update.anchorLowerThird,
         routeId = nav.route?.id, maneuverIndex = nav.currentManeuver?.index ?: -1, generation = _cameraGeneration.value,
         isFocusCommand = false, vehicleLat = ref.lat, vehicleLon = ref.lon, vehicleBearing = heading.toDouble(),
-        fixTimestampMs = fix?.timestampMs ?: System.currentTimeMillis(), isRecenterOrSnap = true, isTransitionAnim = true
+        fixTimestampMs = fix?.elapsedRealtimeMs?.takeIf { it > 0L } ?: SystemClock.elapsedRealtime(), isRecenterOrSnap = true, isTransitionAnim = true
     )
 }

@@ -81,7 +81,7 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
         selectedAddressProvider = { settings.value.carBluetoothDeviceAddress },
         onSelectedCarDisconnected = { onCarBluetoothDisconnected() }
     )
-    internal val navController = NavigationSessionController()
+    internal val navController: NavigationSessionController get() = navigationHub.sessionController
     internal val cameraFollowController = CameraFollowController()
     internal val assumedLaneTracker = com.example.navigation.AssumedLaneTracker()
     internal var currentAssumedLane: com.example.navigation.AssumedLane = com.example.navigation.AssumedLane.UNKNOWN
@@ -187,7 +187,7 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     val modePreviewSummaries: StateFlow<Map<com.example.navigation.TravelMode, com.example.ui.screens.ModePreviewSummary>> = _modePreviewSummaries.asStateFlow()
 
     internal val _navigationState: MutableStateFlow<ActiveNavigationState> = navStore._navigationState
-    val navigationState: StateFlow<ActiveNavigationState> = navStore.navigationState
+    val navigationState: StateFlow<ActiveNavigationState> = navStore.navigationState; val displayPose: StateFlow<com.example.navigation.DisplayPose?> = navStore.displayPose
 
     internal val _cameraCommand = MutableStateFlow<CameraTargetCommand?>(null)
     val cameraCommand: StateFlow<CameraTargetCommand?> = _cameraCommand.asStateFlow()

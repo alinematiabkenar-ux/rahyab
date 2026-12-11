@@ -60,12 +60,7 @@ class CarNavigationScreen(
     private var isNavStartedReported: Boolean = false
     private var hasShownArrival: Boolean = false
     private var lastRefreshElapsedMs: Long = 0L
-    private var lastReportedManeuverIdx: Int = -1
-    private var lastReportedFocusManeuverIdx: Int = -1
-    private var lastReportedRerouting: Boolean = false
-    private var lastReportedArrived: Boolean = false
-    private var lastReportedShowLaneStrip: Boolean = false
-    private var lastReportedLaneDecision: com.example.navigation.LaneGuidanceDecision? = null
+    private var lastUiSignature: CarTripUiSignature? = null
     private var cachedJunctionKey: Triple<JunctionScene, Boolean, com.example.navigation.LaneConfidence>? = null
     private var cachedJunctionIcon: CarIcon? = null
     private var cachedLanePanelKey: Triple<CarLanePanelSpec, Boolean, com.example.map.LaneHighlightColor>? = null
@@ -88,6 +83,7 @@ class CarNavigationScreen(
                 alertHelper.reset()
                 hasShownArrival = false
                 lastRefreshElapsedMs = 0L
+                lastUiSignature = null
                 runCatching { navigationManager.setNavigationManagerCallback(navCallback) }
 
                 scope?.cancel()
@@ -146,20 +142,10 @@ class CarNavigationScreen(
                         }
 
                         val nowMs = SystemClock.elapsedRealtime()
-                        val criticalChange = nav.currentManeuverIndex != lastReportedManeuverIdx ||
-                            nav.turnFocusManeuverIndex != lastReportedFocusManeuverIdx ||
-                            nav.isRerouting != lastReportedRerouting ||
-                            nav.hasArrived != lastReportedArrived ||
-                            nav.showLaneStrip != lastReportedShowLaneStrip ||
-                            nav.laneDecision != lastReportedLaneDecision
-                        if (criticalChange || lastRefreshElapsedMs == 0L || nowMs - lastRefreshElapsedMs >= 1000L) {
+                        val sig = CarTripRefreshPolicy.buildSignature(nav, settings.distanceUnit, settings.language)
+                        if (CarTripRefreshPolicy.shouldRefresh(lastUiSignature, sig, nowMs, lastRefreshElapsedMs)) {
                             lastRefreshElapsedMs = nowMs
-                            lastReportedManeuverIdx = nav.currentManeuverIndex
-                            lastReportedFocusManeuverIdx = nav.turnFocusManeuverIndex
-                            lastReportedRerouting = nav.isRerouting
-                            lastReportedArrived = nav.hasArrived
-                            lastReportedShowLaneStrip = nav.showLaneStrip
-                            lastReportedLaneDecision = nav.laneDecision
+                            lastUiSignature = sig
                             pushTripUpdate(nav)
                             invalidate()
                         }

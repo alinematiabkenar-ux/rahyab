@@ -93,6 +93,7 @@ fun MapLibreMapContainer(
     packsChangedTick: Long,
     gpsFix: GpsFix?,
     snappedNavLocation: LatLon?,
+    displayPose: com.example.navigation.DisplayPose? = null,
     userHeadingDegrees: Float,
     isHeadingUpMode: Boolean,
     isCameraFollowing: Boolean,
@@ -636,8 +637,7 @@ fun MapLibreMapContainer(
         runCatching { style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_TERRAIN_SUMMITS)?.setGeoJson(fc) }
     }
 
-    // 4. POSITION ARROW & ACCURACY CIRCLE EFFECT — runs ONLY when position or throttled heading changes
-    val displayLoc = snappedNavLocation ?: gpsFix?.let { LatLon(it.lat, it.lon) }
+    val displayLoc = displayPose?.let { LatLon(it.lat, it.lon) } ?: snappedNavLocation ?: gpsFix?.let { LatLon(it.lat, it.lon) }
     val accuracyMeters = gpsFix?.accuracyMeters?.toDouble() ?: 0.0
 
     LaunchedEffect(loadedStyle, displayLoc, accuracyMeters) {
@@ -677,9 +677,9 @@ fun MapLibreMapContainer(
             addStringProperty("haloColor", haloHex)
         }
         runCatching {
-            style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_GPS_PUCK)
-                ?.setGeoJson(FeatureCollection.fromFeature(feat))
+            style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_GPS_PUCK)?.setGeoJson(FeatureCollection.fromFeature(feat))
         }
+        com.example.navigation.CarSyncDiagnosticsStore.recordPhoneDrawnPose(lat, lon)
     }
 
     fun applySynchronizedPose(pose: SynchronizedMapPose, nowMs: Long = SystemClock.uptimeMillis()): Boolean {
@@ -757,34 +757,24 @@ fun MapLibreMapContainer(
         }
     }
 
-    val effectiveMarkerBearing = navVehicleBearing ?: throttledHeadingDegrees
+    val effectiveMarkerBearing = displayPose?.bearingDeg ?: navVehicleBearing ?: throttledHeadingDegrees
     LaunchedEffect(loadedStyle, displayLoc, effectiveMarkerBearing, positionMarkerStyle, isGpsPoor, isCameraFollowing, activeNavRoute, cameraCommand) {
         val style = loadedStyle ?: return@LaunchedEffect
         if (!style.isFullyLoaded) return@LaunchedEffect
         if (displayLoc == null) {
-            runCatching {
-                style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_GPS_PUCK)
-                    ?.setGeoJson(RouteGeoJsonCache.EMPTY_FEATURE_COLLECTION)
-            }
+            runCatching { style.getSourceAs<GeoJsonSource>(MapStyleBuilder.SOURCE_GPS_PUCK)?.setGeoJson(RouteGeoJsonCache.EMPTY_FEATURE_COLLECTION) }
             return@LaunchedEffect
         }
-        // When a navigation cameraCommand matches this GPS location, cameraCommand drives marker + camera
-        // together on the shared clock. When panning freely, outside follow, or when the camera holds steady
-        // (e.g., red-light guard or deadband throttle), keep the vehicle marker smoothly synced to true GPS.
         val cmdMatchesMarker = cameraCommand != null &&
             kotlin.math.abs(cameraCommand.vehicleLat - displayLoc.lat) < 1e-6 &&
             kotlin.math.abs(cameraCommand.vehicleLon - displayLoc.lon) < 1e-6 &&
             abs(CompassTracker.shortestAngleDelta(cameraCommand.vehicleBearing.toFloat(), effectiveMarkerBearing)) < 1.5f
         if (activeNavRoute == null || !isCameraFollowing || !syncAnimator.hasPose() || !cmdMatchesMarker) {
-            val fixTs = gpsFix?.timestampMs ?: 0L
+            val fixTs = displayPose?.poseElapsedMs ?: gpsFix?.elapsedRealtimeMs ?: 0L
             syncAnimator.onMarkerOnlyUpdate(
-                nowMs = SystemClock.uptimeMillis(),
-                fixTimestampMs = fixTs,
-                markerLat = displayLoc.lat,
-                markerLon = displayLoc.lon,
-                markerBearing = effectiveMarkerBearing,
-                durationMs = if (activeNavRoute != null) 180 else 0,
-                forceSnap = activeNavRoute == null
+                nowMs = SystemClock.uptimeMillis(), fixTimestampMs = fixTs,
+                markerLat = displayLoc.lat, markerLon = displayLoc.lon, markerBearing = effectiveMarkerBearing,
+                durationMs = if (activeNavRoute != null) 180 else 0, forceSnap = activeNavRoute == null
             )
             ensureSyncFrameLoopRunning()
         }

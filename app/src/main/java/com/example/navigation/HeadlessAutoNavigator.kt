@@ -28,7 +28,6 @@ internal class HeadlessAutoNavigator(
 ) {
     private var localPackBootstrapJob: Job? = null
     private var pendingRouteJob: Job? = null
-    private var rerouteJob: Job? = null
 
     @Volatile
     private var hasCompletedInitialLocalAudit: Boolean = false
@@ -73,11 +72,6 @@ internal class HeadlessAutoNavigator(
         stateStore._isWaitingForGpsForRoute.value = false
     }
 
-    fun cancelReroute() {
-        rerouteJob?.cancel()
-        rerouteJob = null
-    }
-
     fun calculateRoutesOrWaitForGps(
         place: PlaceSearchResult,
         explicitOrigin: LatLon?,
@@ -99,7 +93,6 @@ internal class HeadlessAutoNavigator(
                 stateStore._isWaitingForGpsForRoute.value = false
                 initialOrigin
             } else {
-                // Never fall back to hardcoded Eugene or visual map center; wait for real GPS fix
                 app.locationTracker.startTracking()
                 stateStore._isCalculatingRoute.value = false
                 stateStore._isWaitingForGpsForRoute.value = true
@@ -110,7 +103,6 @@ internal class HeadlessAutoNavigator(
                 if (isDelegatedToPhone() || stateStore._selectedPlace.value?.id != place.id) return@launch
                 LatLon(awaitedFix!!.lat, awaitedFix.lon)
             }
-
             executeHeadlessRouteCalculation(place, resolvedOrigin, isDelegatedToPhone)
         }
     }
@@ -124,12 +116,9 @@ internal class HeadlessAutoNavigator(
         stateStore._isCalculatingRoute.value = true
         val heading = LocationTracker.resolveRoutingHeadingDegrees(app.locationTracker.currentFix.value)
         val result = app.routingEngine.calculateRoutes(
-            origin = origin,
-            destination = LatLon(place.lat, place.lon),
-            options = buildHeadlessRouteOptions(s),
-            headingDegrees = heading,
-            allowDevOnlineFallback = s.devOnlineOregonMode,
-            language = s.language
+            origin = origin, destination = LatLon(place.lat, place.lon),
+            options = buildHeadlessRouteOptions(s), headingDegrees = heading,
+            allowDevOnlineFallback = s.devOnlineOregonMode, language = s.language
         )
         stateStore._isCalculatingRoute.value = false
         if (isDelegatedToPhone() || stateStore._selectedPlace.value?.id != place.id) return
@@ -140,113 +129,105 @@ internal class HeadlessAutoNavigator(
             stateStore._candidateRoutes.value = routes
             stateStore._selectedRouteIndex.value = 0
         }.onFailure { err ->
-            if (err is MissingStatesException) {
-                stateStore._missingStatesForRoute.value = err.missingStates
-            }
+            if (err is MissingStatesException) stateStore._missingStatesForRoute.value = err.missingStates
             val specificMissing = LocalPackHealthHelper.describeMissingRoutingMessage(app.packManager, s.language)
-            stateStore._routeError.value = err.message
-                ?: specificMissing
-                ?: stringsFor(s.language).missingRoutingTiles
+            stateStore._routeError.value = err.message ?: specificMissing ?: stringsFor(s.language).missingRoutingTiles
         }
     }
 
-    /**
-     * Triggers an automatic offline reroute directly from the headless Android Auto navigation
-     * loop whenever the vehicle goes off-route while `phoneDelegate == null` (phone locked).
-     */
-    fun triggerHeadlessOfflineReroute(
+    /** S4: Routes headless off-route reroutes through the single [RerouteCoordinator]. */
+    fun requestHeadlessOfflineReroute(
+        coordinator: RerouteCoordinator,
         fix: GpsFix,
-        headlessController: NavigationSessionController,
+        offRouteMeters: Double,
+        sessionController: NavigationSessionController,
         headlessLaneVoice: HeadlessLaneVoiceCoordinator,
         headlessHpmsFallbackCache: HpmsSpeedFallbackCache,
-        onHazardsLoaded: (List<RoadHazardPoint>, List<com.example.data.packs.FraCrossingRecord>) -> Unit,
-        isDelegatedToPhone: () -> Boolean
+        onHazardsLoaded: (List<RoadHazardPoint>, List<com.example.data.packs.FraCrossingRecord>) -> Unit
     ) {
-        if (rerouteJob?.isActive == true) return
+        val activeNav = stateStore._navigationState.value
         val dest = stateStore._selectedPlace.value ?: run {
-            val routeEnd = stateStore._navigationState.value.route?.shape?.lastOrNull() ?: return
+            val routeEnd = activeNav.route?.shape?.lastOrNull() ?: return
             PlaceSearchResult(
-                id = "active_dest",
-                name = stateStore._navigationState.value.destinationName,
-                brand = "", category = "", address = stateStore._navigationState.value.destinationAddress,
-                city = "", stateCode = "", postcode = "",
-                lat = routeEnd.lat, lon = routeEnd.lon,
+                id = "active_dest", name = activeNav.destinationName,
+                brand = "", category = "", address = activeNav.destinationAddress,
+                city = "", stateCode = "", postcode = "", lat = routeEnd.lat, lon = routeEnd.lon,
                 distanceMeters = 0.0, relevanceScore = 0.0, source = "active_nav"
             )
         }
-        val activeNav = stateStore._navigationState.value
         val activePackCode = activeNav.route?.routingPackCode
         val heading = LocationTracker.resolveRoutingHeadingDegrees(fix)
+        val destKey = "${dest.id}:${dest.lat}:${dest.lon}"
 
-        stateStore._navigationState.value = activeNav.copy(
-            isRerouting = true,
-            showLaneStrip = false,
-            showJunctionPreview = false,
-            laneDecision = null,
-            laneSideHint = null
-        )
-
-        rerouteJob = hubScope.launch {
-            val s = currentSettings()
-            app.voiceGuidanceManager.speakRerouting(s.language)
-            val res = app.routingEngine.calculateRoutes(
-                origin = LatLon(fix.lat, fix.lon),
-                destination = LatLon(dest.lat, dest.lon),
-                options = buildHeadlessRouteOptions(s),
-                headingDegrees = heading,
-                allowDevOnlineFallback = s.devOnlineOregonMode,
-                preferredPackCode = activePackCode,
-                language = s.language
-            )
-            if (isDelegatedToPhone() || !stateStore._navigationState.value.isNavigating) return@launch
-
-            res.onSuccess { routes ->
-                val newRoute = routes.firstOrNull() ?: run {
-                    stateStore._navigationState.value = stateStore._navigationState.value.copy(isRerouting = false)
-                    return@onSuccess
+        coordinator.request(
+            origin = NavigationOwner.HEADLESS,
+            fix = fix,
+            reason = "off_route",
+            offRouteMeters = offRouteMeters,
+            destinationKey = destKey,
+            isStillNavigating = { stateStore._navigationState.value.isNavigating },
+            currentDestinationKey = {
+                val cur = stateStore._selectedPlace.value
+                if (cur != null) "${cur.id}:${cur.lat}:${cur.lon}" else destKey
+            },
+            onAcceptedMarkAndSpeak = {
+                val cur = stateStore._navigationState.value
+                stateStore._navigationState.value = cur.copy(
+                    isRerouting = true, showLaneStrip = false, showJunctionPreview = false,
+                    laneDecision = null, laneSideHint = null
+                )
+                hubScope.launch {
+                    app.voiceGuidanceManager.speakRerouting(currentSettings().language)
                 }
-                headlessController.reset()
+            },
+            executeRouting = {
+                val s = currentSettings()
+                app.routingEngine.calculateRoutes(
+                    origin = LatLon(fix.lat, fix.lon), destination = LatLon(dest.lat, dest.lon),
+                    options = buildHeadlessRouteOptions(s), headingDegrees = heading,
+                    allowDevOnlineFallback = s.devOnlineOregonMode, preferredPackCode = activePackCode, language = s.language
+                ).map { it.firstOrNull() }.onFailure { err ->
+                    CrashLogManager.logError(app, "HeadlessReroute", "Offline AA reroute failed", err)
+                }
+            },
+            onApplyRoute = { newRoute ->
+                val s = currentSettings()
+                sessionController.reset()
                 headlessLaneVoice.reset()
                 headlessHpmsFallbackCache.reset()
                 app.voiceGuidanceManager.resetDeduplication()
                 val spoken = app.voiceGuidanceManager.speakStartInstruction(newRoute, s.language)
-                if (spoken.isNotBlank()) {
-                    headlessController.markExternalPromptSpoken()
-                }
+                if (spoken.isNotBlank()) sessionController.markExternalPromptSpoken()
                 val firstManeuver = newRoute.maneuvers.firstOrNull()
                 val bearing = if (newRoute.shape.size >= 2) {
                     ValhallaResponseParser.bearingDegrees(newRoute.shape[0], newRoute.shape[1]).toFloat()
                 } else fix.bearing
-                stateStore._navigationState.value = stateStore._navigationState.value.copy(
-                    route = newRoute,
-                    currentManeuverIndex = 0,
-                    snappedShapeIndex = 0,
+                val updated = stateStore._navigationState.value.copy(
+                    route = newRoute, currentManeuverIndex = 0, snappedShapeIndex = 0,
                     snappedLocation = newRoute.shape.firstOrNull() ?: LatLon(fix.lat, fix.lon),
-                    snappedBearing = bearing,
-                    isOffRoute = false,
-                    isRerouting = false,
+                    snappedBearing = bearing, isOffRoute = false, isRerouting = false,
                     distanceToNextManeuverMeters = firstManeuver?.lengthMeters ?: newRoute.distanceMeters,
                     timeToNextManeuverSeconds = firstManeuver?.timeSeconds ?: newRoute.durationSeconds,
-                    remainingDistanceMeters = newRoute.distanceMeters,
-                    remainingTimeSeconds = newRoute.durationSeconds,
+                    remainingDistanceMeters = newRoute.distanceMeters, remainingTimeSeconds = newRoute.durationSeconds,
                     dismissedJunctionManeuverIndex = -1,
                     lastSpokenInstruction = spoken.ifBlank { stateStore._navigationState.value.lastSpokenInstruction }
                 )
+                stateStore._navigationState.value = updated
+                stateStore.publishDisplayPose(updated, fix, bearing)
                 val etaStr = BilingualFormatter.formatDuration(newRoute.durationSeconds, s.language)
                 NavigationForegroundService.updateNotification(
-                    context = app,
-                    title = "${dest.name} • $etaStr",
+                    context = app, title = "${dest.name} • $etaStr",
                     body = firstManeuver?.streetNames?.firstOrNull()?.ifBlank { firstManeuver.instructionEn }
-                        ?: firstManeuver?.instructionEn
-                        ?: dest.name,
+                        ?: firstManeuver?.instructionEn ?: dest.name,
                     force = true
                 )
                 refreshRouteHazardsOffline(newRoute, onHazardsLoaded)
-            }.onFailure { err ->
-                CrashLogManager.logError(app, "HeadlessReroute", "Offline AA reroute failed", err)
-                stateStore._navigationState.value = stateStore._navigationState.value.copy(isRerouting = false)
+            },
+            onClearReroutingFlag = {
+                val cur = stateStore._navigationState.value
+                if (cur.isRerouting) stateStore._navigationState.value = cur.copy(isRerouting = false)
             }
-        }
+        )
     }
 
     suspend fun refreshRouteHazardsOffline(

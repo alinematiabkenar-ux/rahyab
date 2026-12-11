@@ -16,49 +16,33 @@ import com.example.service.NavigationForegroundService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-internal fun RahYabViewModel.handleNavigationGpsFixImpl(fix: GpsFix) {
+internal fun RahYabViewModel.handleNavigationGpsFixImpl(rawFix: GpsFix) {
+    if (!navigationHub.ownerTracker.isCurrentOwner(com.example.navigation.NavigationOwner.PHONE)) return
+    val fix = com.example.navigation.SharedFixPreprocessor.prepareFix(rawFix)
     val s = settings.value
-    val availableHazards = if (_visibleTrafficLights.value.isNotEmpty()) {
-        cachedDbHazards + _visibleTrafficLights.value
-    } else {
-        cachedDbHazards
-    }
+    val availableHazards = if (_visibleTrafficLights.value.isNotEmpty()) cachedDbHazards + _visibleTrafficLights.value else cachedDbHazards
     val result = navController.processGpsFix(
-        currentState = _navigationState.value,
-        fix = fix,
-        dbHazards = availableHazards,
-        userReports = activeUserReports.value,
-        unit = s.distanceUnit,
-        language = s.language,
-        speedAudioEnabled = s.speedWarningAudioEnabled,
-        settings = s,
-        fraCrossings = cachedFraCrossings,
-        hpmsFallbackSpeedMph = hpmsFallbackCache.cachedSpeedMph
+        currentState = _navigationState.value, fix = fix, dbHazards = availableHazards,
+        userReports = activeUserReports.value, unit = s.distanceUnit, language = s.language,
+        speedAudioEnabled = s.speedWarningAudioEnabled, settings = s,
+        fraCrossings = cachedFraCrossings, hpmsFallbackSpeedMph = hpmsFallbackCache.cachedSpeedMph
     )
+    val offMeters = com.example.navigation.SharedFixPreprocessor.computeOffRouteMeters(result.state, fix)
+    navigationHub.ownerTracker.handoffGrace.onFixProcessed(fix, offMeters, fix.elapsedRealtimeMs)
     applyNavigationStepResultImpl(
-        state = result.state,
-        shouldReroute = result.shouldReroute,
-        maneuverToSpeak = result.maneuverToSpeak,
-        alertToSpeak = result.alertToSpeak,
-        triggerOverspeedChime = result.triggerOverspeedChime,
-        fallbackLoc = LatLon(fix.lat, fix.lon),
-        speedMps = fix.speedMps,
-        cameraAnimMs = 450,
-        rerouteSourceFix = fix
+        state = result.state, shouldReroute = result.shouldReroute, maneuverToSpeak = result.maneuverToSpeak,
+        alertToSpeak = result.alertToSpeak, triggerOverspeedChime = result.triggerOverspeedChime,
+        fallbackLoc = LatLon(fix.lat, fix.lon), speedMps = fix.speedMps, cameraAnimMs = 450,
+        rerouteSourceFix = fix, offRouteMeters = offMeters
     )
 }
 
 internal fun RahYabViewModel.applyNavigationStepResultImpl(
-    state: ActiveNavigationState,
-    shouldReroute: Boolean,
-    maneuverToSpeak: Pair<RouteManeuver, String>?,
-    alertToSpeak: AheadAlert?,
-    triggerOverspeedChime: Boolean,
-    fallbackLoc: LatLon?,
-    speedMps: Float,
-    cameraAnimMs: Int,
-    rerouteSourceFix: GpsFix? = null
+    state: ActiveNavigationState, shouldReroute: Boolean, maneuverToSpeak: Pair<RouteManeuver, String>?,
+    alertToSpeak: AheadAlert?, triggerOverspeedChime: Boolean, fallbackLoc: LatLon?,
+    speedMps: Float, cameraAnimMs: Int, rerouteSourceFix: GpsFix? = null, offRouteMeters: Double = 0.0
 ) {
+    if (!navigationHub.ownerTracker.isCurrentOwner(com.example.navigation.NavigationOwner.PHONE)) return
     val s = settings.value
     val wasArrived = _navigationState.value.hasArrived
     val mode = state.effectiveTravelMode
@@ -118,6 +102,7 @@ internal fun RahYabViewModel.applyNavigationStepResultImpl(
     }
     val stateWithRef = applyManeuverReferenceImpl(effectiveState.copy(assumedLane = currentAssumedLane), cachedDbHazards + _visibleTrafficLights.value, speedMps)
     _navigationState.value = stateWithRef
+    val publishedPose = navigationHub.stateStore.publishDisplayPose(stateWithRef, rerouteSourceFix, _userHeadingDegrees.value)
     if (prevNav.route?.id != effectiveState.route?.id ||
         prevNav.currentManeuverIndex != effectiveState.currentManeuverIndex ||
         (effectiveState.isOffRoute && !prevNav.isOffRoute)
@@ -306,16 +291,13 @@ internal fun RahYabViewModel.applyNavigationStepResultImpl(
                 _userHeadingDegrees.value
             }
             val simMultiplier = if (effectiveState.isSimulatingDrive) _simulationSpeedMultiplier.value else 1
-            val fixTs = rerouteSourceFix?.timestampMs?.takeIf { it > 0L } ?: System.currentTimeMillis()
+            val fixElapsedMs = publishedPose?.poseElapsedMs
+                ?: rerouteSourceFix?.elapsedRealtimeMs?.takeIf { it > 0L }
+                ?: SystemClock.elapsedRealtime()
             computeFocusOrFollowCameraCommandImpl(
-                state = effectiveState,
-                targetLoc = targetLoc,
-                speedMps = speedMps,
-                heading = heading,
-                simMultiplier = simMultiplier,
-                cameraAnimMs = cameraAnimMs,
-                forceRecenterNow = forceRecenterNow,
-                fixTimestampMs = fixTs
+                state = effectiveState, targetLoc = targetLoc, speedMps = speedMps, heading = heading,
+                simMultiplier = simMultiplier, cameraAnimMs = cameraAnimMs, forceRecenterNow = forceRecenterNow,
+                fixTimestampMs = fixElapsedMs
             )?.let { cmd -> _cameraCommand.value = cmd }
         }
     }
@@ -323,94 +305,79 @@ internal fun RahYabViewModel.applyNavigationStepResultImpl(
     if (shouldReroute) {
         val fixForReroute = rerouteSourceFix ?: state.snappedLocation?.let { loc ->
             GpsFix(
-                lat = loc.lat,
-                lon = loc.lon,
-                bearing = state.snappedBearing,
-                speedMps = speedMps,
-                accuracyMeters = 5f,
-                timestampMs = System.currentTimeMillis()
+                lat = loc.lat, lon = loc.lon, bearing = state.snappedBearing, speedMps = speedMps,
+                accuracyMeters = 5f, timestampMs = System.currentTimeMillis(), elapsedRealtimeMs = SystemClock.elapsedRealtime()
             )
         }
-        if (fixForReroute != null) {
-            triggerAutomaticRerouteImpl(fixForReroute)
-        }
+        if (fixForReroute != null) triggerAutomaticRerouteImpl(fixForReroute, offRouteMeters)
     }
 }
 
-internal fun RahYabViewModel.triggerAutomaticRerouteImpl(fix: GpsFix) {
+internal fun RahYabViewModel.triggerAutomaticRerouteImpl(fix: GpsFix, offRouteMeters: Double = 0.0) {
     val dest = _selectedPlace.value ?: return
     val s = settings.value
     val activeMode = _navigationState.value.effectiveTravelMode
-    val routingHeading = if (activeMode == TravelMode.DRIVE) {
-        LocationTracker.resolveRoutingHeadingDegrees(fix)
-    } else {
-        null
-    }
-    resetTurnFocusImpl()
-    invalidatePendingCameraCommandsImpl()
-    _navigationState.value = _navigationState.value.copy(
-        isRerouting = true,
-        showLaneStrip = false,
-        showJunctionPreview = false,
-        laneDecision = null,
-        laneSideHint = null
-    )
-    voiceManager.speakRerouting(s.language)
+    val routingHeading = if (activeMode == TravelMode.DRIVE) LocationTracker.resolveRoutingHeadingDegrees(fix) else null
     val activePackCode = _navigationState.value.route?.routingPackCode
-    viewModelScope.launch {
-        val res = routingEngine.calculateRoutes(
-            origin = LatLon(fix.lat, fix.lon),
-            destination = LatLon(dest.lat, dest.lon),
-            options = buildCurrentRouteOptionsImpl(s, activeMode),
-            headingDegrees = routingHeading,
-            allowDevOnlineFallback = s.devOnlineOregonMode,
-            preferredPackCode = activePackCode,
-            language = s.language
-        )
-        res.onSuccess { routes ->
-            val newRoute = routes.firstOrNull() ?: return@onSuccess
-            navController.reset()
-            trafficLightVoiceEvaluator.reset()
-            laneChangeCueTracker.reset()
-            laneVoiceCueScheduler.reset()
-            assumedLaneTracker.onReroute()
-            currentAssumedLane = com.example.navigation.AssumedLane.UNKNOWN
+    val destKey = "${dest.id}:${dest.lat}:${dest.lon}"
+
+    navigationHub.rerouteCoordinator.request(
+        origin = com.example.navigation.NavigationOwner.PHONE,
+        fix = fix,
+        reason = "off_route",
+        offRouteMeters = offRouteMeters,
+        destinationKey = destKey,
+        isStillNavigating = { _navigationState.value.isNavigating },
+        currentDestinationKey = {
+            val cur = _selectedPlace.value
+            if (cur != null) "${cur.id}:${cur.lat}:${cur.lon}" else ""
+        },
+        onAcceptedMarkAndSpeak = {
             resetTurnFocusImpl()
             invalidatePendingCameraCommandsImpl()
-            speedLimitDropTracker.reset()
-            voiceManager.resetDeduplication()
-            val spoken = voiceManager.speakStartInstruction(newRoute, s.language)
-            if (spoken.isNotBlank()) {
-                navController.markExternalPromptSpoken()
-            }
             _navigationState.value = _navigationState.value.copy(
-                route = newRoute,
-                travelMode = activeMode,
-                isWalkingMode = (activeMode == TravelMode.WALK),
-                currentManeuverIndex = 0,
-                snappedShapeIndex = 0,
-                isOffRoute = false,
-                isRerouting = false,
-                remainingDistanceMeters = newRoute.distanceMeters,
-                remainingTimeSeconds = newRoute.durationSeconds,
+                isRerouting = true, showLaneStrip = false, showJunctionPreview = false,
+                laneDecision = null, laneSideHint = null
+            )
+            voiceManager.speakRerouting(s.language)
+        },
+        executeRouting = {
+            routingEngine.calculateRoutes(
+                origin = LatLon(fix.lat, fix.lon), destination = LatLon(dest.lat, dest.lon),
+                options = buildCurrentRouteOptionsImpl(s, activeMode), headingDegrees = routingHeading,
+                allowDevOnlineFallback = s.devOnlineOregonMode, preferredPackCode = activePackCode, language = s.language
+            ).map { it.firstOrNull() }
+        },
+        onApplyRoute = { newRoute ->
+            navController.reset(); trafficLightVoiceEvaluator.reset()
+            laneChangeCueTracker.reset(); laneVoiceCueScheduler.reset()
+            assumedLaneTracker.onReroute(); currentAssumedLane = com.example.navigation.AssumedLane.UNKNOWN
+            resetTurnFocusImpl(); invalidatePendingCameraCommandsImpl()
+            speedLimitDropTracker.reset(); voiceManager.resetDeduplication()
+            val spoken = voiceManager.speakStartInstruction(newRoute, s.language)
+            if (spoken.isNotBlank()) navController.markExternalPromptSpoken()
+            val updated = _navigationState.value.copy(
+                route = newRoute, travelMode = activeMode, isWalkingMode = (activeMode == TravelMode.WALK),
+                currentManeuverIndex = 0, snappedShapeIndex = 0, isOffRoute = false, isRerouting = false,
+                remainingDistanceMeters = newRoute.distanceMeters, remainingTimeSeconds = newRoute.durationSeconds,
                 dismissedJunctionManeuverIndex = -1,
                 lastSpokenInstruction = spoken.ifBlank { _navigationState.value.lastSpokenInstruction }
             )
+            _navigationState.value = updated
+            navigationHub.stateStore.publishDisplayPose(updated, fix, _userHeadingDegrees.value)
             loadFraCrossingsForRouteImpl(newRoute, cachedDbHazards)
             RouteReferenceSessionCache.clear(); prefetchLandmarkPlacesForRouteImpl(newRoute)
-            // Keep the same running foreground service alive during reroute — only update notification
             val firstManeuver = newRoute.maneuvers.firstOrNull()
             val etaStr = BilingualFormatter.formatDuration(newRoute.durationSeconds, s.language)
             NavigationForegroundService.updateNotification(
-                context = app,
-                title = formatModeNotificationTitle(activeMode, dest.name, etaStr, s.language),
+                context = app, title = formatModeNotificationTitle(activeMode, dest.name, etaStr, s.language),
                 body = firstManeuver?.streetNames?.firstOrNull()?.ifBlank { firstManeuver.instructionEn }
-                    ?: firstManeuver?.instructionEn
-                    ?: dest.name,
+                    ?: firstManeuver?.instructionEn ?: dest.name,
                 force = true
             )
-        }.onFailure {
-            _navigationState.value = _navigationState.value.copy(isRerouting = false)
+        },
+        onClearReroutingFlag = {
+            if (_navigationState.value.isRerouting) _navigationState.value = _navigationState.value.copy(isRerouting = false)
         }
-    }
+    )
 }
