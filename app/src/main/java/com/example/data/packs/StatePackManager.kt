@@ -170,19 +170,19 @@ class StatePackManager(
         UsStatesCatalog.allPackEntries.any { hasUsableRoutingForState(it.code) }
 
     fun hasUsableRoutingForState(stateCode: String): Boolean =
-        ValhallaPerStateStorage.isValidValhallaTar(valhallaTarFile(stateCode)) ||
-            hasExtractedValhallaTilesForState(stateCode)
+        ValhallaTarReadabilityCache.isReadable(valhallaTarFile(stateCode)) { notifyPacksChangedInternal() } || hasExtractedValhallaTilesForState(stateCode)
+    fun hasRoutingSelfTestFailedForState(stateCode: String): Boolean =
+        ValhallaTarReadabilityCache.hasFailedRoutingSelfTestSinceModified(stateCode, valhallaTarFile(stateCode).lastModified())
 
     fun hasUsableAddressIndex(stateCode: String): Boolean {
-        val places = placesDbFile(stateCode)
-        val extras = extrasDbFile(stateCode)
+        val places = placesDbFile(stateCode); val extras = extrasDbFile(stateCode)
         return PackArchiveAndValidation.hasAddressSearchTables(places) || (extras.exists() && extras.length() > 1024L)
     }
 
     fun getInstalledValhallaTarFiles(): List<File> =
         UsStatesCatalog.allPackEntries.mapNotNull { state ->
             val tar = valhallaTarFile(state.code)
-            if (ValhallaPerStateStorage.isValidValhallaTar(tar)) tar else null
+            if (ValhallaTarReadabilityCache.isReadable(tar) { notifyPacksChangedInternal() }) tar else null
         }
 
     suspend fun getRoutingPackVersion(stateCode: String): String = withContext(Dispatchers.IO) {
@@ -368,9 +368,9 @@ class StatePackManager(
         notifyPacksChanged()
     }
 
-    suspend fun importLocalUri(stateCode: String, uri: Uri, displayName: String?): Result<String> =
+    suspend fun importLocalUri(stateCode: String, uri: Uri, displayName: String?, language: com.example.i18n.AppLanguage = com.example.i18n.AppLanguage.ENGLISH): Result<String> =
         withContext(Dispatchers.IO) {
-            PackAuditAndImportHelper.importLocalUri(context, this@StatePackManager, stateCode, uri, displayName)
+            PackAuditAndImportHelper.importLocalUri(context, this@StatePackManager, stateCode, uri, displayName, language)
         }
 
     fun extractTarIntoDirectory(tarFile: File, destDir: File) =

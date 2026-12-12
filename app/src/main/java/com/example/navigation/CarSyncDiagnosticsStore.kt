@@ -29,10 +29,11 @@ data class CarSyncDiagnosticsSnapshot(
     val maxDivergenceMeters: Double = 0.0,
     val activeGpsProfile: String = "—",
     val carSessionConnected: Boolean = false,
+    val speedOverlayRefreshesPerMin: Int = 0,
     val recentEvents: List<CarSyncEvent> = emptyList()
 )
 
-/** S1/F1: Thread-safe ring buffer (last 300 events) and rolling metrics for phone-to-car sync diagnostics. */
+/** S1/F1/B3: Thread-safe ring buffer (last 300 events) and rolling metrics for phone-to-car sync diagnostics. */
 object CarSyncDiagnosticsStore {
     const val MAX_EVENTS = 300
     private const val RESTART_WINDOW_MS = 60_000L
@@ -43,37 +44,21 @@ object CarSyncDiagnosticsStore {
     private val lock = Any()
     private val events = ArrayDeque<CarSyncEvent>(MAX_EVENTS)
     private val animRestartTimes = ArrayDeque<Long>()
+    private val speedOverlayRefreshTimes = ArrayDeque<Long>()
 
     private var _snapshot = MutableStateFlow(CarSyncDiagnosticsSnapshot())
     val snapshot: StateFlow<CarSyncDiagnosticsSnapshot> = _snapshot.asStateFlow()
 
-    private var currentOwner = "NONE"
-    private var ownerGeneration = 0L
-    private var handoffCount = 0
-    private var reroutesByPhone = 0
-    private var reroutesByHeadless = 0
-    private var reroutesBlocked = 0
-    private var carDupSeqDropped = 0
-    private var headingOnlyPoses = 0
-    private var lagSumMs = 0L
-    private var lagCount = 0L
-    private var maxLagMs = 0L
-    private var divSumMeters = 0.0
-    private var divCount = 0L
-    private var maxDivMeters = 0.0
-    private var activeGpsProfile = "—"
-    private var carSessionConnected = false
+    private var currentOwner = "NONE"; private var ownerGeneration = 0L; private var handoffCount = 0
+    private var reroutesByPhone = 0; private var reroutesByHeadless = 0; private var reroutesBlocked = 0
+    private var carDupSeqDropped = 0; private var headingOnlyPoses = 0
+    private var lagSumMs = 0L; private var lagCount = 0L; private var maxLagMs = 0L
+    private var divSumMeters = 0.0; private var divCount = 0L; private var maxDivMeters = 0.0
+    private var activeGpsProfile = "—"; private var carSessionConnected = false
 
-    private var lastPoseEventMs = 0L
-    private var lastCarApplyEventMs = 0L
-    private var lastDivergenceSampleMs = 0L
-
-    private var lastPhoneLat = Double.NaN
-    private var lastPhoneLon = Double.NaN
-    private var lastPhoneAtMs = 0L
-    private var lastCarLat = Double.NaN
-    private var lastCarLon = Double.NaN
-    private var lastCarAtMs = 0L
+    private var lastPoseEventMs = 0L; private var lastCarApplyEventMs = 0L; private var lastDivergenceSampleMs = 0L
+    private var lastPhoneLat = Double.NaN; private var lastPhoneLon = Double.NaN; private var lastPhoneAtMs = 0L
+    private var lastCarLat = Double.NaN; private var lastCarLon = Double.NaN; private var lastCarAtMs = 0L
 
     fun monotonicMs(): Long = runCatching { SystemClock.elapsedRealtime() }
         .getOrElse { System.nanoTime() / 1_000_000L }
@@ -132,6 +117,7 @@ object CarSyncDiagnosticsStore {
             publishLocked(nowElapsedMs)
         }
     }
+    fun recordLocationTrackingError(reason: String, nowElapsedMs: Long = monotonicMs()) = synchronized(lock) { appendEventLocked(nowElapsedMs, "GPS_ERROR", reason); publishLocked(nowElapsedMs) }
 
     fun recordPosePublished(seq: Long, source: String, routeId: String?, nowElapsedMs: Long = monotonicMs()) {
         synchronized(lock) {
@@ -144,10 +130,11 @@ object CarSyncDiagnosticsStore {
     }
 
     fun recordHeadingOnlyPose(seq: Long, nowElapsedMs: Long = monotonicMs()) {
-        synchronized(lock) {
-            headingOnlyPoses++
-            publishLocked(nowElapsedMs)
-        }
+        synchronized(lock) { headingOnlyPoses++; publishLocked(nowElapsedMs) }
+    }
+
+    fun recordSpeedOverlayRefresh(nowElapsedMs: Long = monotonicMs()) {
+        synchronized(lock) { speedOverlayRefreshTimes.addLast(nowElapsedMs); publishLocked(nowElapsedMs) }
     }
 
     fun recordCarPoseApplied(seq: Long, lagMs: Long, restartedAnimation: Boolean, nowElapsedMs: Long = monotonicMs()) {
@@ -197,9 +184,8 @@ object CarSyncDiagnosticsStore {
     }
 
     private fun pruneRestartsLocked(nowElapsedMs: Long) {
-        while (animRestartTimes.isNotEmpty() && nowElapsedMs - animRestartTimes.first() > RESTART_WINDOW_MS) {
-            animRestartTimes.removeFirst()
-        }
+        while (animRestartTimes.isNotEmpty() && nowElapsedMs - animRestartTimes.first() > RESTART_WINDOW_MS) animRestartTimes.removeFirst()
+        while (speedOverlayRefreshTimes.isNotEmpty() && nowElapsedMs - speedOverlayRefreshTimes.first() > RESTART_WINDOW_MS) speedOverlayRefreshTimes.removeFirst()
     }
 
     private fun appendEventLocked(nowElapsedMs: Long, type: String, detail: String) {
@@ -218,6 +204,7 @@ object CarSyncDiagnosticsStore {
             headingOnlyPoses = headingOnlyPoses, avgCarApplyLagMs = avgLag, maxCarApplyLagMs = maxLagMs,
             avgDivergenceMeters = avgDiv, maxDivergenceMeters = maxDivMeters,
             activeGpsProfile = activeGpsProfile, carSessionConnected = carSessionConnected,
+            speedOverlayRefreshesPerMin = speedOverlayRefreshTimes.size,
             recentEvents = events.toList().reversed()
         )
     }
@@ -231,6 +218,7 @@ object CarSyncDiagnosticsStore {
             appendLine("Handoffs: ${snap.handoffCount}")
             appendLine("Reroutes: phone=${snap.reroutesByPhone}, headless=${snap.reroutesByHeadless}, blocked=${snap.reroutesBlocked}")
             appendLine("Car anim restarts/min: ${snap.carAnimRestartsPerMin}")
+            appendLine("Speed overlay refreshes/min: ${snap.speedOverlayRefreshesPerMin}")
             appendLine("Car dup seq dropped: ${snap.carDupSeqDropped}")
             appendLine("Heading-only poses: ${snap.headingOnlyPoses}")
             appendLine("Car apply lag: avg=${snap.avgCarApplyLagMs}ms, max=${snap.maxCarApplyLagMs}ms")
@@ -243,7 +231,7 @@ object CarSyncDiagnosticsStore {
 
     fun clearForTest() {
         synchronized(lock) {
-            events.clear(); animRestartTimes.clear()
+            events.clear(); animRestartTimes.clear(); speedOverlayRefreshTimes.clear()
             currentOwner = "NONE"; ownerGeneration = 0L; handoffCount = 0
             reroutesByPhone = 0; reroutesByHeadless = 0; reroutesBlocked = 0
             carDupSeqDropped = 0; headingOnlyPoses = 0

@@ -96,11 +96,9 @@ class OfflineVoiceCoordinator(
     fun hasInstalledPersianBuiltIn(): Boolean = !isNativeAbiUnsupported && resolveBuiltInPack(AppLanguage.PERSIAN) != null
     fun isSpeakingOrQueued(): Boolean = player.isSpeakingOrQueued()
 
-    fun setNavigating(navigating: Boolean) {
-        backend.setNavigating(navigating)
-        if (!navigating) return
-        val cfg = configRef.get()
-        val needEnForMixed = cfg.persianStreetNameMode == com.example.data.preferences.PersianStreetNameVoiceMode.ENGLISH_VOICE
+    fun setNavigating(navigating: Boolean) { backend.setNavigating(navigating); if (navigating) preloadForCarSession() }
+    fun preloadForCarSession() {
+        val cfg = configRef.get(); val needEnForMixed = cfg.persianStreetNameMode == com.example.data.preferences.PersianStreetNameVoiceMode.ENGLISH_VOICE
         val faPack = resolveBuiltInPack(AppLanguage.PERSIAN)?.second
         if (faPack != null && !needEnForMixed) TranslitDictionaryHolder.preloadAsync(appContext)
         if (backend is SherpaOfflineTtsEngine) {

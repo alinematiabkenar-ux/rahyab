@@ -60,11 +60,11 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
     private var headlessCachedHazards: List<RoadHazardPoint> = emptyList()
     private var headlessCachedFraCrossings: List<com.example.data.packs.FraCrossingRecord> = emptyList()
     private val headlessHpmsFallbackCache = HpmsSpeedFallbackCache()
-    @Volatile private var isCarSessionConnected: Boolean = false
-    @Volatile private var phoneUiInForeground: Boolean = false
-    val isCarSessionActive: Boolean get() = isCarSessionConnected
-    val isPhoneUiInForeground: Boolean get() = phoneUiInForeground
-
+    val voiceSettingsBinder = com.example.voice.AppVoiceSettingsBinder(
+        app.preferencesRepository.settingsFlow, com.example.voice.AppVoiceSettingsBinder.forVoiceManager(app.voiceGuidanceManager), hubScope
+    ).also { it.start() }
+    @Volatile private var isCarSessionConnected: Boolean = false; @Volatile private var phoneUiInForeground: Boolean = false
+    val isCarSessionActive: Boolean get() = isCarSessionConnected; val isPhoneUiInForeground: Boolean get() = phoneUiInForeground
     fun setPhoneUiInForeground(inForeground: Boolean) { phoneUiInForeground = inForeground }
 
     fun resolveActiveLaneDisplaySurface(isScreenInteractiveOverride: Boolean? = null): LaneDisplaySurface {
@@ -106,6 +106,7 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
         app.compassTracker.setCarSessionActive(connected)
         if (connected) {
             headlessAutoNavigator.triggerLocalPackBootstrapAsync()
+            hubScope.launch(Dispatchers.IO) { voiceSettingsBinder.preloadForCarSession() }
             app.locationTracker.startTracking()
             if (phoneDelegate == null) {
                 ownerTracker.transitionTo(NavigationOwner.HEADLESS, "car_connected_headless", activateGrace = navigationState.value.isNavigating)
@@ -194,19 +195,13 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
             ?: return
 
         hubScope.launch {
-            val s = currentSettings()
+            val s = voiceSettingsBinder.ensureAppliedNow()
             val shouldSim = forceSimulate ?: s.simulateDriveEnabled
-            headlessAutoNavigator.cancelPendingRoute()
-            rerouteCoordinator.reset()
-            stopHeadlessLoops()
+            headlessAutoNavigator.cancelPendingRoute(); rerouteCoordinator.reset(); stopHeadlessLoops()
             ownerTracker.transitionTo(NavigationOwner.HEADLESS, "headless_start_nav", activateGrace = false)
             sessionController.reset(); headlessLaneVoice.reset(); headlessHpmsFallbackCache.reset()
-            app.voiceGuidanceManager.setPersianVoiceMode(s.persianVoiceMode)
-            app.voiceGuidanceManager.setLanguage(s.language)
-            app.voiceGuidanceManager.setVoiceEnabled(s.voiceGuidanceEnabled)
-            app.voiceGuidanceManager.resetDeduplication()
-            app.locationTracker.setNavigationMode(true)
-            app.locationTracker.startTracking()
+            app.voiceGuidanceManager.resetDeduplication(); app.voiceGuidanceManager.setNavigating(true)
+            app.locationTracker.setNavigationMode(true); app.locationTracker.startTracking()
 
             val firstManeuver = route.maneuvers.firstOrNull()
             val startLoc = route.shape.firstOrNull() ?: getValidRouteOrigin() ?: getCurrentReferenceLocation()
@@ -251,7 +246,7 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
             delegate.onStopNavigation()
             return
         }
-        app.locationTracker.setNavigationMode(false)
+        app.locationTracker.setNavigationMode(false); app.voiceGuidanceManager.setNavigating(false)
         sessionController.reset(); headlessLaneVoice.reset()
         stateStore.clearSession()
         NavigationForegroundService.stop(app)

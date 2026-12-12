@@ -20,6 +20,7 @@ internal object PackAuditAndImportHelper {
         installedPackDao: InstalledPackDao,
         activeJobs: ConcurrentHashMap<String, Job>
     ) {
+        SafePackImportHelper.cleanupAndRecoverOnStartup(manager.packsRootDir)
         val existing = installedPackDao.getAllOnce().associateBy { it.stateCode.lowercase() }
         for (state in UsStatesCatalog.allPackEntries) {
             val code = state.code
@@ -109,62 +110,38 @@ internal object PackAuditAndImportHelper {
         manager: StatePackManager,
         stateCode: String,
         uri: Uri,
-        displayName: String?
+        displayName: String?,
+        language: com.example.i18n.AppLanguage = com.example.i18n.AppLanguage.ENGLISH
     ): Result<String> {
         val code = stateCode.lowercase()
-        val lowerName = (displayName ?: uri.lastPathSegment ?: "").lowercase()
+        val effectiveName = displayName ?: uri.lastPathSegment ?: ""
         return try {
-            manager.stateDir(code)
+            val targets = SafePackImportHelper.ImportTargets(
+                stateDir = manager.stateDir(code),
+                pmtilesFile = manager.pmtilesFile(code),
+                valhallaTarFile = manager.valhallaTarFile(code),
+                placesDbFile = manager.placesDbFile(code),
+                extrasDbFile = manager.extrasDbFile(code),
+                onTarReplaced = { manager.clearStateExtractedTiles(code) },
+                onPlacesDbReplaced = { dbFile -> manager.scheduleBackgroundPlacesIndexing(code, dbFile) }
+            )
+            val incomingSize = SafePackImportHelper.queryUriSizeBytes(context, uri)
             val input = context.contentResolver.openInputStream(uri)
                 ?: return Result.failure(IllegalArgumentException("Cannot open selected file"))
-
-            input.use { stream ->
-                when {
-                    lowerName.endsWith(".zip") || lowerName.endsWith(".rahyab") -> {
-                        PackArchiveAndValidation.extractZipPackForState(manager, code, stream)
-                    }
-                    lowerName.endsWith(".pmtiles") -> {
-                        val target = manager.pmtilesFile(code)
-                        PackArchiveAndValidation.copyStreamToFile(stream, target)
-                        if (!manager.isValidPmtilesFile(target)) {
-                            target.delete()
-                            return Result.failure(IllegalArgumentException("Invalid PMTiles file header"))
-                        }
-                    }
-                    lowerName.endsWith(".tar") -> {
-                        val target = manager.valhallaTarFile(code)
-                        PackArchiveAndValidation.copyStreamToFile(stream, target)
-                        if (target.length() <= 512L) {
-                            target.delete()
-                            return Result.failure(IllegalArgumentException("Invalid Valhalla tar archive"))
-                        }
-                        manager.clearStateExtractedTiles(code)
-                    }
-                    lowerName.endsWith(".db") || lowerName.endsWith(".sqlite") -> {
-                        val target = manager.placesDbFile(code)
-                        PackArchiveAndValidation.copyStreamToFile(stream, target)
-                        if (!manager.isValidPlacesDb(target)) {
-                            target.delete()
-                            return Result.failure(IllegalArgumentException("Invalid or corrupted FTS5 places SQLite database"))
-                        }
-                        manager.scheduleBackgroundPlacesIndexing(code, target)
-                    }
-                    else -> {
-                        return Result.failure(
-                            IllegalArgumentException("Unsupported file type. Choose .zip, .pmtiles, .tar, or .db")
-                        )
-                    }
-                }
+            val res = input.use { stream ->
+                SafePackImportHelper.importStreamForState(
+                    stateCode = code,
+                    displayName = effectiveName,
+                    stream = stream,
+                    targets = targets,
+                    incomingSizeBytes = incomingSize,
+                    language = language
+                )
             }
-
-            manager.auditInstalledPacks()
-            if (lowerName.endsWith(".zip") || lowerName.endsWith(".rahyab")) {
-                val dbFile = manager.placesDbFile(code)
-                if (dbFile.exists() && manager.isValidPlacesDb(dbFile)) {
-                    manager.scheduleBackgroundPlacesIndexing(code, dbFile)
-                }
+            if (res.isSuccess) {
+                manager.auditInstalledPacks()
             }
-            Result.success(displayName ?: "Imported")
+            res.map { displayName ?: it }
         } catch (e: Exception) {
             Result.failure(e)
         }

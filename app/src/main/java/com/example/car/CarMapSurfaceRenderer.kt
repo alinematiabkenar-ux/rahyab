@@ -72,10 +72,9 @@ class CarMapSurfaceRenderer(
     private var isDarkMode: Boolean = carContext.isDarkMode
     private var currentSettings: UserSettings = UserSettings()
     private val carModeHelper = CarMapModeHelper()
-    private var lastCarEffectiveMode: com.example.map.MapDisplayMode = com.example.map.MapDisplayMode.CITY
-    private var activeLaneOverlay: com.example.map.LaneOverlayData? = null
-    private var lastOverlayZoomVisible: Boolean = false
-    private var laneLayersReady: Boolean = false
+    private val packOverlayCache = CarPackOverlayCache.forPackManager(app.packManager)
+    private var lastCarEffectiveMode: com.example.map.MapDisplayMode = com.example.map.MapDisplayMode.CITY; private var activeLaneOverlay: com.example.map.LaneOverlayData? = null
+    private var lastOverlayZoomVisible: Boolean = false; private var laneLayersReady: Boolean = false
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -104,10 +103,7 @@ class CarMapSurfaceRenderer(
     }
 
     fun onDarkModeChanged(darkMode: Boolean) {
-        if (isDarkMode != darkMode) {
-            isDarkMode = darkMode
-            mainHandler.post { reloadMapStyleIfNeeded(force = true); refreshSpeedOverlay() }
-        }
+        if (isDarkMode != darkMode) { isDarkMode = darkMode; mainHandler.post { reloadMapStyleIfNeeded(force = true); refreshSpeedOverlay() } }
     }
 
     fun zoomIn() = mainHandler.post {
@@ -255,10 +251,17 @@ class CarMapSurfaceRenderer(
             }
         }
         s.launch {
-            combine(app.packManager.packsChangedTick, app.imageryPackManager.imageryChangedTick) { a, b -> a to b }
-                .collectLatest { reloadMapStyleIfNeeded(force = true); refreshSpeedOverlay() }
+            combine(app.packManager.packsChangedTick, app.imageryPackManager.imageryChangedTick, app.preferencesRepository.settingsFlow) { p, i, set ->
+                CarPackOverlayKey(p, i, set.language, set.devOnlineOregonMode)
+            }.distinctUntilChanged().collectLatest { key ->
+                if (packOverlayCache.refreshIfNeeded(key)) refreshSpeedOverlay()
+            }
         }
-        // S6: Car camera & puck follow ONLY shared `displayPose`, deduplicated by `seq`.
+        s.launch {
+            combine(app.packManager.packsChangedTick, app.imageryPackManager.imageryChangedTick) { a, b -> a to b }
+                .collectLatest { reloadMapStyleIfNeeded(force = true) }
+        }
+        // S6/B3: Car camera & puck follow ONLY shared `displayPose`; heading-only poses skip speed overlay refresh.
         s.launch {
             hub.stateStore.displayPose
                 .distinctUntilChanged { a, b -> a?.seq == b?.seq }
@@ -271,7 +274,7 @@ class CarMapSurfaceRenderer(
                         reloadMapStyleIfNeeded(force = false, explicitCenter = LatLon(pose.lat, pose.lon))
                     }
                     applyDisplayPose(pose, forceImmediate = false)
-                    refreshSpeedOverlay()
+                    if (packOverlayCache.shouldRefreshOverlayForPose(pose)) refreshSpeedOverlay()
                 }
         }
         // S6: Navigation state updates routes, lanes, overlay, and triggers 1 camera refresh on route/reroute/focus transitions.
@@ -339,16 +342,12 @@ class CarMapSurfaceRenderer(
 
     private fun refreshSpeedOverlay() {
         val overlay = speedOverlay ?: return
-        val hasPacks = app.packManager.getInstalledPmtilesFiles().isNotEmpty() || currentSettings.devOnlineOregonMode
-        val str = stringsFor(currentSettings.language)
-        val noPackMsg = if (!hasPacks) {
-            com.example.data.packs.LocalPackHealthHelper.describeMissingMapMessage(app.packManager, currentSettings.language) ?: str.carNoOfflineMapMessage
-        } else null
-        val nav = app.navigationHub.navigationState.value
-        val pose = app.navigationHub.stateStore.displayPose.value
+        com.example.navigation.CarSyncDiagnosticsStore.recordSpeedOverlayRefresh()
+        val packState = packOverlayCache.current
+        val nav = app.navigationHub.navigationState.value; val pose = app.navigationHub.stateStore.displayPose.value
         val speedMps = pose?.speedMps ?: if (nav.isNavigating) nav.currentSpeedMps else (app.locationTracker.currentFix.value?.speedMps ?: 0f)
         overlay.updateState(
-            noPackMsg = noPackMsg, showSpeed = hasPacks && (nav.isNavigating || pose != null || app.locationTracker.currentFix.value != null),
+            noPackMsg = packState.noPackMsg, showSpeed = packState.hasPacks && (nav.isNavigating || pose != null || app.locationTracker.currentFix.value != null),
             currentSpeedMps = speedMps, currentLimitMph = nav.currentSpeedLimitMph, overspeed = nav.isOverspeed,
             unit = currentSettings.distanceUnit, lang = currentSettings.language, darkMode = isDarkMode,
             toleranceMph = currentSettings.speedWarningThresholdMph, limitSource = nav.speedLimitSource,
@@ -359,10 +358,9 @@ class CarMapSurfaceRenderer(
     private fun tearDownSurface() {
         mainHandler.removeCallbacks(autoRecenterRunnable)
         choreographer?.removeFrameCallback(frameCallback)
-        choreographer = null; isFrameLoopPosted = false; poseFollower.reset(); activeLaneOverlay = null
+        choreographer = null; isFrameLoopPosted = false; poseFollower.reset(); packOverlayCache.reset(); activeLaneOverlay = null
         scope?.cancel(); scope = null; loadedStyle = null; mapLibreMap = null; carModeHelper.reset(); speedOverlay = null
         runCatching { mapView?.onPause(); mapView?.onStop(); mapView?.onDestroy() }; mapView = null
-        runCatching { presentation?.dismiss() }; presentation = null
-        runCatching { virtualDisplay?.release() }; virtualDisplay = null
+        runCatching { presentation?.dismiss() }; presentation = null; runCatching { virtualDisplay?.release() }; virtualDisplay = null
     }
 }

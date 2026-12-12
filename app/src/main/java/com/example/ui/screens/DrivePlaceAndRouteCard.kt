@@ -85,7 +85,7 @@ internal fun PlaceAndRoutePreviewCard(
     routes: List<OfflineRoute>,
     selectedRouteIndex: Int,
     isCalculatingRoute: Boolean,
-    isWaitingForGps: Boolean = false,
+    isWaitingForGps: Boolean = false, waitingGpsLabel: String? = null,
     routeError: String?,
     missingStates: List<UsStateInfo>,
     avoidTolls: Boolean,
@@ -325,7 +325,7 @@ internal fun PlaceAndRoutePreviewCard(
                         if (isWaitingForGps) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                             Spacer(Modifier.width(8.dp))
-                            Text(strings.waitingForGps)
+                            Text(waitingGpsLabel?.takeIf { it.isNotBlank() } ?: strings.waitingForGps)
                         } else if (isCalculatingRoute) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                             Spacer(Modifier.width(8.dp))

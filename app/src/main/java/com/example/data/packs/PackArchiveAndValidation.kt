@@ -72,34 +72,17 @@ internal object PackArchiveAndValidation {
         stateCode: String,
         stream: InputStream
     ) {
-        ZipInputStream(BufferedInputStream(stream)).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
-                if (!entry.isDirectory) {
-                    val entryName = File(entry.name).name.lowercase()
-                    val destination: File? = when {
-                        entryName.endsWith(".pmtiles") -> manager.pmtilesFile(stateCode)
-                        entryName.endsWith(".tar") -> manager.valhallaTarFile(stateCode)
-                        entryName.endsWith(".db") || entryName.endsWith(".sqlite") -> manager.placesDbFile(stateCode)
-                        else -> null
-                    }
-                    if (destination != null) {
-                        FileOutputStream(destination).use { fos ->
-                            val buf = ByteArray(16 * 1024)
-                            var read: Int
-                            while (zis.read(buf).also { read = it } != -1) {
-                                fos.write(buf, 0, read)
-                            }
-                        }
-                        if (destination.name.endsWith(".tar")) {
-                            manager.clearStateExtractedTiles(stateCode)
-                        }
-                    }
-                }
-                zis.closeEntry()
-                entry = zis.nextEntry
-            }
-        }
+        val code = stateCode.lowercase()
+        val targets = SafePackImportHelper.ImportTargets(
+            stateDir = manager.stateDir(code),
+            pmtilesFile = manager.pmtilesFile(code),
+            valhallaTarFile = manager.valhallaTarFile(code),
+            placesDbFile = manager.placesDbFile(code),
+            extrasDbFile = manager.extrasDbFile(code),
+            onTarReplaced = { manager.clearStateExtractedTiles(code) },
+            onPlacesDbReplaced = { dbFile -> manager.scheduleBackgroundPlacesIndexing(code, dbFile) }
+        )
+        SafePackImportHelper.importStreamForState(code, "${code}.zip", stream, targets).getOrThrow()
     }
 
     fun copyStreamToFile(stream: InputStream, dest: File) {

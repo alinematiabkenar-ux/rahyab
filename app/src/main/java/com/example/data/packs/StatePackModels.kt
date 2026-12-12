@@ -75,7 +75,7 @@ data class StatePackUiItem(
     val isQueued: Boolean = false,
     val placesSource: String = "overture+osm",
     val smartUpdateDownloadBytes: Long = 0L,
-    val hasPendingDeferredSwap: Boolean = false,
+    val hasPendingDeferredSwap: Boolean = false, val routingSelfTestFailed: Boolean = false,
     val errorMessage: String? = null
 ) {
     val progress: Float
@@ -85,5 +85,5 @@ data class StatePackUiItem(
         get() = placesSource.equals("osm-only", ignoreCase = true)
 
     val isOfflineReady: Boolean
-        get() = hasPmtiles && hasValhalla && hasUsableRoutingTiles && hasPlacesDb
+        get() = hasPmtiles && hasValhalla && hasUsableRoutingTiles && hasPlacesDb && !routingSelfTestFailed
 }

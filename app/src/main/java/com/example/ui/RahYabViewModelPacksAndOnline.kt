@@ -28,6 +28,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -114,18 +115,12 @@ internal fun RahYabViewModel.buildStatePacksFlow(): StateFlow<List<StatePackUiIt
             isQueued = (status == PackInstallStatus.QUEUED),
             placesSource = inst?.placesSource?.takeIf { it.isNotBlank() } ?: remote?.placesSource ?: "overture+osm",
             smartUpdateDownloadBytes = smartBytes,
-            hasPendingDeferredSwap = com.example.data.packs.MapUpdateSmartPlanner.hasPendingSwapForState(
-                packManager.packsRootDir,
-                state.code
-            ),
+            hasPendingDeferredSwap = com.example.data.packs.MapUpdateSmartPlanner.hasPendingSwapForState(packManager.packsRootDir, state.code),
+            routingSelfTestFailed = packManager.hasRoutingSelfTestFailedForState(state.code),
             errorMessage = inst?.errorMessage
         )
     }
-}.stateIn(
-    scope = viewModelScope,
-    started = SharingStarted.WhileSubscribed(5000),
-    initialValue = emptyList()
-)
+}.flowOn(Dispatchers.IO).stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(5000), initialValue = emptyList())
 
 internal fun RahYabViewModel.getInstalledDataBuildVersionImpl(): String {
     val versions = statePacks.value
@@ -263,8 +258,8 @@ internal fun RahYabViewModel.updateAllOutdatedPacksImpl() {
 
 internal fun RahYabViewModel.importLocalPackFileImpl(stateCode: String, uri: Uri, displayName: String?) {
     viewModelScope.launch {
-        val str = stringsFor(settings.value.language)
-        val res = packManager.importLocalUri(stateCode, uri, displayName)
+        val lang = settings.value.language; val str = stringsFor(lang)
+        val res = packManager.importLocalUri(stateCode, uri, displayName, lang)
         _snackbarMessage.value = res.fold(
             onSuccess = { "${str.importSuccess}: $it" },
             onFailure = { "${str.importFailed}: ${it.message.orEmpty()}" }

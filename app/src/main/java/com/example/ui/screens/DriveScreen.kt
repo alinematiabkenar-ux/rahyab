@@ -61,7 +61,7 @@ fun DriveScreen(
     val keyboard = LocalSoftwareKeyboardController.current
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val gpsFix by viewModel.currentGpsFix.collectAsStateWithLifecycle()
+    val gpsFix by viewModel.currentGpsFix.collectAsStateWithLifecycle(); val locationReadiness by viewModel.locationReadiness.collectAsStateWithLifecycle()
     val packsTick by viewModel.packsChangedTick.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
@@ -391,7 +391,7 @@ fun DriveScreen(
                 place = selectedPlace!!,
                 routes = candidateRoutes,
                 selectedRouteIndex = selectedRouteIdx,
-                isCalculatingRoute = isCalculatingRoute, isWaitingForGps = isWaitingForGps,
+                isCalculatingRoute = isCalculatingRoute, isWaitingForGps = isWaitingForGps, waitingGpsLabel = com.example.navigation.LocationReadinessResolver.formatWaitingLabel(locationReadiness, strings),
                 routeError = routeError,
                 missingStates = missingStatesForRoute,
                 avoidTolls = settings.avoidTolls,

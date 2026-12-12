@@ -65,7 +65,8 @@ object CarRoutePreviewTemplatePolicy {
         mapActionStrip: ActionStrip?,
         onSelectRoute: (Int) -> Unit,
         onStartRoute: () -> Unit,
-        onRetry: () -> Unit
+        onRetry: () -> Unit,
+        waitingGpsLabel: String? = null
     ): Template {
         val str = stringsFor(language)
         val safeTitle = title.ifBlank { str.carRoutePreviewTitle }
@@ -80,7 +81,7 @@ object CarRoutePreviewTemplatePolicy {
         return when (mode) {
             CarRoutePreviewMode.WaitingForGps -> buildLoadingRoutePreviewTemplate(
                 carAppApiLevel = carAppApiLevel,
-                title = str.waitingForGps,
+                title = waitingGpsLabel?.takeIf { it.isNotBlank() } ?: str.waitingForGps,
                 mapActionStrip = mapActionStrip
             )
             CarRoutePreviewMode.Calculating -> buildLoadingRoutePreviewTemplate(

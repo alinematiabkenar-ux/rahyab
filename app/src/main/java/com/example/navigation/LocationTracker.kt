@@ -1,7 +1,10 @@
 package com.example.navigation
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -9,11 +12,11 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import androidx.core.content.ContextCompat
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
-import com.google.android.gms.location.Priority
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,16 +35,9 @@ data class GpsFix(
 )
 
 /**
- * Pure offline GPS location tracker with strict freshness/accuracy guards:
- *
- * - Startup last-known locations older than 2 minutes or worse than 100 m accuracy are ignored.
- * - Foreground map screen (not navigating): `PRIORITY_HIGH_ACCURACY` at 2 s interval.
- * - Active navigation: `PRIORITY_HIGH_ACCURACY` at 1 s interval using Fused Location Provider
- *   only; raw `GPS_PROVIDER` is enabled only as a fallback if no fused update arrives for 3 s,
- *   and is paused again as soon as fused updates resume.
- * - Background (not navigating): `PRIORITY_LOW_POWER` to conserve battery.
- * - Accuracy guard: ignores fixes worse than 50 m (or coarse accuracy jumps) when a more
- *   accurate fix was received in the last 5 seconds.
+ * Pure offline GPS location tracker with strict freshness/accuracy guards and B7 safe tracking state:
+ * `isTrackingActive` is true only after a location request succeeds; failures keep it false and
+ * record diagnostics so permission grant or Location Services toggle retries cleanly.
  */
 class LocationTracker(context: Context) {
     private val appContext = context.applicationContext
@@ -52,30 +48,34 @@ class LocationTracker(context: Context) {
     private val _currentFix = MutableStateFlow<GpsFix?>(null)
     val currentFix: StateFlow<GpsFix?> = _currentFix.asStateFlow()
 
-    private var isTracking = false
+    private val _lastTrackingFailureReason = MutableStateFlow<String?>(null)
+    val lastTrackingFailureReason: StateFlow<String?> = _lastTrackingFailureReason.asStateFlow()
+
+    private val _locationReadiness = MutableStateFlow(computeReadiness())
+    val locationReadiness: StateFlow<LocationReadinessState> = _locationReadiness.asStateFlow()
+
     private var isActiveNavigationMode = false
     private val holdRegistry = GpsHoldRegistry()
-    private var isGpsFallbackActive = false
+    private var providersReceiverRegistered = false
     private var lastAcceptedElapsedMs: Long = 0L
     private var lastAcceptedAccuracyMeters: Float = Float.MAX_VALUE
 
     private val fusedFallbackRunnable = Runnable { activateGpsFallbackIfNeeded() }
 
-    private val fusedCallback = object : LocationCallback() {
+    private val fusedCallback: LocationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
             val loc = result.lastLocation ?: return
-            if (isGpsFallbackActive) stopGpsFallback()
-            if (isTracking && (isActiveNavigationMode || holdRegistry.hasAnyHold())) {
+            if (subscriptions.isGpsFallbackActive) stopGpsFallback()
+            if (subscriptions.isTracking && (isActiveNavigationMode || holdRegistry.hasAnyHold())) {
                 rescheduleFusedFallbackWatchdog()
             }
             emitLocation(loc)
         }
     }
 
-    private val gpsListener = object : LocationListener {
+    private val gpsListener: LocationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
-            // Only accept raw GPS updates while fallback mode is actively engaged
-            if (!isGpsFallbackActive) return
+            if (!subscriptions.isGpsFallbackActive) return
             emitLocation(location)
         }
 
@@ -83,46 +83,95 @@ class LocationTracker(context: Context) {
         override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
     }
 
-    @SuppressLint("MissingPermission")
-    fun startTracking() {
-        if (isTracking) return
-        isTracking = true
-
-        // Seed with last known location ONLY if fresh (<= 2 min) and accurate (<= 100 m)
-        runCatching {
-            val lastGps = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-            if (lastGps != null && isUsableLastKnownLocation(lastGps)) {
-                emitLocation(lastGps)
+    private val providersChangedReceiver: BroadcastReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            if (intent?.action != LocationManager.PROVIDERS_CHANGED_ACTION) return
+            refreshReadiness()
+            if (hasLocationPermission() && isLocationServicesEnabled()) {
+                if (subscriptions.isTracking) applyLocationRequestProfile(forceRefresh = true) else startTracking()
             }
         }
-        runCatching {
-            fusedClient.lastLocation.addOnSuccessListener { loc ->
-                if (loc != null && _currentFix.value == null && isUsableLastKnownLocation(loc)) {
-                    emitLocation(loc)
+    }
+
+    @SuppressLint("MissingPermission")
+    private val subscriptions: LocationSubscriptionController = LocationSubscriptionController(
+        hasLocationPermission = { hasLocationPermission() },
+        isLocationEnabled = { isLocationServicesEnabled() },
+        requestFused = { spec ->
+            runCatching {
+                val req = LocationRequest.Builder(spec.priority, spec.intervalMs)
+                    .setMinUpdateIntervalMillis(spec.minIntervalMs)
+                    .setMinUpdateDistanceMeters(spec.minDistanceMeters)
+                    .build()
+                fusedClient.requestLocationUpdates(req, fusedCallback, Looper.getMainLooper())
+                    .addOnFailureListener { err: Exception ->
+                        subscriptions.markFusedAsyncFailure(err.message ?: err.javaClass.simpleName)
+                        refreshReadiness()
+                    }
+                Unit
+            }
+        },
+        removeFused = { runCatching { fusedClient.removeLocationUpdates(fusedCallback) } },
+        requestGpsFallback = { spec ->
+            runCatching {
+                if (!locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                    throw IllegalStateException("gps_provider_disabled")
+                }
+                locationManager.requestLocationUpdates(
+                    LocationManager.GPS_PROVIDER, spec.intervalMs, 0f, gpsListener, Looper.getMainLooper()
+                )
+            }
+        },
+        removeGpsFallback = { runCatching { locationManager.removeUpdates(gpsListener) } },
+        onFailureRecorded = { reason ->
+            _lastTrackingFailureReason.value = reason
+            CarSyncDiagnosticsStore.recordLocationTrackingError(reason)
+        }
+    )
+
+    val isTrackingActive: Boolean get() = subscriptions.isTracking
+
+    @SuppressLint("MissingPermission")
+    fun startTracking() {
+        registerProvidersReceiverIfNeeded()
+        refreshReadiness()
+        if (subscriptions.isTracking) return
+        if (hasLocationPermission()) {
+            runCatching {
+                val lastGps = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                if (lastGps != null && isUsableLastKnownLocation(lastGps)) emitLocation(lastGps)
+            }
+            runCatching {
+                fusedClient.lastLocation.addOnSuccessListener { loc ->
+                    if (loc != null && _currentFix.value == null && isUsableLastKnownLocation(loc)) emitLocation(loc)
                 }
             }
         }
-
-        applyLocationRequestProfile()
+        applyLocationRequestProfile(forceRefresh = false)
     }
 
-    /**
-     * Switches between turn-by-turn navigation GPS (1 s high-accuracy, fused primary + 3 s GPS fallback)
-     * and map browsing / background modes.
-     */
+    @SuppressLint("MissingPermission")
+    fun onPermissionGranted() {
+        refreshReadiness()
+        if (subscriptions.isTracking) applyLocationRequestProfile(forceRefresh = true) else startTracking()
+    }
+
+    fun refreshReadiness(): LocationReadinessState = computeReadiness().also { _locationReadiness.value = it }
+
     @SuppressLint("MissingPermission")
     fun setNavigationMode(active: Boolean) {
-        if (isActiveNavigationMode == active && isTracking) return
+        if (isActiveNavigationMode == active && subscriptions.isTracking) return
         isActiveNavigationMode = active
-        if (isTracking) {
-            applyLocationRequestProfile()
-        }
+        if (subscriptions.isTracking) applyLocationRequestProfile(forceRefresh = true)
     }
 
     @SuppressLint("MissingPermission")
     fun setForegroundHold(reason: GpsForegroundHold, held: Boolean) {
-        if (!holdRegistry.setHold(reason, held)) return
-        if (isTracking) applyLocationRequestProfile()
+        val changed = holdRegistry.setHold(reason, held)
+        if (held && !subscriptions.isTracking && hasLocationPermission() && isLocationServicesEnabled()) {
+            startTracking(); return
+        }
+        if (changed && subscriptions.isTracking) applyLocationRequestProfile(forceRefresh = true)
     }
 
     @SuppressLint("MissingPermission")
@@ -132,27 +181,21 @@ class LocationTracker(context: Context) {
 
     @SuppressLint("MissingPermission")
     fun refreshTrackingProfile() {
-        if (isTracking) applyLocationRequestProfile() else startTracking()
+        refreshReadiness()
+        if (subscriptions.isTracking) applyLocationRequestProfile(forceRefresh = true) else startTracking()
     }
 
     @SuppressLint("MissingPermission")
-    private fun applyLocationRequestProfile() {
-        runCatching { fusedClient.removeLocationUpdates(fusedCallback) }
-        stopGpsFallback()
+    private fun applyLocationRequestProfile(forceRefresh: Boolean) {
         cancelFusedFallbackWatchdog()
-
         val holds = holdRegistry.snapshot()
         val spec = resolveLocationProfile(isActiveNavigationMode, holds)
         CarSyncDiagnosticsStore.recordGpsProfile(spec.label, spec.intervalMs, holds)
-
-        runCatching {
-            val req = LocationRequest.Builder(spec.priority, spec.intervalMs)
-                .setMinUpdateIntervalMillis(spec.minIntervalMs)
-                .setMinUpdateDistanceMeters(spec.minDistanceMeters)
-                .build()
-            fusedClient.requestLocationUpdates(req, fusedCallback, Looper.getMainLooper())
+        if (subscriptions.startOrApply(spec, forceRefresh = forceRefresh)) {
+            _lastTrackingFailureReason.value = subscriptions.lastFailureReason
+            if (spec.enableFallbackWatchdog && !subscriptions.isGpsFallbackActive) rescheduleFusedFallbackWatchdog()
         }
-        if (spec.enableFallbackWatchdog) rescheduleFusedFallbackWatchdog()
+        refreshReadiness()
     }
 
     private fun rescheduleFusedFallbackWatchdog() {
@@ -160,140 +203,90 @@ class LocationTracker(context: Context) {
         mainHandler.postDelayed(fusedFallbackRunnable, FUSED_FALLBACK_TIMEOUT_MS)
     }
 
-    private fun cancelFusedFallbackWatchdog() {
-        mainHandler.removeCallbacks(fusedFallbackRunnable)
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun activateGpsFallbackIfNeeded() {
-        val spec = holdRegistry.resolveProfile(isActiveNavigationMode)
-        if (!isTracking || !spec.enableFallbackWatchdog || isGpsFallbackActive) return
-        runCatching {
-            if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                isGpsFallbackActive = true
-                locationManager.requestLocationUpdates(
-                    LocationManager.GPS_PROVIDER, spec.intervalMs, 0f, gpsListener, Looper.getMainLooper()
-                )
-            }
-        }
-    }
-
-    private fun stopGpsFallback() {
-        isGpsFallbackActive = false
-        runCatching { locationManager.removeUpdates(gpsListener) }
-    }
+    private fun cancelFusedFallbackWatchdog() = mainHandler.removeCallbacks(fusedFallbackRunnable)
+    private fun activateGpsFallbackIfNeeded() { subscriptions.activateFallbackIfNeeded(holdRegistry.resolveProfile(isActiveNavigationMode)) }
+    private fun stopGpsFallback() = subscriptions.stopGpsFallback()
 
     fun stopTracking() {
-        if (!isTracking) return
-        isTracking = false
-        cancelFusedFallbackWatchdog()
-        stopGpsFallback()
-        runCatching { fusedClient.removeLocationUpdates(fusedCallback) }
+        cancelFusedFallbackWatchdog(); subscriptions.stopTracking(); unregisterProvidersReceiverIfNeeded(); refreshReadiness()
     }
 
-    internal fun setFixForTesting(fix: GpsFix?) {
-        _currentFix.value = fix
+    private fun registerProvidersReceiverIfNeeded() {
+        if (providersReceiverRegistered) return
+        runCatching {
+            ContextCompat.registerReceiver(appContext, providersChangedReceiver, IntentFilter(LocationManager.PROVIDERS_CHANGED_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
+            providersReceiverRegistered = true
+        }
     }
+
+    private fun unregisterProvidersReceiverIfNeeded() {
+        if (!providersReceiverRegistered) return
+        providersReceiverRegistered = false
+        runCatching { appContext.unregisterReceiver(providersChangedReceiver) }
+    }
+
+    private fun hasLocationPermission(): Boolean = LocationReadinessResolver.hasLocationPermission(appContext)
+    private fun isLocationServicesEnabled(): Boolean = LocationReadinessResolver.isLocationEnabled(locationManager)
+    private fun computeReadiness(): LocationReadinessState = LocationReadinessResolver.resolve(hasLocationPermission(), isLocationServicesEnabled(), _currentFix.value)
+    internal fun setFixForTesting(fix: GpsFix?) { _currentFix.value = fix; refreshReadiness() }
 
     private fun isUsableLastKnownLocation(loc: Location): Boolean {
-        if (!loc.hasAccuracy() || loc.accuracy <= 0f || loc.accuracy > MAX_LAST_KNOWN_ACCURACY_M) {
-            return false
+        if (!loc.hasAccuracy() || loc.accuracy <= 0f || loc.accuracy > MAX_LAST_KNOWN_ACCURACY_M) return false
+        val ageMs = when {
+            loc.elapsedRealtimeNanos > 0L -> (SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos) / 1_000_000L
+            loc.time > 0L -> System.currentTimeMillis() - loc.time
+            else -> Long.MAX_VALUE
         }
-        val ageMs = computeLocationAgeMs(loc)
         return ageMs in 0L..MAX_LAST_KNOWN_AGE_MS
-    }
-
-    private fun computeLocationAgeMs(loc: Location): Long {
-        if (loc.elapsedRealtimeNanos > 0L) {
-            return (SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos) / 1_000_000L
-        }
-        if (loc.time > 0L) {
-            return System.currentTimeMillis() - loc.time
-        }
-        return Long.MAX_VALUE
     }
 
     private fun emitLocation(loc: Location) {
         val prev = _currentFix.value
         val nowElapsed = SystemClock.elapsedRealtime()
         val incomingAccuracy = if (loc.hasAccuracy() && loc.accuracy > 0f) loc.accuracy else Float.MAX_VALUE
-
-        // Reject fixes worse than 50 m (or coarse jumps) when a better fix was received within 5 s
         if (prev != null) {
             val elapsedSinceLast = nowElapsed - lastAcceptedElapsedMs
-            if (elapsedSinceLast in 0L..RECENT_FIX_WINDOW_MS && incomingAccuracy > lastAcceptedAccuracyMeters) {
-                if (incomingAccuracy > BAD_ACCURACY_THRESHOLD_M ||
-                    (incomingAccuracy > lastAcceptedAccuracyMeters * 2f && incomingAccuracy > 25f)
-                ) {
-                    return
-                }
-            }
+            if (elapsedSinceLast in 0L..RECENT_FIX_WINDOW_MS && incomingAccuracy > lastAcceptedAccuracyMeters &&
+                (incomingAccuracy > BAD_ACCURACY_THRESHOLD_M || (incomingAccuracy > lastAcceptedAccuracyMeters * 2f && incomingAccuracy > 25f))
+            ) return
         }
-
         val nowWallMs = loc.time.takeIf { it > 0 } ?: System.currentTimeMillis()
         val speedMps = if (loc.hasSpeed()) loc.speed.coerceAtLeast(0f) else 0f
         val locHasRealBearing = loc.hasBearing() && speedMps > MIN_BEARING_SPEED_MPS
-        val bearing = if (locHasRealBearing) {
-            loc.bearing
-        } else if (loc.hasBearing() && speedMps > 0.5f) {
-            loc.bearing
-        } else {
-            prev?.bearing ?: 0f
+        val bearing = when {
+            locHasRealBearing || (loc.hasBearing() && speedMps > 0.5f) -> loc.bearing
+            else -> prev?.bearing ?: 0f
         }
         val bearingTimestampMs = when {
             locHasRealBearing -> nowWallMs
             prev?.hasBearing == true -> prev.bearingTimestampMs
             else -> 0L
         }
-
-        lastAcceptedElapsedMs = nowElapsed
-        lastAcceptedAccuracyMeters = incomingAccuracy
-
+        lastAcceptedElapsedMs = nowElapsed; lastAcceptedAccuracyMeters = incomingAccuracy
         val fixElapsedMs = if (loc.elapsedRealtimeNanos > 0L) loc.elapsedRealtimeNanos / 1_000_000L else nowElapsed
         _currentFix.value = GpsFix(
-            lat = loc.latitude,
-            lon = loc.longitude,
-            bearing = bearing,
-            speedMps = speedMps,
+            lat = loc.latitude, lon = loc.longitude, bearing = bearing, speedMps = speedMps,
             accuracyMeters = if (loc.hasAccuracy()) loc.accuracy.coerceAtLeast(0f) else 0f,
-            timestampMs = nowWallMs,
-            hasBearing = loc.hasBearing(),
-            bearingTimestampMs = bearingTimestampMs,
-            provider = loc.provider?.takeIf { it.isNotBlank() } ?: if (isGpsFallbackActive) "gps" else "fused",
+            timestampMs = nowWallMs, hasBearing = loc.hasBearing(), bearingTimestampMs = bearingTimestampMs,
+            provider = loc.provider?.takeIf { it.isNotBlank() } ?: if (subscriptions.isGpsFallbackActive) "gps" else "fused",
             elapsedRealtimeMs = fixElapsedMs
         )
+        refreshReadiness()
     }
 
     companion object {
-        const val MAX_LAST_KNOWN_AGE_MS = 2 * 60 * 1000L // 2 minutes
+        const val MAX_LAST_KNOWN_AGE_MS = 2 * 60 * 1000L
         const val MAX_LAST_KNOWN_ACCURACY_M = 100f
         const val BAD_ACCURACY_THRESHOLD_M = 50f
         const val RECENT_FIX_WINDOW_MS = 5_000L
         const val FUSED_FALLBACK_TIMEOUT_MS = 3_000L
-        const val NAV_INTERVAL_MS = 1_000L
-        const val FOREGROUND_MAP_INTERVAL_MS = 2_000L
-        const val BACKGROUND_LOW_POWER_INTERVAL_MS = 10_000L
+        const val NAV_INTERVAL_MS = 1_000L; const val FOREGROUND_MAP_INTERVAL_MS = 2_000L; const val BACKGROUND_LOW_POWER_INTERVAL_MS = 10_000L
+        const val MIN_BEARING_SPEED_MPS = 1.34112f; const val MAX_ROUTING_BEARING_AGE_MS = 10_000L
 
-        /** 3 mph in meters per second. */
-        const val MIN_BEARING_SPEED_MPS = 1.34112f
-        const val MAX_ROUTING_BEARING_AGE_MS = 10_000L
-
-        /**
-         * Returns a GPS heading for Valhalla routing ONLY when the fix has a real GPS bearing,
-         * speed is strictly above 3 mph, and the bearing is less than 10 seconds old.
-         * Never uses phone compass heading (which can be disturbed by car metal).
-         */
-        fun resolveRoutingHeadingDegrees(
-            fix: GpsFix?,
-            nowMs: Long = System.currentTimeMillis()
-        ): Float? {
-            if (fix == null) return null
-            if (!fix.hasBearing) return null
-            if (fix.speedMps <= MIN_BEARING_SPEED_MPS) return null
+        fun resolveRoutingHeadingDegrees(fix: GpsFix?, nowMs: Long = System.currentTimeMillis()): Float? {
+            if (fix == null || !fix.hasBearing || fix.speedMps <= MIN_BEARING_SPEED_MPS) return null
             val ageMs = nowMs - fix.bearingTimestampMs
-            if (fix.bearingTimestampMs <= 0L || ageMs < 0L || ageMs >= MAX_ROUTING_BEARING_AGE_MS) {
-                return null
-            }
+            if (fix.bearingTimestampMs <= 0L || ageMs < 0L || ageMs >= MAX_ROUTING_BEARING_AGE_MS) return null
             return ((fix.bearing % 360f) + 360f) % 360f
         }
     }

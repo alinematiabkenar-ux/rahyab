@@ -657,8 +657,8 @@ private fun StatePackCard(
 
             // Clear per-region offline readiness & 3-component usability (Map, Routing, Search)
             if (pack.status != PackInstallStatus.NOT_DOWNLOADED) {
-                val readinessLabel = if (pack.isOfflineReady) strings.packOfflineReadyBadge else strings.packIncompleteBadge
-                val readinessColor = if (pack.isOfflineReady) AlertSafeGreen else AlertAmber
+                val readinessLabel = when { pack.routingSelfTestFailed -> strings.packRoutingTestFailedBadge; pack.isOfflineReady -> strings.packOfflineReadyBadge; else -> strings.packIncompleteBadge }
+                val readinessColor = when { pack.routingSelfTestFailed -> AlertRed; pack.isOfflineReady -> AlertSafeGreen; else -> AlertAmber }
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = readinessColor.copy(alpha = 0.16f),

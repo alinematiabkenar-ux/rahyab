@@ -115,6 +115,11 @@ class CarRoutePreviewScreen(
             val mapStrip = if (carContext.carAppApiLevel >= 2) {
                 CarMapActionsHelper.buildMapActionStrip(carContext, renderer)
             } else null
+            val waitingLabel = if (isWaitingForGps) {
+                com.example.navigation.LocationReadinessResolver.formatWaitingLabel(
+                    app.locationTracker.refreshReadiness(), str
+                )
+            } else null
             CarRoutePreviewTemplatePolicy.buildRoutePreviewTemplate(
                 carAppApiLevel = carContext.carAppApiLevel,
                 title = title,
@@ -128,7 +133,8 @@ class CarRoutePreviewScreen(
                 mapActionStrip = mapStrip,
                 onSelectRoute = { idx -> app.navigationHub.selectCandidateRoute(idx) },
                 onStartRoute = { startSelectedRoute() },
-                onRetry = { app.navigationHub.calculateRoutesForPlace(destination) }
+                onRetry = { app.navigationHub.calculateRoutesForPlace(destination) },
+                waitingGpsLabel = waitingLabel
             )
         }
     }

@@ -116,7 +116,7 @@ class VoiceGuidanceManager(
         voiceConfig = config; offlineCoordinator?.updateConfig(config)
         val eff = resolveEffectiveLanguage(currentLanguage); if (engineSelector.isReadyForLanguage(eff)) engineSelector.applyLanguage(eff)
     }
-    fun setNavigating(navigating: Boolean) { offlineCoordinator?.setNavigating(navigating) }
+    fun setNavigating(navigating: Boolean) { offlineCoordinator?.setNavigating(navigating) }; fun preloadForCarSession() { offlineCoordinator?.preloadForCarSession() }
     fun updatePlannedNextPhrases(appLanguage: AppLanguage, phrases: List<String>) { offlineCoordinator?.updatePlannedNextPhrases(resolveEffectiveLanguage(appLanguage), phrases) }
     fun playBuiltInVoicePackSample(voiceId: String, onResult: ((Boolean, String?) -> Unit)? = null): Boolean = offlineCoordinator?.playVoicePackSample(voiceId, onResult) == true
     fun hasBuiltInPersianInstalled(): Boolean = offlineCoordinator?.hasInstalledPersianBuiltIn() == true

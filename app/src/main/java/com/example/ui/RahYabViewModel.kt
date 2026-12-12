@@ -93,7 +93,7 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
         initialValue = UserSettings()
     )
 
-    val currentGpsFix: StateFlow<GpsFix?> = locationTracker.currentFix
+    val currentGpsFix: StateFlow<GpsFix?> = locationTracker.currentFix; val locationReadiness: StateFlow<com.example.navigation.LocationReadinessState> = locationTracker.locationReadiness
     val compassHeadingDegrees: StateFlow<Float?> = compassTracker.headingDegrees
     val compassSensorAccuracy: StateFlow<Int> = compassTracker.sensorAccuracy
     val isCompassLowAccuracy: StateFlow<Boolean> = compassTracker.isLowAccuracy
@@ -669,12 +669,11 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     fun runRoutingPackSelfTest(stateCode: String) {
         val code = stateCode.trim().lowercase()
         viewModelScope.launch {
-            val prev = _routingSelfTests.value[code]
-                ?: com.example.navigation.RoutingPackSelfTestResult(stateCode = code)
-            _routingSelfTests.value = _routingSelfTests.value + (
-                code to prev.copy(isRunningSelfTest = true, routeError = null)
-                )
+            val prev = _routingSelfTests.value[code] ?: com.example.navigation.RoutingPackSelfTestResult(stateCode = code)
+            _routingSelfTests.value = _routingSelfTests.value + (code to prev.copy(isRunningSelfTest = true, routeError = null))
             val result = routingEngine.runPackSelfTest(code)
+            com.example.data.packs.ValhallaTarReadabilityCache.recordSelfTestResult(code, packManager.valhallaTarFile(code).lastModified(), passed = result.routeSucceeded == true)
+            packManager.notifyPacksChangedInternal()
             _routingSelfTests.value = _routingSelfTests.value + (code to result)
         }
     }

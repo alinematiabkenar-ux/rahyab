@@ -70,13 +70,9 @@ internal fun RahYabViewModel.initializeViewModel() {
         }
     }
 
-    // Sync voice language & enabled state with settings + trigger one-time Persian TTS notice only for system TTS mode
+    // Trigger one-time Persian TTS notice only for system TTS mode (voice config sync is owned by AppVoiceSettingsBinder)
     viewModelScope.launch {
         settings.collect { s ->
-            voiceManager.setPersianVoiceMode(s.persianVoiceMode)
-            voiceManager.updateOfflineVoiceConfig(s.voiceConfig)
-            voiceManager.setLanguage(s.language)
-            voiceManager.setVoiceEnabled(s.voiceGuidanceEnabled)
             if (s.language == AppLanguage.PERSIAN && !s.persianTtsNoticeShown &&
                 !voiceManager.hasBuiltInPersianInstalled() &&
                 s.persianVoiceMode == com.example.navigation.PersianVoiceMode.SYSTEM_TTS
