@@ -543,6 +543,16 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     fun computeModeBadges() = computeModeBadgesImpl()
     fun hasAnyInstalledReliefPack(): Boolean = imageryPackManager.installedImageryPacks.value.any { it.entry.kind == com.example.data.packs.ImageryPackKind.RELIEF }
     fun getReliefBadge(): com.example.map.MapModePackBadge = computeReliefDetailBadgeImpl()
+    private val phoneViewportPersistDebouncer = com.example.navigation.PhoneViewportPersistDebouncer()
+    fun onPhoneViewportMeasured(snapshot: com.example.car.PhoneViewportSnapshot) {
+        navigationHub.stateStore.updatePhoneViewportSnapshot(snapshot)
+        if (phoneViewportPersistDebouncer.shouldPersist(snapshot, android.os.SystemClock.elapsedRealtime())) {
+            viewModelScope.launch { prefs.setLastValidPhoneViewport(snapshot) }
+        }
+    }
+    fun onPhoneCameraPolicyUpdated(policy: com.example.car.PhoneCameraPolicySnapshot) {
+        navigationHub.stateStore.updatePhoneCameraPolicy(policy)
+    }
     fun setCarMapView(view: com.example.car.CarMapView) { viewModelScope.launch { prefs.setCarMapView(view) } }
     fun setVoiceEnabled(enabled: Boolean) { viewModelScope.launch { prefs.setVoiceGuidanceEnabled(enabled) } }
     fun setSpeedAudioEnabled(enabled: Boolean) { viewModelScope.launch { prefs.setSpeedWarningAudioEnabled(enabled) } }

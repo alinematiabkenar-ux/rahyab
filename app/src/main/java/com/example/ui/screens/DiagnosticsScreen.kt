@@ -309,8 +309,9 @@ fun DiagnosticsScreen(
                 }
             }
 
-            // 1b. Android Auto Car Screen & Car Sync Diagnostics (A4 / S1)
+            // 1b. Android Auto Car Screen, Car View & Car Sync Diagnostics (A4 / S1 / V8)
             item { DiagnosticsCarScreenCard(diag = carScreenDiag, strings = strings) }
+            item { DiagnosticsCarViewCard(strings = strings, onCopied = { viewModel.showSnackbar(it) }) }
             item { DiagnosticsCarSyncCard(strings = strings, onCopied = { viewModel.showSnackbar(it) }) }
             // 1c. Map Display Diagnostics (T5)
             item { DiagnosticsMapDisplayCard(settings = settings, diag = mapDisplayDiag, strings = strings, language = language) }
@@ -916,6 +917,8 @@ fun formatDiagnosticsReport(
     appendLine("${strings.diagPhoneModel}: ${Build.MANUFACTURER} ${Build.MODEL}".trim())
     appendLine()
     appendLine(formatCarScreenDiagnosticsSection(carScreenDiag, strings))
+    appendLine()
+    appendLine(formatCarViewDiagnosticsSection(com.example.car.CarViewDiagnosticsStore.snapshot(), strings))
     appendLine()
     appendLine(formatMapDisplayDiagnosticsSection(mapDisplaySettings, mapDisplayDiag, strings, language))
     appendLine()

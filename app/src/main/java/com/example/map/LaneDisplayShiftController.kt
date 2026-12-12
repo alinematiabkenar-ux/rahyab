@@ -51,8 +51,12 @@ class LaneDisplayShiftController {
      * Returns true if a zoom change crossed [MIN_VISIBLE_ZOOM] or a fade animation is active,
      * signaling the caller to pump the Choreographer frame loop even when the car is stationary.
      */
-    fun onZoomObserved(zoom: Double, hasActiveOverlay: Boolean): Boolean {
-        val visibleNow = hasActiveOverlay && zoom >= MIN_VISIBLE_ZOOM
+    fun onZoomObserved(
+        zoom: Double,
+        hasActiveOverlay: Boolean,
+        minVisibleZoom: Double = MIN_VISIBLE_ZOOM
+    ): Boolean {
+        val visibleNow = hasActiveOverlay && zoom >= minVisibleZoom
         val crossed = visibleNow != lastOverlayVisible
         return crossed || (zoomFactor > 0.0 && zoomFactor < 1.0) || (!visibleNow && zoomFactor > 0.0)
     }
@@ -69,12 +73,13 @@ class LaneDisplayShiftController {
         markerLat: Double,
         markerLon: Double,
         markerBearingDeg: Float,
-        snappedShapeIndex: Int
+        snappedShapeIndex: Int,
+        minVisibleZoom: Double = MIN_VISIBLE_ZOOM
     ): DisplayShiftDelta {
         val overlayVisible = route != null &&
             overlay != null &&
             overlay.displayLaneIndex >= 0 &&
-            zoom >= MIN_VISIBLE_ZOOM
+            zoom >= minVisibleZoom
 
         if (!initialized) {
             initialized = true

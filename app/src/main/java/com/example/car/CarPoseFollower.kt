@@ -87,9 +87,12 @@ class CarPoseFollower(
     val poseGate = CarPoseGate()
     val styleThrottle = StyleReloadThrottle()
     val laneShiftController = com.example.map.LaneDisplayShiftController()
+    val visibilityGuardState = com.example.navigation.VisibilityGuardState()
 
     var isFollowing: Boolean = true
     var userPannedDuringFocus: Boolean = false
+    var effectiveLaneMinZoom: Float = com.example.map.LaneVisibilityPolicy.DEFAULT_MIN_ZOOM
+        private set
 
     private var wasFocusCameraActive: Boolean = false
     private var lastRouteId: String? = null
@@ -98,6 +101,9 @@ class CarPoseFollower(
     private var lastFocusStage: TurnFocusStage = TurnFocusStage.NONE
     private var lastFocusSnapshot: CarCameraSnapshot? = null
     private var lastValidPoseIntervalMs: Long = 0L
+    private var lastViewport: com.example.navigation.MapViewportMetrics? = null
+    private var lastJunctionPivot: LatLon? = null
+    private var lastOutgoingPoint: LatLon? = null
 
     fun onNavigationStateChanged(nav: ActiveNavigationState, map: MapLibreMap?): Boolean {
         if (!nav.turnFocusActive && userPannedDuringFocus) userPannedDuringFocus = false
@@ -109,6 +115,7 @@ class CarPoseFollower(
             if (routeChanged || (nav.isRerouting && !wasRerouting)) {
                 syncAnimator.pauseCameraFollow()
                 runCatching { map?.cancelTransitions() }
+                visibilityGuardState.reset()
             }
             lastRouteId = nav.route?.id; wasFocusCameraActive = false; lastFocusManeuverIndex = -1
             lastFocusStage = TurnFocusStage.NONE; lastFocusSnapshot = null
@@ -127,7 +134,12 @@ class CarPoseFollower(
 
     fun onDisplayPose(
         pose: DisplayPose, nav: ActiveNavigationState, settings: UserSettings, map: MapLibreMap?,
-        surfaceWidth: Int, surfaceHeight: Int, area: Rect, surfacePixelRatio: Float, simMultiplier: Int, force: Boolean = false
+        surfaceWidth: Int, surfaceHeight: Int, area: Rect, surfacePixelRatio: Float, simMultiplier: Int,
+        force: Boolean = false,
+        explicitViewport: com.example.navigation.MapViewportMetrics? = null,
+        livePhoneViewport: PhoneViewportSnapshot? = null,
+        livePhonePolicy: PhoneCameraPolicySnapshot? = null,
+        isHeadingUpMode: Boolean = true
     ): Boolean {
         val gate = poseGate.evaluate(pose, force = force)
         if (gate !is CarPoseGate.Decision.Accepted) return false
@@ -167,54 +179,137 @@ class CarPoseFollower(
         lastFocusManeuverIndex = if (focusCamera) nav.turnFocusManeuverIndex else -1
         lastFocusStage = if (focusCamera) nav.turnFocusStage else TurnFocusStage.NONE
 
-        val viewport = CarCameraProfile.toViewportMetrics(surfaceWidth, surfaceHeight, area, surfacePixelRatio)
+        val viewport = explicitViewport ?: CarCameraProfile.toViewportMetrics(surfaceWidth, surfaceHeight, area, surfacePixelRatio)
+        val viewportChanged = lastViewport != null && lastViewport != viewport
+        lastViewport = viewport
+        val resolvedPhoneVp = CarMatchPhoneCameraPolicy.resolvePhoneViewport(livePhoneViewport, settings.lastValidPhoneViewport)
+        effectiveLaneMinZoom = com.example.map.LaneVisibilityPolicy.computeEffectiveMinZoom(
+            isCar = true, carMapView = settings.carMapView,
+            carUsableHeightDp = viewport.usableHeightDp, phoneUsableHeightDp = resolvedPhoneVp.usableHeightDp
+        )
+        val markerBounds = com.example.navigation.MarkerScreenBounds.forStyle(settings.positionMarkerStyle, viewport.density)
+        val isMatchPhone = settings.carMapView == CarMapView.MATCH_PHONE
+
         val targetLat: Double; val targetLon: Double; val zoom: Double; val tilt: Double; val camBearing: Double
-        val anchorLowerThird: Boolean; val anchorLowerQuarter: Boolean; val animMs: Int; val isTransition: Boolean
+        val padding: DoubleArray; val animMs: Int; val isTransition: Boolean
 
         if (focusCamera) {
-            val f = CarCameraProfile.computeFocusCameraUpdate(nav, loc, pose.bearingDeg, settings.is3DView, enteringFocus, tightening, viewport)
-            if (!force && !enteringFocus && !tightening && CarCameraProfile.shouldSkipStationaryFocusUpdate(
-                    lastFocusSnapshot, f.target, f.zoom, f.tilt, f.bearing, pose.speedMps, nav.route?.id, nav.turnFocusManeuverIndex
+            val f = CarCameraProfile.computeFocusCameraUpdate(
+                nav = nav, loc = loc, bearing = pose.bearingDeg, is3DView = settings.is3DView,
+                enteringFocus = enteringFocus, tightening = tightening, viewport = viewport,
+                carMapView = settings.carMapView, speedMps = pose.speedMps, simMultiplier = simMultiplier,
+                markerStyle = settings.positionMarkerStyle, guardState = visibilityGuardState, nowMs = nowElapsedMs
+            )
+            lastJunctionPivot = f.junctionPivot; lastOutgoingPoint = f.outgoingRoadPoint
+            val effectiveTarget = f.target
+            val effectivePad = f.padding ?: CarCameraProfile.computeCameraPadding(surfaceWidth, surfaceHeight, area, false, true, surfacePixelRatio)
+            val markerSafeNow = if (viewport.isValid && lastFocusSnapshot != null) {
+                com.example.navigation.VehicleVisibilityGuard.isPointSafe(
+                    loc, LatLon(lastFocusSnapshot!!.lat, lastFocusSnapshot!!.lon), lastFocusSnapshot!!.zoom,
+                    lastFocusSnapshot!!.tilt, lastFocusSnapshot!!.bearing, effectivePad, viewport, markerBounds
+                )
+            } else false
+            if (!force && !viewportChanged && !enteringFocus && !tightening && CarCameraProfile.shouldSkipStationaryFocusUpdate(
+                    lastFocusSnapshot, effectiveTarget, f.zoom, f.tilt, f.bearing, pose.speedMps,
+                    nav.route?.id, nav.turnFocusManeuverIndex, currentViewport = viewport, markerCurrentlySafe = markerSafeNow
                 )
             ) {
                 syncAnimator.onMarkerOnlyUpdate(nowUptimeMs, pose.poseElapsedMs, pose.lat, pose.lon, pose.bearingDeg, durationMs = 180)
                 CarSyncDiagnosticsStore.recordCarPoseApplied(pose.seq, lagMs, restartedAnimation = false, nowElapsedMs = nowElapsedMs)
                 return true
             }
-            targetLat = f.target.lat; targetLon = f.target.lon; zoom = f.zoom; tilt = f.tilt; camBearing = f.bearing
-            anchorLowerThird = false; anchorLowerQuarter = true; animMs = f.animMs; isTransition = enteringFocus || tightening || force
+            if (isMatchPhone && viewport.isValid) {
+                val traj = com.example.navigation.PredictiveTurnFocusFraming.predictPositionsAlongRoute(
+                    nav.route, loc, nav.snappedShapeIndex, pose.speedMps, pose.bearingDeg.toDouble(),
+                    f.animMs, enteringFocus || tightening, simMultiplier
+                )
+                val mp = CarMatchPhoneCameraPolicy.computeMatchPhoneCamera(
+                    vehicleLoc = loc, desiredCarTarget = effectiveTarget, speedMps = pose.speedMps,
+                    bearingDeg = pose.bearingDeg.toDouble(), is3DView = settings.is3DView, isHeadingUp = isHeadingUpMode,
+                    isNavigating = true, nav = nav, carViewport = viewport, carMarkerBounds = markerBounds,
+                    livePhoneViewport = livePhoneViewport, cachedPhoneViewport = settings.lastValidPhoneViewport,
+                    livePhonePolicy = livePhonePolicy, basePhoneZoom = f.zoom, isFollowing = true,
+                    guardState = visibilityGuardState, trajectorySamples = traj, nowMs = nowElapsedMs
+                )
+                targetLat = mp.guardedCamera.target.lat; targetLon = mp.guardedCamera.target.lon
+                zoom = mp.guardedCamera.zoom; tilt = mp.guardedCamera.tilt; camBearing = mp.guardedCamera.bearing
+                padding = mp.guardedCamera.padding
+            } else {
+                targetLat = effectiveTarget.lat; targetLon = effectiveTarget.lon
+                zoom = f.zoom; tilt = f.tilt; camBearing = f.bearing; padding = effectivePad
+            }
+            animMs = f.animMs; isTransition = enteringFocus || tightening || force || viewportChanged
         } else {
+            lastJunctionPivot = null; lastOutgoingPoint = null
+            val effectiveHeading = if (isMatchPhone) (livePhonePolicy?.isHeadingUp ?: isHeadingUpMode) else true
             val update = followController.computeFollowCameraUpdate(
                 lat = pose.lat, lon = pose.lon, speedMps = pose.speedMps, headingDegrees = pose.bearingDeg,
-                isHeadingUpMode = true, is3DView = settings.is3DView, isNavigating = pose.isNavigating,
+                isHeadingUpMode = effectiveHeading, is3DView = settings.is3DView, isNavigating = pose.isNavigating,
                 simulationSpeedMultiplier = if (pose.isSimulated) simMultiplier else 1,
-                forceImmediate = force || exitingFocus, isWalkingMode = nav.isWalkingMode
+                forceImmediate = force || exitingFocus || viewportChanged, isWalkingMode = nav.isWalkingMode
             )
             if (update == null) {
                 syncAnimator.onMarkerOnlyUpdate(nowUptimeMs, pose.poseElapsedMs, pose.lat, pose.lon, pose.bearingDeg, durationMs = 200)
                 CarSyncDiagnosticsStore.recordCarPoseApplied(pose.seq, lagMs, restartedAnimation = false, nowElapsedMs = nowElapsedMs)
                 return true
             }
-            val carTarget = CarCameraProfile.computeCarCameraTarget(
-                basePhoneZoom = update.zoom, carMapView = settings.carMapView, isNavigating = pose.isNavigating,
-                is3DView = settings.is3DView, focusCameraActive = false
-            )
-            targetLat = update.lat; targetLon = update.lon; zoom = carTarget.zoom; tilt = carTarget.tilt; camBearing = update.bearing
-            anchorLowerThird = update.anchorLowerThird; anchorLowerQuarter = false
             val baseAnimMs = DisplayPoseResolver.computePoseAnimDurationMs(
                 prevPoseElapsedMs = gate.prevPoseElapsedMs, currentPoseElapsedMs = pose.poseElapsedMs,
                 isSimulated = pose.isSimulated, simMultiplier = simMultiplier,
-                forceImmediate = force || exitingFocus, lastValidIntervalMs = lastValidPoseIntervalMs
+                forceImmediate = force || exitingFocus || viewportChanged, lastValidIntervalMs = lastValidPoseIntervalMs
             )
             if (!pose.isSimulated) {
                 lastValidPoseIntervalMs = DisplayPoseResolver.nextLastValidIntervalMs(gate.prevPoseElapsedMs, pose.poseElapsedMs, lastValidPoseIntervalMs)
             }
             animMs = CarCameraProfile.resolveCarCameraAnimMs(false, false, exitingFocus, nav.turnFocusEnterAnimMs, baseAnimMs)
-            isTransition = exitingFocus || force
+            isTransition = exitingFocus || force || viewportChanged
+
+            if (isMatchPhone && viewport.isValid) {
+                val mp = CarMatchPhoneCameraPolicy.computeMatchPhoneCamera(
+                    vehicleLoc = loc, desiredCarTarget = LatLon(update.lat, update.lon), speedMps = pose.speedMps,
+                    bearingDeg = update.bearing, is3DView = settings.is3DView, isHeadingUp = effectiveHeading,
+                    isNavigating = pose.isNavigating, nav = nav, carViewport = viewport, carMarkerBounds = markerBounds,
+                    livePhoneViewport = livePhoneViewport, cachedPhoneViewport = settings.lastValidPhoneViewport,
+                    livePhonePolicy = livePhonePolicy, basePhoneZoom = update.zoom, isFollowing = true,
+                    guardState = visibilityGuardState, nowMs = nowElapsedMs
+                )
+                targetLat = mp.guardedCamera.target.lat; targetLon = mp.guardedCamera.target.lon
+                zoom = mp.guardedCamera.zoom; tilt = mp.guardedCamera.tilt; camBearing = mp.guardedCamera.bearing
+                padding = mp.guardedCamera.padding
+            } else {
+                val carTarget = CarCameraProfile.computeCarCameraTarget(
+                    basePhoneZoom = update.zoom, carMapView = settings.carMapView, isNavigating = pose.isNavigating,
+                    is3DView = settings.is3DView, focusCameraActive = false
+                )
+                val basePad = com.example.navigation.NavigationViewportFraming.computeSafeCameraPadding(
+                    viewport = viewport, anchorLowerThird = update.anchorLowerThird, anchorLowerQuarter = false
+                )
+                val guarded = com.example.navigation.VehicleVisibilityGuard.evaluateAndCorrect(
+                    renderedVehicleLoc = loc, desiredCameraTarget = LatLon(update.lat, update.lon),
+                    desiredZoom = carTarget.zoom, desiredTilt = carTarget.tilt, bearingDeg = update.bearing,
+                    desiredPadding = basePad, viewport = viewport, bounds = markerBounds, isFollowing = true,
+                    anchorLowerThird = update.anchorLowerThird, anchorLowerQuarter = false,
+                    state = visibilityGuardState, nowMs = nowElapsedMs, isCar = true
+                )
+                targetLat = guarded.target.lat; targetLon = guarded.target.lon
+                zoom = guarded.zoom; tilt = guarded.tilt; camBearing = guarded.bearing; padding = guarded.padding
+            }
         }
 
-        val padding = CarCameraProfile.computeCameraPadding(surfaceWidth, surfaceHeight, area, anchorLowerThird, anchorLowerQuarter, surfacePixelRatio)
-        lastFocusSnapshot = if (focusCamera) CarCameraSnapshot(targetLat, targetLon, zoom, tilt, camBearing, nav.route?.id, nav.turnFocusManeuverIndex) else null
+        lastFocusSnapshot = if (focusCamera) CarCameraSnapshot(targetLat, targetLon, zoom, tilt, camBearing, nav.route?.id, nav.turnFocusManeuverIndex, viewport) else null
+        val visibleFwd = if (viewport.isValid) {
+            com.example.navigation.NavigationViewportFraming.computeVisibleForwardDistanceMeters(
+                loc, targetLat, targetLon, zoom, tilt, camBearing, padding, viewport,
+                route = if (pose.isNavigating) nav.route else null, snappedShapeIndex = nav.snappedShapeIndex
+            )
+        } else Double.NaN
+        CarViewDiagnosticsStore.updateCarCamera(
+            selectedCarMapView = settings.carMapView, matchPhoneActive = isMatchPhone,
+            phoneViewportSource = resolvedPhoneVp.source, zoom = zoom, tilt = tilt, bearing = camBearing,
+            visibleForwardMeters = visibleFwd, turnFocusStage = nav.turnFocusStage.name,
+            laneOverlayVisible = com.example.map.LaneVisibilityPolicy.isLaneOverlayVisibleAtZoom(zoom, effectiveLaneMinZoom),
+            laneEffectiveMinZoom = effectiveLaneMinZoom
+        )
         CarScreenDiagnosticsStore.onCameraUpdated(zoom, tilt)
         runCatching { map.cancelTransitions() }
         val snapFar = force && map.cameraPosition.target != null &&
@@ -242,7 +337,8 @@ class CarPoseFollower(
     ): Boolean {
         val liveZoom = if (pose.updateCamera && isFollowing) pose.camZoom else (mapLibreMap?.cameraPosition?.zoom ?: pose.camZoom)
         val shift = laneShiftController.computeShift(
-            nowMs, liveZoom, nav.route, activeLaneOverlay, pose.markerLat, pose.markerLon, pose.markerBearing, nav.snappedShapeIndex
+            nowMs, liveZoom, nav.route, activeLaneOverlay, pose.markerLat, pose.markerLon,
+            pose.markerBearing, nav.snappedShapeIndex, minVisibleZoom = effectiveLaneMinZoom.toDouble()
         )
         val drawLat = pose.markerLat + shift.dLat
         val drawLon = pose.markerLon + shift.dLon
@@ -253,6 +349,19 @@ class CarPoseFollower(
             val camPos = CameraPosition.Builder().target(LatLng(pose.camLat + shift.dLat, pose.camLon + shift.dLon))
                 .zoom(pose.camZoom).tilt(pose.camTilt).bearing(pose.camBearing).padding(pose.paddingArray()).build()
             runCatching { map.moveCamera(CameraUpdateFactory.newCameraPosition(camPos)) }
+            val vp = lastViewport
+            if (vp != null && vp.isValid) {
+                val bounds = com.example.navigation.MarkerScreenBounds.forStyle(positionMarkerStyle, vp.density)
+                com.example.navigation.VehicleVisibilityGuard.verifyLiveMapLibreProjection(
+                    map = map, renderedLat = drawLat, renderedLon = drawLon, viewport = vp,
+                    bounds = bounds, isFollowing = isFollowing, isCar = true, nowMs = nowMs
+                )
+                com.example.navigation.DebugProjectionVerifier.maybeVerify(
+                    map = map, vehicleLoc = LatLon(drawLat, drawLon), bearingDeg = pose.markerBearing.toDouble(),
+                    viewport = vp, isCar = true, nowMs = nowMs,
+                    junctionPivot = lastJunctionPivot, outgoingRoadPoint = lastOutgoingPoint
+                )
+            }
         }
         return shift.isAnimatingFade
     }
@@ -263,11 +372,13 @@ class CarPoseFollower(
         styleThrottle.reset()
         laneShiftController.reset()
         followController.reset()
+        visibilityGuardState.reset()
         wasFocusCameraActive = false
         userPannedDuringFocus = false
         lastRouteId = null
         wasRerouting = false
         lastFocusManeuverIndex = -1; lastFocusStage = TurnFocusStage.NONE
         lastFocusSnapshot = null; lastValidPoseIntervalMs = 0L
+        lastViewport = null; lastJunctionPivot = null; lastOutgoingPoint = null
     }
 }

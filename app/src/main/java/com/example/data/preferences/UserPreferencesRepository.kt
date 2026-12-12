@@ -253,7 +253,8 @@ class UserPreferencesRepository(private val context: Context) {
                 minimalAlertsEnabled = GuidePreferencesHelper.readMinimalAlertsEnabled(prefs),
                 minimalAlertsSavedSnapshot = GuidePreferencesHelper.readMinimalAlertsSnapshot(prefs),
                 autoDeclutterDriveScreen = GuidePreferencesHelper.readAutoDeclutterDrive(prefs),
-                voiceConfig = VoicePreferencesHelper.readVoicePreferences(prefs)
+                voiceConfig = VoicePreferencesHelper.readVoicePreferences(prefs),
+                lastValidPhoneViewport = PhoneViewportPreferencesHelper.read(prefs)
             )
         }
     }
@@ -278,6 +279,7 @@ class UserPreferencesRepository(private val context: Context) {
         context.rahYabDataStore.edit { com.example.map.MapDetailsPreferencesHelper.writeToggle(it, isCar = true, toggle = toggle, enabled = enabled) }
     }
     suspend fun setCarMapView(view: CarMapView) { context.rahYabDataStore.edit { it[KEY_CAR_MAP_VIEW] = view.code } }
+    suspend fun setLastValidPhoneViewport(vp: com.example.car.PhoneViewportSnapshot) { context.rahYabDataStore.edit { PhoneViewportPreferencesHelper.write(it, vp) } }
     suspend fun setVoiceGuidanceEnabled(enabled: Boolean) { context.rahYabDataStore.edit { it[Keys.VOICE_ENABLED] = enabled } }
     suspend fun setSpeedWarningAudioEnabled(enabled: Boolean) { context.rahYabDataStore.edit { it[Keys.SPEED_AUDIO_ENABLED] = enabled } }
     suspend fun setSpeedWarningThresholdMph(thresholdMph: Int) { context.rahYabDataStore.edit { it[Keys.SPEED_THRESHOLD_MPH] = thresholdMph.coerceIn(0, 15) } }

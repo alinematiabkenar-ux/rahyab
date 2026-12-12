@@ -44,10 +44,15 @@ class SharedNavigationStateStore {
     val _cachedWeatherAlerts = MutableStateFlow<List<WeatherAlertItem>>(emptyList())
     val _dismissedWeatherAlertIds = MutableStateFlow<Set<String>>(emptySet())
     val _displayPose = MutableStateFlow<DisplayPose?>(null); val displayPose: StateFlow<DisplayPose?> = _displayPose.asStateFlow()
+    val _phoneViewportSnapshot = MutableStateFlow<com.example.car.PhoneViewportSnapshot?>(null); val phoneViewportSnapshot: StateFlow<com.example.car.PhoneViewportSnapshot?> = _phoneViewportSnapshot.asStateFlow()
+    val _phoneCameraPolicy = MutableStateFlow<com.example.car.PhoneCameraPolicySnapshot?>(null); val phoneCameraPolicy: StateFlow<com.example.car.PhoneCameraPolicySnapshot?> = _phoneCameraPolicy.asStateFlow()
     private val poseSeqCounter = java.util.concurrent.atomic.AtomicLong(0L)
     @Volatile private var lastPosePublishElapsedMs: Long = Long.MIN_VALUE
     @Volatile private var lastPublishedPoseElapsedMs: Long = 0L
     val phonePoseIntervalTracker = PoseIntervalTracker()
+
+    fun updatePhoneViewportSnapshot(snapshot: com.example.car.PhoneViewportSnapshot?) { _phoneViewportSnapshot.value = snapshot }
+    fun updatePhoneCameraPolicy(policy: com.example.car.PhoneCameraPolicySnapshot?) { _phoneCameraPolicy.value = policy }
 
     fun publishDisplayPose(
         navState: ActiveNavigationState = _navigationState.value, gpsFix: GpsFix? = null,

@@ -473,10 +473,15 @@ object EnglishStrings : AppStrings {
     override val voiceNoSearchMatches = "No matching offline places found"
     // A1, A4: Android Auto Car Map View & Diagnostics
     override val carMapViewLabel = "Car map view"
+    override val carMapViewMatchPhone = "Same as phone"
+    override val carMapViewMatchPhoneDesc = "Match the phone's navigation view and adapt it to your car display."
     override val carMapViewClose = "Close"
     override val carMapViewNormal = "Normal"
     override val carMapViewWide = "Wide"
     override val diagSectionCarScreen = "Car screen"
+    override val diagSectionCarView = "Car view"
+    override val diagCopyCarViewButton = "Copy"
+    override val diagCarViewCopied = "Car view diagnostics copied"
     override val diagCarNotConnected = "Android Auto not connected"
     // F2, F7: Turn Focus Mode
     override val turnFocusSectionTitle = "Turn focus mode"

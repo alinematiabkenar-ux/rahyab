@@ -128,6 +128,10 @@ fun MapLibreMapContainer(
     cameraGeneration: Long = 0L,
     viewportTopInsetPx: Int = 0,
     viewportBottomInsetPx: Int = 0,
+    viewportLeftInsetPx: Int = 0,
+    viewportRightInsetPx: Int = 0,
+    turnFocusStage: com.example.navigation.TurnFocusStage = com.example.navigation.TurnFocusStage.NONE,
+    is3DView: Boolean = true,
     navVehicleBearing: Float? = null,
     onMapLongClick: (Double, Double) -> Unit,
     onRouteTapped: (Int) -> Unit,
@@ -135,6 +139,8 @@ fun MapLibreMapContainer(
     onMapTapped: () -> Unit = {},
     onMapBearingChanged: (Float) -> Unit,
     onMapViewportChanged: ((Double, Double, Double) -> Unit)? = null,
+    onPhoneViewportMeasured: ((com.example.car.PhoneViewportSnapshot) -> Unit)? = null,
+    onPhoneCameraPolicyUpdated: ((com.example.car.PhoneCameraPolicySnapshot) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -151,9 +157,16 @@ fun MapLibreMapContainer(
     val currentOnMapTapped by rememberUpdatedState(onMapTapped)
     val currentOnMapBearingChanged by rememberUpdatedState(onMapBearingChanged)
     val currentOnMapViewportChanged by rememberUpdatedState(onMapViewportChanged)
+    val currentOnPhoneViewportMeasured by rememberUpdatedState(onPhoneViewportMeasured)
+    val currentOnPhoneCameraPolicyUpdated by rememberUpdatedState(onPhoneCameraPolicyUpdated)
     val currentLaneOverlay by rememberUpdatedState(laneOverlay)
     val currentLaneHighlightEnabled by rememberUpdatedState(laneHighlightEnabled)
     val currentSnappedShapeIndex by rememberUpdatedState(snappedShapeIndex)
+    val visibilityGuardState = remember { com.example.navigation.VisibilityGuardState() }
+    var lastPhoneViewport by remember { mutableStateOf<MapViewportMetrics?>(null) }
+    var lastPhoneJunctionPivot by remember { mutableStateOf<LatLon?>(null) }
+    var lastPhoneOutgoingPoint by remember { mutableStateOf<LatLon?>(null) }
+    var lastFrameNanos by remember { mutableLongStateOf(0L) }
 
     val routeGeoJsonCache = remember { RouteGeoJsonCache(maxEntries = 24) }
 
@@ -703,7 +716,9 @@ fun MapLibreMapContainer(
             markerBearingDeg = pose.markerBearing,
             snappedShapeIndex = currentSnappedShapeIndex
         )
-        applyPuckPose(loadedStyle, pose.markerLat + shift.dLat, pose.markerLon + shift.dLon, pose.markerBearing)
+        val drawLat = pose.markerLat + shift.dLat
+        val drawLon = pose.markerLon + shift.dLon
+        applyPuckPose(loadedStyle, drawLat, drawLon, pose.markerBearing)
         if (pose.updateCamera && currentIsCameraFollowing) {
             val map = mapLibreMap ?: return shift.isAnimatingFade
             val camPos = CameraPosition.Builder()
@@ -714,6 +729,19 @@ fun MapLibreMapContainer(
                 .padding(pose.paddingArray())
                 .build()
             runCatching { map.moveCamera(CameraUpdateFactory.newCameraPosition(camPos)) }
+            val vp = lastPhoneViewport
+            if (vp != null && vp.isValid) {
+                val bounds = com.example.navigation.MarkerScreenBounds.forStyle(currentPositionMarkerStyle, vp.density)
+                com.example.navigation.VehicleVisibilityGuard.verifyLiveMapLibreProjection(
+                    map = map, renderedLat = drawLat, renderedLon = drawLon, viewport = vp,
+                    bounds = bounds, isFollowing = currentIsCameraFollowing, isCar = false, nowMs = nowMs
+                )
+                com.example.navigation.DebugProjectionVerifier.maybeVerify(
+                    map = map, vehicleLoc = LatLon(drawLat, drawLon), bearingDeg = pose.markerBearing.toDouble(),
+                    viewport = vp, isCar = false, nowMs = nowMs,
+                    junctionPivot = lastPhoneJunctionPivot, outgoingRoadPoint = lastPhoneOutgoingPoint
+                )
+            }
         }
         return shift.isAnimatingFade
     }
@@ -722,12 +750,19 @@ fun MapLibreMapContainer(
         object : Choreographer.FrameCallback {
             override fun doFrame(frameTimeNanos: Long) {
                 isFrameLoopPosted = false
+                if (lastFrameNanos > 0L) {
+                    val intervalMs = (frameTimeNanos - lastFrameNanos) / 1_000_000f
+                    com.example.car.CarViewDiagnosticsStore.recordFrameTiming(isCar = false, frameIntervalMs = intervalMs)
+                }
+                lastFrameNanos = frameTimeNanos
                 val nowMs = SystemClock.uptimeMillis()
                 val pose = syncAnimator.sample(nowMs) ?: return
                 val fadeActive = applySynchronizedPose(pose, nowMs)
                 if (!syncAnimator.isAnimationFinishedAt(nowMs) || fadeActive) {
                     isFrameLoopPosted = true
                     choreographer.postFrameCallback(this)
+                } else {
+                    lastFrameNanos = 0L
                 }
             }
         }
@@ -746,8 +781,10 @@ fun MapLibreMapContainer(
         onDispose {
             choreographer.removeFrameCallback(frameCallback)
             isFrameLoopPosted = false
+            lastFrameNanos = 0L
             syncAnimator.reset()
             laneShiftController.reset()
+            visibilityGuardState.reset()
         }
     }
 
@@ -798,11 +835,12 @@ fun MapLibreMapContainer(
         }
     }
 
-    LaunchedEffect(mapLibreMap, cameraCommand, viewportTopInsetPx, viewportBottomInsetPx) {
+    LaunchedEffect(mapLibreMap, cameraCommand, viewportTopInsetPx, viewportBottomInsetPx, viewportLeftInsetPx, viewportRightInsetPx) {
         val map = mapLibreMap ?: return@LaunchedEffect
         val cmd = cameraCommand ?: return@LaunchedEffect
         if (cmd.cancelPendingAnimation) {
             syncAnimator.pauseCameraFollow()
+            visibilityGuardState.reset()
             runCatching { map.cancelTransitions() }
             return@LaunchedEffect
         }
@@ -817,46 +855,102 @@ fun MapLibreMapContainer(
         runCatching { map.cancelTransitions() }
         lastAppliedHeadingBearing = cmd.bearing.toFloat()
 
-        val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+        val pixelRatio = mapView.pixelRatio.takeIf { it > 0f }
+            ?: context.resources.displayMetrics.density.coerceAtLeast(1f)
         val viewport = MapViewportMetrics(
             widthPx = mapView.width,
             heightPx = mapView.height,
+            insetLeftPx = viewportLeftInsetPx,
             insetTopPx = viewportTopInsetPx,
+            insetRightPx = viewportRightInsetPx,
             insetBottomPx = viewportBottomInsetPx,
-            density = density
+            density = pixelRatio
         )
+        val nowElapsedMs = SystemClock.elapsedRealtime()
+        if (viewport.isValid && viewport != lastPhoneViewport) {
+            lastPhoneViewport = viewport
+            com.example.car.CarViewDiagnosticsStore.updatePhoneViewport(
+                widthPx = viewport.widthPx, heightPx = viewport.heightPx,
+                usableWidthPx = viewport.usableWidth.toInt(), usableHeightPx = viewport.usableHeight.toInt(),
+                pixelRatio = viewport.density
+            )
+            com.example.navigation.PhoneViewportMetricsHelper.toPhoneViewportSnapshot(viewport, nowElapsedMs)?.let { snap ->
+                currentOnPhoneViewportMeasured?.invoke(snap)
+            }
+        }
         val vehicleLoc = LatLon(cmd.vehicleLat, cmd.vehicleLon)
         val desiredTarget = LatLon(cmd.lat, cmd.lon)
         val junctionPivot = if (cmd.junctionPivotLat != null && cmd.junctionPivotLon != null) {
             LatLon(cmd.junctionPivotLat, cmd.junctionPivotLon)
         } else null
+        lastPhoneJunctionPivot = junctionPivot
+        val markerBounds = com.example.navigation.MarkerScreenBounds.forStyle(currentPositionMarkerStyle, viewport.density)
 
         val finalTarget: LatLon
         val finalZoom: Double
+        val finalTilt: Double
         val finalPadding: DoubleArray
         if (cmd.isFocusCommand && viewport.isValid) {
-            val framed = NavigationViewportFraming.computeBoundedFocusFraming(
-                vehicleLoc = vehicleLoc,
-                desiredCameraTarget = desiredTarget,
-                baseZoom = cmd.zoom,
-                tiltDeg = cmd.tilt,
-                bearingDeg = cmd.bearing,
-                viewport = viewport,
-                junctionPivot = junctionPivot,
-                anchorLowerQuarter = cmd.anchorLowerQuarter
+            val activeManeuver = activeNavRoute?.maneuvers?.firstOrNull { it.index == cmd.maneuverIndex }
+            val predictive = com.example.navigation.PredictiveTurnFocusFraming.computePredictiveFocusFraming(
+                request = com.example.navigation.PredictiveTurnFocusRequest(
+                    route = activeNavRoute,
+                    maneuver = activeManeuver,
+                    vehicleLoc = vehicleLoc,
+                    snappedShapeIndex = snappedShapeIndex,
+                    speedMps = displayPose?.speedMps ?: gpsFix?.speedMps ?: 0f,
+                    bearingDeg = cmd.bearing,
+                    remainingMeters = distanceToManeuverMeters,
+                    stage = if (turnFocusStage != com.example.navigation.TurnFocusStage.NONE) turnFocusStage else com.example.navigation.TurnFocusStage.LANE_LEVEL,
+                    baseZoom = cmd.zoom,
+                    tiltDeg = cmd.tilt,
+                    animDurationMs = cmd.animationDurationMs,
+                    useEaseOut = cmd.isTransitionAnim,
+                    viewport = viewport,
+                    markerBounds = markerBounds,
+                    isFollowing = true,
+                    isCar = false,
+                    gpsAccuracyMeters = gpsFix?.accuracyMeters ?: 5f,
+                    nowMs = nowElapsedMs
+                ),
+                guardState = visibilityGuardState,
+                recordDiagnostics = true
             )
-            finalTarget = framed.cameraTarget
-            finalZoom = framed.zoom
-            finalPadding = framed.padding
+            lastPhoneOutgoingPoint = predictive.outgoingRoadPoint
+            finalTarget = predictive.guardedCamera.target
+            finalZoom = predictive.guardedCamera.zoom
+            finalTilt = predictive.guardedCamera.tilt
+            finalPadding = predictive.guardedCamera.padding
         } else if (viewport.isValid) {
-            finalTarget = desiredTarget
-            finalZoom = cmd.zoom
-            finalPadding = NavigationViewportFraming.computeSafeCameraPadding(
+            lastPhoneOutgoingPoint = null
+            val basePad = NavigationViewportFraming.computeSafeCameraPadding(
                 viewport = viewport,
                 anchorLowerThird = cmd.anchorLowerThird,
                 anchorLowerQuarter = cmd.anchorLowerQuarter
             )
+            val guarded = com.example.navigation.VehicleVisibilityGuard.evaluateAndCorrect(
+                renderedVehicleLoc = vehicleLoc,
+                desiredCameraTarget = desiredTarget,
+                desiredZoom = cmd.zoom,
+                desiredTilt = cmd.tilt,
+                bearingDeg = cmd.bearing,
+                desiredPadding = basePad,
+                viewport = viewport,
+                bounds = markerBounds,
+                isFollowing = true,
+                anchorLowerThird = cmd.anchorLowerThird,
+                anchorLowerQuarter = cmd.anchorLowerQuarter,
+                state = visibilityGuardState,
+                nowMs = nowElapsedMs,
+                isCar = false,
+                recordDiagnostics = true
+            )
+            finalTarget = guarded.target
+            finalZoom = guarded.zoom
+            finalTilt = guarded.tilt
+            finalPadding = guarded.padding
         } else {
+            lastPhoneOutgoingPoint = null
             val fallbackTop = when {
                 cmd.anchorLowerQuarter && mapView.height > 0 -> mapView.height * 0.36
                 cmd.anchorLowerThird && mapView.height > 0 -> mapView.height * 0.28
@@ -864,8 +958,35 @@ fun MapLibreMapContainer(
             }
             finalTarget = desiredTarget
             finalZoom = cmd.zoom
+            finalTilt = cmd.tilt
             finalPadding = doubleArrayOf(0.0, fallbackTop, 0.0, 0.0)
         }
+
+        val visibleFwd = if (viewport.isValid) {
+            NavigationViewportFraming.computeVisibleForwardDistanceMeters(
+                vehicleLoc, finalTarget.lat, finalTarget.lon, finalZoom, finalTilt, cmd.bearing,
+                finalPadding, viewport, route = activeNavRoute, snappedShapeIndex = snappedShapeIndex
+            )
+        } else Double.NaN
+        val anchorFrac = when {
+            cmd.anchorLowerQuarter -> 0.70
+            cmd.anchorLowerThird -> 0.64
+            else -> 0.50
+        }
+        com.example.car.CarViewDiagnosticsStore.updatePhoneCamera(
+            zoom = finalZoom, tilt = finalTilt, bearing = cmd.bearing,
+            visibleForwardMeters = visibleFwd, turnFocusStage = turnFocusStage.name,
+            laneOverlayVisible = com.example.map.LaneVisibilityPolicy.isLaneOverlayVisibleAtZoom(finalZoom, com.example.map.LaneVisibilityPolicy.DEFAULT_MIN_ZOOM),
+            laneEffectiveMinZoom = com.example.map.LaneVisibilityPolicy.DEFAULT_MIN_ZOOM
+        )
+        currentOnPhoneCameraPolicyUpdated?.invoke(
+            com.example.car.PhoneCameraPolicySnapshot(
+                zoom = finalZoom, tilt = finalTilt, bearing = cmd.bearing,
+                isHeadingUp = isHeadingUpMode, is3DView = is3DView, isNavigating = activeNavRoute != null,
+                turnFocusActive = cmd.isFocusCommand, turnFocusStage = turnFocusStage,
+                anchorFraction = anchorFrac, visibleForwardMeters = visibleFwd, timestampMs = nowElapsedMs
+            )
+        )
 
         val currentCam = map.cameraPosition
         val snapFar = cmd.isRecenterOrSnap && currentCam.target != null &&
@@ -882,7 +1003,7 @@ fun MapLibreMapContainer(
             camLat = finalTarget.lat,
             camLon = finalTarget.lon,
             camZoom = finalZoom,
-            camTilt = cmd.tilt,
+            camTilt = finalTilt,
             camBearing = cmd.bearing,
             padding = finalPadding,
             durationMs = if (snapFar) 0 else cmd.animationDurationMs,

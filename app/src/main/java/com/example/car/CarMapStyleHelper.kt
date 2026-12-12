@@ -55,7 +55,8 @@ internal object CarMapStyleHelper {
         isNightMode: Boolean = false,
         laneLayersReady: Boolean = true,
         currentZoom: Double = 0.0,
-        positionMarkerStyle: String = "arrow"
+        positionMarkerStyle: String = "arrow",
+        laneMinZoom: Double = com.example.map.LaneDisplayShiftController.MIN_VISIBLE_ZOOM
     ): com.example.map.LaneOverlayData? {
         if (style == null || !style.isFullyLoaded) return null
         val hub = app.navigationHub
@@ -167,7 +168,7 @@ internal object CarMapStyleHelper {
                 val bearing = pose?.bearingDeg ?: if (nav.isNavigating) nav.snappedBearing else hub.userHeadingDegrees.value
                 if (displayLoc != null) {
                     val activeOverlay = if (nav.isNavigating && laneHighlightEnabled) laneOverlay else null
-                    val shifted = if (activeOverlay != null && nav.route != null && currentZoom >= com.example.map.LaneDisplayShiftController.MIN_VISIBLE_ZOOM) {
+                    val shifted = if (activeOverlay != null && nav.route != null && currentZoom >= laneMinZoom) {
                         val proj = com.example.map.LaneDisplayShiftController.projectOnRouteLocal(nav.route, displayLoc, nav.snappedShapeIndex, activeOverlay)
                         val offset = com.example.map.LaneDisplayShiftController.computeOverlayLateralOffsetMeters(activeOverlay, proj?.progressMeters ?: nav.snappedRouteProgressMeters)
                         com.example.map.LaneDisplayShiftController.shiftPointPerpendicular(displayLoc, proj?.routeBearingDeg ?: bearing.toDouble(), activeOverlay.origin ?: displayLoc, offset)
@@ -185,7 +186,7 @@ internal object CarMapStyleHelper {
                     travelMode = nav.effectiveTravelMode,
                     focusManeuverIndex = focusIdx,
                     laneOverlay = activeOverlay,
-                    isLaneOverlayVisible = currentZoom >= com.example.map.LaneDisplayShiftController.MIN_VISIBLE_ZOOM,
+                    isLaneOverlayVisible = currentZoom >= laneMinZoom,
                     markerRouteProgressMeters = nav.snappedRouteProgressMeters
                 )
             } else {

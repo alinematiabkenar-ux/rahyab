@@ -103,7 +103,9 @@ data class UserSettings(
     val minimalAlertsSavedSnapshot: String = "",
     val autoDeclutterDriveScreen: Boolean = true,
     // VOICE (V8/V9): Offline built-in neural voice & language override settings
-    val voiceConfig: VoicePreferencesConfig = VoicePreferencesConfig()
+    val voiceConfig: VoicePreferencesConfig = VoicePreferencesConfig(),
+    // CARVIEW (V5B): Persisted last valid normalized phone viewport for headless Android Auto
+    val lastValidPhoneViewport: com.example.car.PhoneViewportSnapshot? = null
 ) {
     /**
      * Effective pack host base URL: uses explicit custom Base URL if entered,
@@ -123,10 +125,17 @@ data class UserSettings(
         }
 
     /**
-     * T1: Effective requested map type for the car screen (follows phone when switch is ON).
+     * T1 / V5: Effective requested map type for the car screen (follows phone when MATCH_PHONE or follow switch is ON,
+     * preserving stored independent carMapDisplayMode when turned off).
      */
     val effectiveCarMapDisplayMode: MapDisplayMode
-        get() = if (carFollowsPhoneMapDisplayMode) mapDisplayMode else carMapDisplayMode
+        get() = if (carMapView == CarMapView.MATCH_PHONE || carFollowsPhoneMapDisplayMode) mapDisplayMode else carMapDisplayMode
+
+    /**
+     * V5: Effective map details for the car screen (follows phone details during MATCH_PHONE without overwriting carMapDetails).
+     */
+    val effectiveCarMapDetails: MapDetailsState
+        get() = if (carMapView == CarMapView.MATCH_PHONE) mapDetails else carMapDetails
 
     companion object {
         const val DEFAULT_GITHUB_OWNER = "alinematiabkenar-ux"

@@ -74,27 +74,42 @@ fun TurnFocusSettingsSection(
                 )
             }
 
-            // A1: Android Auto car map zoom view
+            // A1 / V5: Android Auto car map zoom view (Same as phone / Close / Normal / Wide)
             Text(strings.carMapViewLabel, style = MaterialTheme.typography.labelLarge)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val carViews = listOf(
-                    CarMapView.CLOSE to strings.carMapViewClose,
+            val carViewRows = listOf(
+                listOf(
+                    CarMapView.MATCH_PHONE to strings.carMapViewMatchPhone,
+                    CarMapView.CLOSE to strings.carMapViewClose
+                ),
+                listOf(
                     CarMapView.NORMAL to strings.carMapViewNormal,
                     CarMapView.WIDE to strings.carMapViewWide
                 )
-                carViews.forEach { (view, label) ->
-                    FilterChip(
-                        selected = settings.carMapView == view,
-                        onClick = { viewModel.setCarMapView(view) },
-                        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("car_map_view_${view.code}_chip")
-                    )
+            )
+            carViewRows.forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    rowItems.forEach { (view, label) ->
+                        FilterChip(
+                            selected = settings.carMapView == view,
+                            onClick = { viewModel.setCarMapView(view) },
+                            label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("car_map_view_${view.code}_chip")
+                        )
+                    }
                 }
+            }
+            if (settings.carMapView == CarMapView.MATCH_PHONE) {
+                Text(
+                    text = strings.carMapViewMatchPhoneDesc,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             HorizontalDivider()

@@ -522,10 +522,15 @@ interface AppStrings {
     val voiceNoSearchMatches: String
     // A1, A4: Android Auto Car Map View & Diagnostics
     val carMapViewLabel: String
+    val carMapViewMatchPhone: String
+    val carMapViewMatchPhoneDesc: String
     val carMapViewClose: String
     val carMapViewNormal: String
     val carMapViewWide: String
     val diagSectionCarScreen: String
+    val diagSectionCarView: String
+    val diagCopyCarViewButton: String
+    val diagCarViewCopied: String
     val diagCarNotConnected: String
     // F2, F7: Turn Focus Mode
     val turnFocusSectionTitle: String

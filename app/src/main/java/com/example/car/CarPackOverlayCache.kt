@@ -18,7 +18,9 @@ import kotlinx.coroutines.withContext
  */
 data class CarPackOverlayState(
     val hasPacks: Boolean = true,
-    val noPackMsg: String? = null
+    val noPackMsg: String? = null,
+    val installedPmtiles: List<Pair<String, java.io.File>> = emptyList(),
+    val pmtilesLoaded: Boolean = false
 )
 
 data class CarPackOverlayKey(
@@ -62,14 +64,20 @@ class CarPackOverlayCache(
     companion object {
         fun forPackManager(packManager: StatePackManager): CarPackOverlayCache =
             CarPackOverlayCache { language, devOnline ->
-                val hasPacks = packManager.getInstalledPmtilesFiles().isNotEmpty() || devOnline
+                val pmtiles = packManager.getInstalledPmtilesFiles()
+                val hasPacks = pmtiles.isNotEmpty() || devOnline
                 val msg = if (!hasPacks) {
                     LocalPackHealthHelper.describeMissingMapMessage(packManager, language)
                         ?: stringsFor(language).carNoOfflineMapMessage
                 } else {
                     null
                 }
-                CarPackOverlayState(hasPacks = hasPacks, noPackMsg = msg)
+                CarPackOverlayState(
+                    hasPacks = hasPacks,
+                    noPackMsg = msg,
+                    installedPmtiles = pmtiles,
+                    pmtilesLoaded = true
+                )
             }
     }
 }

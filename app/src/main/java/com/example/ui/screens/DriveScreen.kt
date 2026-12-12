@@ -28,7 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -114,8 +114,8 @@ fun DriveScreen(
     var showCloudStatusDialog by remember { mutableStateOf(false) }
     var mapCameraBearingDegrees by remember { mutableFloatStateOf(0f) }
     var compassCalibDismissed by remember { mutableStateOf(false) }
-    var topOverlayBottomPx by remember { mutableIntStateOf(0) }
-    var bottomNavBarHeightPx by remember { mutableIntStateOf(0) }
+    var topOverlayBottomPx by remember { mutableIntStateOf(0) }; var mapTopInWindowPx by remember { mutableIntStateOf(0) }
+    var bottomNavBarHeightPx by remember { mutableIntStateOf(0) }; var mapBottomInWindowPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
 
     val onStartVoiceCommand = rememberVoiceCommandTrigger(viewModel)
@@ -197,8 +197,9 @@ fun DriveScreen(
             isGpsPoor = !navState.isSimulatingDrive && (navState.isGpsSignalLost || (gpsFix?.accuracyMeters ?: 0f) > 35f || gpsFix == null),
             cameraCommand = cameraCmd,
             cameraGeneration = cameraGeneration,
-            viewportTopInsetPx = if (navState.isNavigating) topOverlayBottomPx else 0,
-            viewportBottomInsetPx = if (navState.isNavigating) bottomNavBarHeightPx + with(density) { 24.dp.roundToPx() } else 0,
+            viewportTopInsetPx = (topOverlayBottomPx - mapTopInWindowPx).coerceAtLeast(0),
+            viewportBottomInsetPx = if (navState.isNavigating) bottomNavBarHeightPx + with(density) { 24.dp.roundToPx() } else with(density) { 16.dp.roundToPx() },
+            turnFocusStage = navState.turnFocusStage, is3DView = settings.is3DView,
             navVehicleBearing = if (navState.isNavigating) navState.snappedBearing else null,
             onMapLongClick = { lat, lon -> viewModel.dropPinOnMap(lat, lon) },
             onRouteTapped = { idx -> viewModel.selectCandidateRoute(idx) },
@@ -206,7 +207,8 @@ fun DriveScreen(
             onMapTapped = { declutter.onMapTapReveal() },
             onMapBearingChanged = { bearing -> mapCameraBearingDegrees = bearing },
             onMapViewportChanged = { lat, lon, zoom -> viewModel.onMapViewportChanged(lat, lon, zoom) },
-            modifier = Modifier.fillMaxSize()
+            onPhoneViewportMeasured = { viewModel.onPhoneViewportMeasured(it) }, onPhoneCameraPolicyUpdated = { viewModel.onPhoneCameraPolicyUpdated(it) },
+            modifier = Modifier.fillMaxSize().onGloballyPositioned { mapTopInWindowPx = it.positionInWindow().y.toInt(); mapBottomInWindowPx = mapTopInWindowPx + it.size.height }
         )
 
         // 2. Top Overlay: Active Turn-by-Turn HUD OR Floating Search & Status Bar
@@ -255,7 +257,7 @@ fun DriveScreen(
             onSearchGoogleMapsOnline = { viewModel.searchGoogleMapsLive(searchQuery) }, onOpenMapLayers = { viewModel.openMapModesSheet() },
             modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 10.dp)
-                .onGloballyPositioned { topOverlayBottomPx = (it.positionInRoot().y + it.size.height).toInt() }
+                .onGloballyPositioned { topOverlayBottomPx = (it.positionInWindow().y + it.size.height).toInt() }
         )
 
         // 3. Left / Start side: Speed Limit & Live Speedometer Cluster + S1 Simulator Speed Buttons

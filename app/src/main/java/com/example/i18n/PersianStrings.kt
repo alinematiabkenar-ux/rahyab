@@ -473,10 +473,15 @@ object PersianStrings : AppStrings {
     override val voiceNoSearchMatches = "مکان مطابقی به‌صورت آفلاین پیدا نشد"
     // A1, A4: Android Auto Car Map View & Diagnostics
     override val carMapViewLabel = "نمای نقشه خودرو"
+    override val carMapViewMatchPhone = "مثل گوشی"
+    override val carMapViewMatchPhoneDesc = "نمای مسیریابی گوشی را با ابعاد نمایشگر خودرو هماهنگ می‌کند."
     override val carMapViewClose = "نزدیک"
     override val carMapViewNormal = "عادی"
     override val carMapViewWide = "باز"
     override val diagSectionCarScreen = "صفحه خودرو"
+    override val diagSectionCarView = "نمایش نقشه خودرو"
+    override val diagCopyCarViewButton = "کپی"
+    override val diagCarViewCopied = "اطلاعات نمایش نقشه خودرو کپی شد"
     override val diagCarNotConnected = "اندروید اتو متصل نیست"
     // F2, F7: Turn Focus Mode
     override val turnFocusSectionTitle = "حالت تمرکز روی پیچ"

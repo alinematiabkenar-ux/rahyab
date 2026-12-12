@@ -67,8 +67,9 @@ class CarMapSurfaceRenderer(
     private var surfaceWidth: Int = 0
     private var surfaceHeight: Int = 0
     private var surfacePixelRatio: Float = 1f
-    private var visibleArea: Rect = Rect()
-    private var stableArea: Rect = Rect()
+    private val viewportTracker = CarViewportTracker()
+    private var lastFrameNanos: Long = 0L
+    private var lastAppliedLaneMinZoom: Float = com.example.map.LaneVisibilityPolicy.DEFAULT_MIN_ZOOM
     private var isDarkMode: Boolean = carContext.isDarkMode
     private var currentSettings: UserSettings = UserSettings()
     private val carModeHelper = CarMapModeHelper()
@@ -79,6 +80,11 @@ class CarMapSurfaceRenderer(
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             isFrameLoopPosted = false
+            if (lastFrameNanos > 0L) {
+                val intervalMs = (frameTimeNanos - lastFrameNanos) / 1_000_000f
+                CarViewDiagnosticsStore.recordFrameTiming(isCar = true, frameIntervalMs = intervalMs)
+            }
+            lastFrameNanos = frameTimeNanos
             val nowMs = SystemClock.uptimeMillis()
             val pose = poseFollower.syncAnimator.sample(nowMs) ?: return
             val fadeActive = poseFollower.applySynchronizedPose(
@@ -88,6 +94,8 @@ class CarMapSurfaceRenderer(
             if (!poseFollower.syncAnimator.isAnimationFinishedAt(nowMs) || fadeActive) {
                 isFrameLoopPosted = true
                 choreographer?.postFrameCallback(this)
+            } else {
+                lastFrameNanos = 0L
             }
         }
     }
@@ -133,7 +141,13 @@ class CarMapSurfaceRenderer(
             tearDownSurface()
             app.ensureMapLibreInitialized()
             surfaceWidth = w; surfaceHeight = h
-            visibleArea = Rect(0, 0, w, h); stableArea = Rect(0, 0, w, h)
+            surfacePixelRatio = maxOf(1.0f, surfaceContainer.dpi.toFloat() / 160f)
+            viewportTracker.onSurfaceAvailable(w, h, surfacePixelRatio)
+            viewportTracker.updateOverlayContext(
+                isNavigating = app.navigationHub.navigationState.value.isNavigating,
+                isRtlLayout = currentSettings.language == com.example.i18n.AppLanguage.PERSIAN
+            )
+            publishCarViewportDiagnostics()
             choreographer = Choreographer.getInstance()
 
             val dm = carContext.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
@@ -142,7 +156,6 @@ class CarMapSurfaceRenderer(
 
             val pres = Presentation(carContext, vd.display)
             val root = FrameLayout(carContext)
-            surfacePixelRatio = maxOf(1.0f, surfaceContainer.dpi.toFloat() / 160f)
             CarScreenDiagnosticsStore.onSurfaceAvailable(w, h, dpi, surfacePixelRatio)
             val mapOptions = MapLibreMapOptions.createFromAttributes(pres.context).textureMode(true).pixelRatio(surfacePixelRatio)
             val mv = MapView(pres.context, mapOptions).apply { onCreate(null); onStart(); onResume() }
@@ -162,9 +175,10 @@ class CarMapSurfaceRenderer(
                 map.cameraPosition = CameraPosition.Builder().target(LatLng(ref.lat, ref.lon)).zoom(14.5).build()
                 map.addOnCameraMoveListener {
                     val z = map.cameraPosition.zoom
-                    val zVis = z >= com.example.map.LaneDisplayShiftController.MIN_VISIBLE_ZOOM
+                    val laneMin = poseFollower.effectiveLaneMinZoom.toDouble()
+                    val zVis = z >= laneMin
                     if (zVis != lastOverlayZoomVisible) { lastOverlayZoomVisible = zVis; updatePositionAndRoutes(updatePuck = false) }
-                    if (poseFollower.laneShiftController.onZoomObserved(z, activeLaneOverlay != null) && poseFollower.syncAnimator.hasPose()) {
+                    if (poseFollower.laneShiftController.onZoomObserved(z, activeLaneOverlay != null, laneMin) && poseFollower.syncAnimator.hasPose()) {
                         ensureFrameLoopRunning()
                     }
                 }
@@ -176,18 +190,20 @@ class CarMapSurfaceRenderer(
 
     override fun onVisibleAreaChanged(visibleArea: Rect) {
         mainHandler.post {
-            this.visibleArea = Rect(visibleArea)
-            CarScreenDiagnosticsStore.onVisibleAreaChanged(this.visibleArea)
-            speedOverlay?.updateVisibleArea(this.visibleArea)
-            if (poseFollower.isFollowing) applyLatestPose(forceImmediate = true)
+            val changed = viewportTracker.onVisibleAreaChanged(IntRectBounds(visibleArea.left, visibleArea.top, visibleArea.right, visibleArea.bottom))
+            CarScreenDiagnosticsStore.onVisibleAreaChanged(Rect(visibleArea))
+            speedOverlay?.updateVisibleArea(Rect(visibleArea))
+            publishCarViewportDiagnostics()
+            if (changed && poseFollower.isFollowing) applyLatestPose(forceImmediate = true)
         }
     }
 
     override fun onStableAreaChanged(stableArea: Rect) {
         mainHandler.post {
-            this.stableArea = Rect(stableArea)
-            CarScreenDiagnosticsStore.onStableAreaChanged(this.stableArea)
-            if (poseFollower.isFollowing) applyLatestPose(forceImmediate = true)
+            val changed = viewportTracker.onStableAreaChanged(IntRectBounds(stableArea.left, stableArea.top, stableArea.right, stableArea.bottom))
+            CarScreenDiagnosticsStore.onStableAreaChanged(Rect(stableArea))
+            publishCarViewportDiagnostics()
+            if (changed && poseFollower.isFollowing) applyLatestPose(forceImmediate = true)
         }
     }
 
@@ -244,8 +260,11 @@ class CarMapSurfaceRenderer(
         s.launch {
             app.preferencesRepository.settingsFlow.collectLatest { settings ->
                 val cameraChanged = settings.carMapView != currentSettings.carMapView || settings.is3DView != currentSettings.is3DView
-                currentSettings = settings; reloadMapStyleIfNeeded(force = false)
-                com.example.map.MapDetailsLayerController.applyVisibilityToStyle(loadedStyle, lastCarEffectiveMode, settings.carMapDetails, isMapTilted = false)
+                currentSettings = settings
+                viewportTracker.updateOverlayContext(isRtlLayout = settings.language == com.example.i18n.AppLanguage.PERSIAN)
+                reloadMapStyleIfNeeded(force = false)
+                com.example.map.MapDetailsLayerController.applyVisibilityToStyle(loadedStyle, lastCarEffectiveMode, settings.effectiveCarMapDetails, isMapTilted = false)
+                syncLaneLayerMinZoom()
                 updatePositionAndRoutes(updatePuck = false); updateExtraLayers(); refreshSpeedOverlay()
                 if (cameraChanged && poseFollower.isFollowing) applyLatestPose(forceImmediate = true)
             }
@@ -254,12 +273,24 @@ class CarMapSurfaceRenderer(
             combine(app.packManager.packsChangedTick, app.imageryPackManager.imageryChangedTick, app.preferencesRepository.settingsFlow) { p, i, set ->
                 CarPackOverlayKey(p, i, set.language, set.devOnlineOregonMode)
             }.distinctUntilChanged().collectLatest { key ->
-                if (packOverlayCache.refreshIfNeeded(key)) refreshSpeedOverlay()
+                if (packOverlayCache.refreshIfNeeded(key)) {
+                    reloadMapStyleIfNeeded(force = false)
+                    refreshSpeedOverlay()
+                }
             }
         }
         s.launch {
             combine(app.packManager.packsChangedTick, app.imageryPackManager.imageryChangedTick) { a, b -> a to b }
                 .collectLatest { reloadMapStyleIfNeeded(force = true) }
+        }
+        s.launch {
+            combine(hub.stateStore.phoneViewportSnapshot, hub.stateStore.isHeadingUpMode) { vp, hu -> vp to hu }
+                .distinctUntilChanged().collectLatest {
+                    if (currentSettings.carMapView == CarMapView.MATCH_PHONE) {
+                        syncLaneLayerMinZoom()
+                        if (poseFollower.isFollowing) applyLatestPose(forceImmediate = true)
+                    }
+                }
         }
         // S6/B3: Car camera & puck follow ONLY shared `displayPose`; heading-only poses skip speed overlay refresh.
         s.launch {
@@ -280,10 +311,12 @@ class CarMapSurfaceRenderer(
         // S6: Navigation state updates routes, lanes, overlay, and triggers 1 camera refresh on route/reroute/focus transitions.
         s.launch {
             hub.navigationState.collectLatest { nav ->
+                val vpChanged = viewportTracker.updateOverlayContext(isNavigating = nav.isNavigating)
+                if (vpChanged) publishCarViewportDiagnostics()
                 val needsOneCameraUpdate = poseFollower.onNavigationStateChanged(nav, mapLibreMap)
                 updatePositionAndRoutes(updatePuck = false)
                 refreshSpeedOverlay()
-                if (needsOneCameraUpdate && poseFollower.isFollowing && !nav.isRerouting) {
+                if ((needsOneCameraUpdate || vpChanged) && poseFollower.isFollowing && !nav.isRerouting) {
                     applyLatestPose(forceImmediate = true)
                 }
             }
@@ -292,26 +325,62 @@ class CarMapSurfaceRenderer(
         s.launch { combine(hub.visibleCameras, hub.visibleTrafficLights, hub.visibleSpeedBumps, hub.visibleStopSigns) { _, _, _, _ -> Unit }.collectLatest { updateExtraLayers() } }
     }
 
+    private fun publishCarViewportDiagnostics() {
+        val res = viewportTracker.currentResolution()
+        CarViewDiagnosticsStore.updateCarViewport(
+            widthPx = res.viewport.widthPx, heightPx = res.viewport.heightPx,
+            usableWidthPx = res.viewport.usableWidth.toInt(), usableHeightPx = res.viewport.usableHeight.toInt(),
+            pixelRatio = res.viewport.density, stableArea = res.stableSummary,
+            visibleArea = res.visibleSummary, fallbackSource = res.fallbackSource
+        )
+    }
+
+    private fun syncLaneLayerMinZoom() {
+        val res = viewportTracker.currentResolution()
+        val phoneVp = CarMatchPhoneCameraPolicy.resolvePhoneViewport(
+            app.navigationHub.stateStore.phoneViewportSnapshot.value,
+            currentSettings.lastValidPhoneViewport
+        )
+        val nextMin = com.example.map.LaneVisibilityPolicy.computeEffectiveMinZoom(
+            isCar = true, carMapView = currentSettings.carMapView,
+            carUsableHeightDp = res.viewport.usableHeightDp, phoneUsableHeightDp = phoneVp.usableHeightDp
+        )
+        if (kotlin.math.abs(nextMin - lastAppliedLaneMinZoom) > 0.01f || loadedStyle != null) {
+            lastAppliedLaneMinZoom = nextMin
+            com.example.map.LaneVisibilityPolicy.applyEffectiveMinZoomToStyle(loadedStyle, nextMin)
+        }
+    }
+
     private fun applyLatestPose(forceImmediate: Boolean) {
         val pose = app.navigationHub.stateStore.displayPose.value ?: return
         applyDisplayPose(pose, forceImmediate)
     }
 
     private fun applyDisplayPose(pose: DisplayPose, forceImmediate: Boolean) {
-        val area = if (stableArea.width() > 0 && stableArea.height() > 0) stableArea else visibleArea
+        val res = viewportTracker.currentResolution()
+        val area = Rect(
+            res.viewport.usableLeft.toInt(), res.viewport.usableTop.toInt(),
+            res.viewport.usableRight.toInt(), res.viewport.usableBottom.toInt()
+        )
+        val hubStore = app.navigationHub.stateStore
         val accepted = poseFollower.onDisplayPose(
             pose = pose, nav = app.navigationHub.navigationState.value, settings = currentSettings,
             map = mapLibreMap, surfaceWidth = surfaceWidth, surfaceHeight = surfaceHeight,
             area = area, surfacePixelRatio = surfacePixelRatio,
-            simMultiplier = app.navigationHub.stateStore.simulationSpeedMultiplier.value, force = forceImmediate
+            simMultiplier = hubStore.simulationSpeedMultiplier.value, force = forceImmediate,
+            explicitViewport = res.viewport, livePhoneViewport = hubStore.phoneViewportSnapshot.value,
+            livePhonePolicy = hubStore.phoneCameraPolicy.value, isHeadingUpMode = hubStore.isHeadingUpMode.value
         )
+        syncLaneLayerMinZoom()
         if (accepted) ensureFrameLoopRunning()
     }
 
     private fun reloadMapStyleIfNeeded(force: Boolean, explicitCenter: LatLon? = null) {
         val map = mapLibreMap ?: return
         val center = explicitCenter ?: map.cameraPosition.target?.let { LatLon(it.latitude, it.longitude) } ?: app.navigationHub.getCurrentReferenceLocation()
-        val pmtiles = app.packManager.getInstalledPmtilesFiles(); val imagery = app.imageryPackManager.installedImageryPacks.value
+        val cachedPacks = packOverlayCache.current
+        val pmtiles = if (cachedPacks.pmtilesLoaded) cachedPacks.installedPmtiles else app.packManager.getInstalledPmtilesFiles()
+        val imagery = app.imageryPackManager.installedImageryPacks.value
         val resolved = carModeHelper.evaluate(currentSettings, center.lat, center.lon, imagery)
         lastCarEffectiveMode = resolved.effectiveMode
         carModeHelper.maybeShowToast(carContext, resolved, currentSettings.language)
@@ -324,7 +393,8 @@ class CarMapSurfaceRenderer(
         map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
             laneLayersReady = CarMapStyleHelper.registerAllCarStyleImages(carContext, style, isDarkMode)
             loadedStyle = style
-            com.example.map.MapDetailsLayerController.applyVisibilityToStyle(style, resolved.effectiveMode, currentSettings.carMapDetails, isMapTilted = false)
+            syncLaneLayerMinZoom()
+            com.example.map.MapDetailsLayerController.applyVisibilityToStyle(style, resolved.effectiveMode, currentSettings.effectiveCarMapDetails, isMapTilted = false)
             com.example.map.MapDisplayDiagnosticsStore.recordCarReload(resolved.effectiveMode)
             updatePositionAndRoutes(updatePuck = true); updateExtraLayers(); applyLatestPose(forceImmediate = true); ensureFrameLoopRunning()
         }
@@ -334,7 +404,8 @@ class CarMapSurfaceRenderer(
         activeLaneOverlay = CarMapStyleHelper.updatePositionAndRoutes(
             app, loadedStyle, currentSettings.laneHighlightOnMapEnabled, currentSettings.laneHighlightColor.hex,
             updatePuck = updatePuck, isNightMode = isDarkMode, laneLayersReady = laneLayersReady,
-            currentZoom = mapLibreMap?.cameraPosition?.zoom ?: 0.0, positionMarkerStyle = currentSettings.positionMarkerStyle
+            currentZoom = mapLibreMap?.cameraPosition?.zoom ?: 0.0, positionMarkerStyle = currentSettings.positionMarkerStyle,
+            laneMinZoom = poseFollower.effectiveLaneMinZoom.toDouble()
         )
     }
 
@@ -358,7 +429,8 @@ class CarMapSurfaceRenderer(
     private fun tearDownSurface() {
         mainHandler.removeCallbacks(autoRecenterRunnable)
         choreographer?.removeFrameCallback(frameCallback)
-        choreographer = null; isFrameLoopPosted = false; poseFollower.reset(); packOverlayCache.reset(); activeLaneOverlay = null
+        choreographer = null; isFrameLoopPosted = false; lastFrameNanos = 0L; poseFollower.reset(); viewportTracker.reset(); packOverlayCache.reset(); activeLaneOverlay = null
+        CarViewDiagnosticsStore.onCarDisconnected()
         scope?.cancel(); scope = null; loadedStyle = null; mapLibreMap = null; carModeHelper.reset(); speedOverlay = null
         runCatching { mapView?.onPause(); mapView?.onStop(); mapView?.onDestroy() }; mapView = null
         runCatching { presentation?.dismiss() }; presentation = null; runCatching { virtualDisplay?.release() }; virtualDisplay = null

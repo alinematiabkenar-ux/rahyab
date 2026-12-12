@@ -16,6 +16,7 @@ import kotlin.math.abs
  * so the default profile zooms out by -0.8 levels to show surrounding streets.
  */
 enum class CarMapView(val code: String, val zoomOffset: Double) {
+    MATCH_PHONE("match_phone", 0.0),
     CLOSE("close", 0.0),
     NORMAL("normal", -0.8),
     WIDE("wide", -1.5);
@@ -39,7 +40,8 @@ data class CarCameraSnapshot(
     val tilt: Double,
     val bearing: Double,
     val routeId: String?,
-    val maneuverIndex: Int
+    val maneuverIndex: Int,
+    val viewport: com.example.navigation.MapViewportMetrics? = null
 )
 
 data class CarFocusCameraUpdate(
@@ -47,7 +49,10 @@ data class CarFocusCameraUpdate(
     val zoom: Double,
     val tilt: Double,
     val bearing: Double,
-    val animMs: Int
+    val animMs: Int,
+    val padding: DoubleArray? = null,
+    val junctionPivot: LatLon? = null,
+    val outgoingRoadPoint: LatLon? = null
 )
 
 object CarCameraProfile {
@@ -93,6 +98,7 @@ object CarCameraProfile {
         val zoom = (basePhoneZoom + carMapView.zoomOffset).coerceIn(11.5, 19.0)
         val tilt = when {
             !is3DView -> CAR_TILT_2D
+            carMapView == CarMapView.MATCH_PHONE -> if (isNavigating) CarMatchPhoneCameraPolicy.PHONE_TILT_3D_NAV else CarMatchPhoneCameraPolicy.PHONE_TILT_3D_FREE_DRIVE
             isNavigating -> CAR_TILT_NAVIGATING
             else -> CAR_TILT_FREE_DRIVE
         }
@@ -124,9 +130,12 @@ object CarCameraProfile {
         bearing: Double,
         speedMps: Float,
         routeId: String?,
-        maneuverIndex: Int
+        maneuverIndex: Int,
+        currentViewport: com.example.navigation.MapViewportMetrics? = null,
+        markerCurrentlySafe: Boolean = true
     ): Boolean {
-        if (previous == null || speedMps >= 0.5f) return false
+        if (previous == null || speedMps >= 0.5f || !markerCurrentlySafe) return false
+        if (currentViewport != null && previous.viewport != null && previous.viewport != currentViewport) return false
         return previous.routeId == routeId &&
             previous.maneuverIndex == maneuverIndex &&
             abs(previous.zoom - targetZoom) < 0.05 &&
@@ -183,7 +192,8 @@ object CarCameraProfile {
 
     /**
      * Computes Android Auto Turn Focus camera framing bounded to the unobstructed car surface so
-     * the entire vehicle marker stays visible while framing the upcoming turn/exit and outgoing road.
+     * the entire vehicle marker stays visible across the full predicted trajectory while framing
+     * the upcoming turn/exit and outgoing road.
      */
     fun computeFocusCameraUpdate(
         nav: ActiveNavigationState,
@@ -192,23 +202,22 @@ object CarCameraProfile {
         is3DView: Boolean,
         enteringFocus: Boolean,
         tightening: Boolean,
-        viewport: com.example.navigation.MapViewportMetrics? = null
+        viewport: com.example.navigation.MapViewportMetrics? = null,
+        carMapView: CarMapView = CarMapView.NORMAL,
+        speedMps: Float = nav.currentSpeedMps,
+        simMultiplier: Int = 1,
+        markerStyle: String = "arrow",
+        guardState: com.example.navigation.VisibilityGuardState = com.example.navigation.VisibilityGuardState(),
+        nowMs: Long = 0L
     ): CarFocusCameraUpdate {
         val effectiveStage = if (nav.turnFocusStage != TurnFocusStage.NONE) {
             nav.turnFocusStage
         } else {
             TurnFocusStage.LANE_LEVEL
         }
-        val desiredTarget = TurnFocusStageHelper.computeApproachCameraTarget(
-            route = nav.route,
-            maneuver = nav.displayedManeuver,
-            vehicleLoc = loc,
-            remainingMeters = nav.displayedManeuverDistanceMeters,
-            stage = effectiveStage
-        )
         val carTarget = computeCarCameraTarget(
             basePhoneZoom = TurnFocusPlanner.FOCUS_ZOOM_CITY,
-            carMapView = CarMapView.NORMAL,
+            carMapView = carMapView,
             isNavigating = true,
             is3DView = is3DView,
             focusCameraActive = true,
@@ -217,26 +226,6 @@ object CarCameraProfile {
             focusTargetZoom = nav.turnFocusTargetZoom,
             focusStage = effectiveStage
         )
-        val pivot = nav.route?.let { r ->
-            nav.displayedManeuver?.let { m ->
-                r.shape.getOrNull(m.beginShapeIndex.coerceIn(0, r.shape.lastIndex.coerceAtLeast(0)))
-            }
-        }
-        val (boundedTarget, boundedZoom) = if (viewport != null && viewport.isValid) {
-            val framed = com.example.navigation.NavigationViewportFraming.computeBoundedFocusFraming(
-                vehicleLoc = loc,
-                desiredCameraTarget = desiredTarget,
-                baseZoom = carTarget.zoom,
-                tiltDeg = carTarget.tilt,
-                bearingDeg = bearing.toDouble(),
-                viewport = viewport,
-                junctionPivot = pivot,
-                anchorLowerQuarter = true
-            )
-            framed.cameraTarget to framed.zoom
-        } else {
-            desiredTarget to carTarget.zoom
-        }
         val animMs = resolveCarCameraAnimMs(
             enteringFocus = enteringFocus,
             tighteningToLaneLevel = tightening,
@@ -244,9 +233,53 @@ object CarCameraProfile {
             focusEnterAnimMs = nav.turnFocusEnterAnimMs,
             defaultFollowAnimMs = 350
         )
+        if (viewport != null && viewport.isValid) {
+            val bounds = com.example.navigation.MarkerScreenBounds.forStyle(markerStyle, viewport.density)
+            val predictive = com.example.navigation.PredictiveTurnFocusFraming.computePredictiveFocusFraming(
+                request = com.example.navigation.PredictiveTurnFocusRequest(
+                    route = nav.route,
+                    maneuver = nav.displayedManeuver,
+                    vehicleLoc = loc,
+                    snappedShapeIndex = nav.snappedShapeIndex,
+                    speedMps = speedMps,
+                    bearingDeg = bearing.toDouble(),
+                    remainingMeters = nav.displayedManeuverDistanceMeters,
+                    stage = effectiveStage,
+                    baseZoom = carTarget.zoom,
+                    tiltDeg = carTarget.tilt,
+                    animDurationMs = animMs,
+                    useEaseOut = enteringFocus || tightening,
+                    viewport = viewport,
+                    markerBounds = bounds,
+                    isFollowing = true,
+                    isCar = true,
+                    simulationSpeedMultiplier = simMultiplier,
+                    nowMs = nowMs
+                ),
+                guardState = guardState,
+                recordDiagnostics = true
+            )
+            return CarFocusCameraUpdate(
+                target = predictive.guardedCamera.target,
+                zoom = predictive.guardedCamera.zoom,
+                tilt = predictive.guardedCamera.tilt,
+                bearing = bearing.toDouble(),
+                animMs = animMs,
+                padding = predictive.guardedCamera.padding,
+                junctionPivot = predictive.junctionPivot,
+                outgoingRoadPoint = predictive.outgoingRoadPoint
+            )
+        }
+        val desiredTarget = TurnFocusStageHelper.computeApproachCameraTarget(
+            route = nav.route,
+            maneuver = nav.displayedManeuver,
+            vehicleLoc = loc,
+            remainingMeters = nav.displayedManeuverDistanceMeters,
+            stage = effectiveStage
+        )
         return CarFocusCameraUpdate(
-            target = boundedTarget,
-            zoom = boundedZoom,
+            target = desiredTarget,
+            zoom = carTarget.zoom,
             tilt = carTarget.tilt,
             bearing = bearing.toDouble(),
             animMs = animMs
