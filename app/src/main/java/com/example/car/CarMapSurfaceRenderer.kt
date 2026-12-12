@@ -69,7 +69,9 @@ class CarMapSurfaceRenderer(
     private var surfacePixelRatio: Float = 1f
     private val viewportTracker = CarViewportTracker()
     private var lastFrameNanos: Long = 0L
-    private var lastAppliedLaneMinZoom: Float = com.example.map.LaneVisibilityPolicy.DEFAULT_MIN_ZOOM
+    private var loadedStyleGeneration: Long = 0L
+    private var lastAppliedLaneStyleGen: Long = -1L
+    private var lastAppliedLaneMinZoom: Float = Float.NaN
     private var isDarkMode: Boolean = carContext.isDarkMode
     private var currentSettings: UserSettings = UserSettings()
     private val carModeHelper = CarMapModeHelper()
@@ -89,7 +91,7 @@ class CarMapSurfaceRenderer(
             val pose = poseFollower.syncAnimator.sample(nowMs) ?: return
             val fadeActive = poseFollower.applySynchronizedPose(
                 pose, app.navigationHub.navigationState.value, activeLaneOverlay,
-                loadedStyle, mapLibreMap, currentSettings.positionMarkerStyle, nowMs
+                loadedStyle, mapLibreMap, currentSettings.positionMarkerStyle, nowMs, isNightMode = isDarkMode
             )
             if (!poseFollower.syncAnimator.isAnimationFinishedAt(nowMs) || fadeActive) {
                 isFrameLoopPosted = true
@@ -242,7 +244,7 @@ class CarMapSurfaceRenderer(
         val fadeActive = poseFollower.syncAnimator.sample(nowMs)?.let {
             poseFollower.applySynchronizedPose(
                 it, app.navigationHub.navigationState.value, activeLaneOverlay,
-                loadedStyle, mapLibreMap, currentSettings.positionMarkerStyle, nowMs
+                loadedStyle, mapLibreMap, currentSettings.positionMarkerStyle, nowMs, isNightMode = isDarkMode
             )
         } ?: false
         if ((!poseFollower.syncAnimator.isAnimationFinishedAt(nowMs) || fadeActive) && !isFrameLoopPosted) {
@@ -336,18 +338,23 @@ class CarMapSurfaceRenderer(
     }
 
     private fun syncLaneLayerMinZoom() {
+        val style = loadedStyle ?: return
         val res = viewportTracker.currentResolution()
         val phoneVp = CarMatchPhoneCameraPolicy.resolvePhoneViewport(
             app.navigationHub.stateStore.phoneViewportSnapshot.value,
-            currentSettings.lastValidPhoneViewport
+            currentSettings.lastValidPhoneViewport,
+            SystemClock.elapsedRealtime()
         )
         val nextMin = com.example.map.LaneVisibilityPolicy.computeEffectiveMinZoom(
             isCar = true, carMapView = currentSettings.carMapView,
             carUsableHeightDp = res.viewport.usableHeightDp, phoneUsableHeightDp = phoneVp.usableHeightDp
         )
-        if (kotlin.math.abs(nextMin - lastAppliedLaneMinZoom) > 0.01f || loadedStyle != null) {
+        val thresholdChanged = !lastAppliedLaneMinZoom.isFinite() || kotlin.math.abs(nextMin - lastAppliedLaneMinZoom) > 0.01f
+        val styleChanged = loadedStyleGeneration != lastAppliedLaneStyleGen
+        if (thresholdChanged || styleChanged) {
             lastAppliedLaneMinZoom = nextMin
-            com.example.map.LaneVisibilityPolicy.applyEffectiveMinZoomToStyle(loadedStyle, nextMin)
+            lastAppliedLaneStyleGen = loadedStyleGeneration
+            com.example.map.LaneVisibilityPolicy.applyEffectiveMinZoomToStyle(style, nextMin)
         }
     }
 
@@ -369,7 +376,8 @@ class CarMapSurfaceRenderer(
             area = area, surfacePixelRatio = surfacePixelRatio,
             simMultiplier = hubStore.simulationSpeedMultiplier.value, force = forceImmediate,
             explicitViewport = res.viewport, livePhoneViewport = hubStore.phoneViewportSnapshot.value,
-            livePhonePolicy = hubStore.phoneCameraPolicy.value, isHeadingUpMode = hubStore.isHeadingUpMode.value
+            livePhonePolicy = hubStore.phoneCameraPolicy.value, isHeadingUpMode = hubStore.isHeadingUpMode.value,
+            isNightMode = isDarkMode
         )
         syncLaneLayerMinZoom()
         if (accepted) ensureFrameLoopRunning()
@@ -379,7 +387,8 @@ class CarMapSurfaceRenderer(
         val map = mapLibreMap ?: return
         val center = explicitCenter ?: map.cameraPosition.target?.let { LatLon(it.latitude, it.longitude) } ?: app.navigationHub.getCurrentReferenceLocation()
         val cachedPacks = packOverlayCache.current
-        val pmtiles = if (cachedPacks.pmtilesLoaded) cachedPacks.installedPmtiles else app.packManager.getInstalledPmtilesFiles()
+        // P9: Never run synchronous pack disk scans on the main thread; rely on off-thread CarPackOverlayCache
+        val pmtiles = cachedPacks.installedPmtiles
         val imagery = app.imageryPackManager.installedImageryPacks.value
         val resolved = carModeHelper.evaluate(currentSettings, center.lat, center.lon, imagery)
         lastCarEffectiveMode = resolved.effectiveMode
@@ -392,6 +401,7 @@ class CarMapSurfaceRenderer(
         loadedStyle = null; laneLayersReady = false
         map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
             laneLayersReady = CarMapStyleHelper.registerAllCarStyleImages(carContext, style, isDarkMode)
+            loadedStyleGeneration++
             loadedStyle = style
             syncLaneLayerMinZoom()
             com.example.map.MapDetailsLayerController.applyVisibilityToStyle(style, resolved.effectiveMode, currentSettings.effectiveCarMapDetails, isMapTilted = false)

@@ -553,6 +553,7 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     fun onPhoneCameraPolicyUpdated(policy: com.example.car.PhoneCameraPolicySnapshot) {
         navigationHub.stateStore.updatePhoneCameraPolicy(policy)
     }
+    fun onPhoneSurfaceInactive(ownerId: Long) { navigationHub.stateStore.markPhoneSurfaceInactive(ownerId) }
     fun setCarMapView(view: com.example.car.CarMapView) { viewModelScope.launch { prefs.setCarMapView(view) } }
     fun setVoiceEnabled(enabled: Boolean) { viewModelScope.launch { prefs.setVoiceGuidanceEnabled(enabled) } }
     fun setSpeedAudioEnabled(enabled: Boolean) { viewModelScope.launch { prefs.setSpeedWarningAudioEnabled(enabled) } }

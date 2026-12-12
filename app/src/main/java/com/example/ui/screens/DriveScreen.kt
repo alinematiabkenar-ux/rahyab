@@ -203,11 +203,11 @@ fun DriveScreen(
             navVehicleBearing = if (navState.isNavigating) navState.snappedBearing else null,
             onMapLongClick = { lat, lon -> viewModel.dropPinOnMap(lat, lon) },
             onRouteTapped = { idx -> viewModel.selectCandidateRoute(idx) },
-            onUserMovedMap = { declutter.onMapTapReveal(); viewModel.pauseCameraFollow() },
+            onUserMovedMap = { declutter.onMapTapReveal(); viewModel.pauseCameraFollow(); viewModel.navigationHub.stateStore.markPhoneManualExploration(true) },
             onMapTapped = { declutter.onMapTapReveal() },
             onMapBearingChanged = { bearing -> mapCameraBearingDegrees = bearing },
             onMapViewportChanged = { lat, lon, zoom -> viewModel.onMapViewportChanged(lat, lon, zoom) },
-            onPhoneViewportMeasured = { viewModel.onPhoneViewportMeasured(it) }, onPhoneCameraPolicyUpdated = { viewModel.onPhoneCameraPolicyUpdated(it) },
+            onPhoneViewportMeasured = { viewModel.onPhoneViewportMeasured(it) }, onPhoneCameraPolicyUpdated = { viewModel.onPhoneCameraPolicyUpdated(it) }, onPhoneSurfaceInactive = { viewModel.onPhoneSurfaceInactive(it) },
             modifier = Modifier.fillMaxSize().onGloballyPositioned { mapTopInWindowPx = it.positionInWindow().y.toInt(); mapBottomInWindowPx = mapTopInWindowPx + it.size.height }
         )
 

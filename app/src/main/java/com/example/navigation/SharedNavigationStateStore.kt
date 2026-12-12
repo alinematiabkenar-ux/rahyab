@@ -53,6 +53,20 @@ class SharedNavigationStateStore {
 
     fun updatePhoneViewportSnapshot(snapshot: com.example.car.PhoneViewportSnapshot?) { _phoneViewportSnapshot.value = snapshot }
     fun updatePhoneCameraPolicy(policy: com.example.car.PhoneCameraPolicySnapshot?) { _phoneCameraPolicy.value = policy }
+    fun markPhoneSurfaceInactive(ownerId: Long = 0L) {
+        val vp = _phoneViewportSnapshot.value
+        if (vp != null && (ownerId == 0L || vp.surfaceOwnerId == 0L || vp.surfaceOwnerId == ownerId)) {
+            _phoneViewportSnapshot.value = vp.copy(isLiveSurfaceActive = false, source = com.example.car.PhoneViewportSource.CACHED)
+        }
+        val pol = _phoneCameraPolicy.value
+        if (pol != null && (ownerId == 0L || pol.surfaceOwnerId == 0L || pol.surfaceOwnerId == ownerId)) {
+            _phoneCameraPolicy.value = pol.copy(isLiveSurfaceActive = false)
+        }
+    }
+    fun markPhoneManualExploration(isManual: Boolean) {
+        val pol = _phoneCameraPolicy.value ?: return
+        _phoneCameraPolicy.value = pol.copy(isManualExploration = isManual, isFollowing = !isManual)
+    }
 
     fun publishDisplayPose(
         navState: ActiveNavigationState = _navigationState.value, gpsFix: GpsFix? = null,
@@ -90,8 +104,25 @@ class SharedNavigationStateStore {
         )
     }
 
-    fun updateNavigationState(state: ActiveNavigationState) { _navigationState.value = state }
-    fun clearSession() { _navigationState.value = ActiveNavigationState(); _freeDriveAheadAlert.value = null; _aheadTrafficLightMeters.value = null; _isWaitingForGpsForRoute.value = false }
+    fun updateNavigationState(state: ActiveNavigationState) {
+        val prevRouteId = _navigationState.value.route?.id
+        val nextRouteId = state.route?.id
+        _navigationState.value = state
+        if (prevRouteId != nextRouteId || !state.isNavigating) {
+            val pol = _phoneCameraPolicy.value
+            if (pol != null && (pol.routeId != nextRouteId || !state.isNavigating)) {
+                _phoneCameraPolicy.value = null
+            }
+        }
+    }
+
+    fun clearSession() {
+        _navigationState.value = ActiveNavigationState()
+        _phoneCameraPolicy.value = null
+        _freeDriveAheadAlert.value = null
+        _aheadTrafficLightMeters.value = null
+        _isWaitingForGpsForRoute.value = false
+    }
 }
 
 /**

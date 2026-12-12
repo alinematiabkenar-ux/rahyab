@@ -208,7 +208,10 @@ object CarCameraProfile {
         simMultiplier: Int = 1,
         markerStyle: String = "arrow",
         guardState: com.example.navigation.VisibilityGuardState = com.example.navigation.VisibilityGuardState(),
-        nowMs: Long = 0L
+        nowMs: Long = 0L,
+        gpsAgeMs: Long = Long.MAX_VALUE,
+        gpsAccuracyMeters: Float = Float.NaN,
+        isNightMode: Boolean = false
     ): CarFocusCameraUpdate {
         val effectiveStage = if (nav.turnFocusStage != TurnFocusStage.NONE) {
             nav.turnFocusStage
@@ -234,7 +237,13 @@ object CarCameraProfile {
             defaultFollowAnimMs = 350
         )
         if (viewport != null && viewport.isValid) {
-            val bounds = com.example.navigation.MarkerScreenBounds.forStyle(markerStyle, viewport.density)
+            val bounds = com.example.navigation.MarkerScreenBounds.forStyle(
+                markerStyle = markerStyle,
+                pixelRatio = viewport.density,
+                relativeRotationDeg = 0f,
+                zoom = carTarget.zoom,
+                isNightMode = isNightMode
+            )
             val predictive = com.example.navigation.PredictiveTurnFocusFraming.computePredictiveFocusFraming(
                 request = com.example.navigation.PredictiveTurnFocusRequest(
                     route = nav.route,
@@ -254,6 +263,8 @@ object CarCameraProfile {
                     isFollowing = true,
                     isCar = true,
                     simulationSpeedMultiplier = simMultiplier,
+                    gpsAgeMs = gpsAgeMs,
+                    gpsAccuracyMeters = gpsAccuracyMeters,
                     nowMs = nowMs
                 ),
                 guardState = guardState,

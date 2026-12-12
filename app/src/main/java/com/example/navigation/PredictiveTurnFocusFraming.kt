@@ -23,8 +23,8 @@ data class PredictiveTurnFocusRequest(
     val isFollowing: Boolean,
     val isCar: Boolean,
     val simulationSpeedMultiplier: Int = 1,
-    val gpsAgeMs: Long = 0L,
-    val gpsAccuracyMeters: Float = 5f,
+    val gpsAgeMs: Long = Long.MAX_VALUE,
+    val gpsAccuracyMeters: Float = Float.NaN,
     val alreadyInterpolatedMeters: Double = 0.0,
     val nowMs: Long = 0L
 )
@@ -38,28 +38,31 @@ data class PredictiveTurnFocusResult(
 )
 
 /**
- * V3: Predictive Turn Focus framing along active route geometry (never straight-line extrapolation).
+ * V3/P8: Predictive Turn Focus framing along active route geometry (never straight-line extrapolation).
  *
  * Samples the vehicle's current, intermediate, and final predicted positions during the camera
- * transition using actual animation duration, easing, speed, simulation multiplier, and GPS quality
- * damping, then frames the camera with priority:
- * 1. Entire vehicle marker (+12 dp margin) throughout the entire transition
- * 2. Immediate road ahead
- * 3. Active route & recommended lane
- * 4. Upcoming junction / exit
- * 5. Outgoing road segment
+ * transition using actual animation duration, easing, speed, simulation multiplier, and real GPS
+ * age/accuracy damping, without ever extrapolating blindly through an intersection during outages.
  */
 object PredictiveTurnFocusFraming {
 
     private const val STATIONARY_SPEED_MPS = 0.5f
     private const val MAX_PREDICTION_HORIZON_SEC = 1.6
     private const val OUTGOING_PREVIEW_METERS = 35.0
+    const val GPS_OUTAGE_STOP_EXTRAPOLATION_MS = 5_000L
     private val SAMPLE_FRACTIONS = doubleArrayOf(0.0, 0.25, 0.50, 0.75, 1.0)
+
+    /** Resolves monotonic GPS fix age; returns [Long.MAX_VALUE] when unknown (never assumes fresh). */
+    fun resolveGpsAgeMs(fixElapsedMs: Long, nowElapsedMs: Long, isSimulated: Boolean): Long {
+        if (isSimulated) return 0L
+        if (fixElapsedMs <= 0L || nowElapsedMs <= 0L) return Long.MAX_VALUE
+        return (nowElapsedMs - fixElapsedMs).coerceAtLeast(0L)
+    }
 
     /**
      * Predicts positions along [route] geometry from [vehicleLoc] over [animDurationMs], accounting
-     * for easing curve, speed, simulation multiplier, GPS age/accuracy damping, and avoiding
-     * double-counting movement already covered by an active animator.
+     * for easing curve, speed, simulation multiplier, real GPS age/accuracy damping, and preventing
+     * stale/weak GPS from predicting the vehicle past an upcoming intersection.
      */
     fun predictPositionsAlongRoute(
         route: OfflineRoute?,
@@ -71,27 +74,36 @@ object PredictiveTurnFocusFraming {
         useEaseOut: Boolean,
         simulationSpeedMultiplier: Int = 1,
         gpsAgeMs: Long = 0L,
-        gpsAccuracyMeters: Float = 5f,
-        alreadyInterpolatedMeters: Double = 0.0
+        gpsAccuracyMeters: Float = Float.NaN,
+        alreadyInterpolatedMeters: Double = 0.0,
+        distanceToManeuverMeters: Double = Double.POSITIVE_INFINITY
     ): List<LatLon> {
         if (speedMps < STATIONARY_SPEED_MPS || animDurationMs <= 0) {
             return listOf(vehicleLoc)
         }
         val effectiveSim = simulationSpeedMultiplier.coerceIn(1, 16)
         val horizonSec = (animDurationMs / 1000.0).coerceIn(0.0, MAX_PREDICTION_HORIZON_SEC)
-        // Dampen prediction when GPS is stale or poor accuracy so we never over-extrapolate noise
+        // P8: Real monotonic GPS age damping — stop extrapolating during outages (>= 5 s or unknown)
         val ageDamp = when {
+            gpsAgeMs < 0L -> 0.25
+            gpsAgeMs == Long.MAX_VALUE || gpsAgeMs >= GPS_OUTAGE_STOP_EXTRAPOLATION_MS -> 0.0
             gpsAgeMs <= 1_000L -> 1.0
-            gpsAgeMs >= 4_000L -> 0.25
-            else -> 1.0 - 0.75 * ((gpsAgeMs - 1_000L) / 3_000.0)
+            else -> (1.0 - (gpsAgeMs - 1_000L).toDouble() / (GPS_OUTAGE_STOP_EXTRAPOLATION_MS - 1_000L)).coerceIn(0.0, 1.0)
         }
+        // P8: Never assume unknown accuracy is 5m — treat NaN/non-positive conservatively
         val accDamp = when {
+            !gpsAccuracyMeters.isFinite() || gpsAccuracyMeters <= 0f -> 0.25
             gpsAccuracyMeters <= 12f -> 1.0
-            gpsAccuracyMeters >= 40f -> 0.35
-            else -> 1.0 - 0.65 * ((gpsAccuracyMeters - 12f) / 28f)
+            gpsAccuracyMeters >= 40f -> 0.20
+            else -> 1.0 - 0.80 * ((gpsAccuracyMeters - 12f) / 28f)
         }
-        val totalDistMeters = (speedMps.toDouble() * effectiveSim * horizonSec * ageDamp * accDamp - alreadyInterpolatedMeters)
+        var totalDistMeters = (speedMps.toDouble() * effectiveSim * horizonSec * ageDamp * accDamp - alreadyInterpolatedMeters)
             .coerceIn(0.0, 120.0)
+        // Never move predicted position through an upcoming intersection when GPS is stale or weak
+        val gpsDegraded = gpsAgeMs > 1_500L || !gpsAccuracyMeters.isFinite() || gpsAccuracyMeters <= 0f || gpsAccuracyMeters > 20f
+        if (gpsDegraded && distanceToManeuverMeters.isFinite() && distanceToManeuverMeters > 0.0) {
+            totalDistMeters = totalDistMeters.coerceAtMost((distanceToManeuverMeters - 5.0).coerceAtLeast(0.0))
+        }
         if (totalDistMeters < 1.0) return listOf(vehicleLoc)
 
         val out = ArrayList<LatLon>(SAMPLE_FRACTIONS.size)
@@ -186,7 +198,8 @@ object PredictiveTurnFocusFraming {
             simulationSpeedMultiplier = request.simulationSpeedMultiplier,
             gpsAgeMs = request.gpsAgeMs,
             gpsAccuracyMeters = request.gpsAccuracyMeters,
-            alreadyInterpolatedMeters = request.alreadyInterpolatedMeters
+            alreadyInterpolatedMeters = request.alreadyInterpolatedMeters,
+            distanceToManeuverMeters = request.remainingMeters
         )
 
         val basePadding = NavigationViewportFraming.computeSafeCameraPadding(

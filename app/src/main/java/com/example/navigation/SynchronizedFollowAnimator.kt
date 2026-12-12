@@ -246,6 +246,65 @@ class SynchronizedFollowAnimator {
     fun isAnimationFinishedAt(nowMs: Long): Boolean =
         durationMs <= 0L || nowMs >= startTimeMs + durationMs
 
+    /**
+     * P3: Feeds a visibility-guard camera correction back into the active animator trajectory
+     * without altering the true geographic vehicle marker trajectory, preventing oscillation or
+     * fighting between frames.
+     */
+    fun applyCorrectiveCameraFeedback(
+        nowMs: Long,
+        camLat: Double,
+        camLon: Double,
+        camZoom: Double,
+        camTilt: Double,
+        camBearing: Double,
+        padding: DoubleArray
+    ) {
+        val current = sample(nowMs) ?: return
+        val padL = padding.getOrElse(0) { current.padLeft }
+        val padT = padding.getOrElse(1) { current.padTop }
+        val padR = padding.getOrElse(2) { current.padRight }
+        val padB = padding.getOrElse(3) { current.padBottom }
+        val normCamBearing = CompassTracker.normalizeAngle(camBearing.toFloat()).toDouble()
+        val correctedStart = current.copy(
+            camLat = camLat,
+            camLon = camLon,
+            camZoom = camZoom,
+            camTilt = camTilt,
+            camBearing = normCamBearing,
+            padLeft = padL,
+            padTop = padT,
+            padRight = padR,
+            padBottom = padB,
+            updateCamera = isCameraFollowing
+        )
+        val prevTarget = targetPose ?: correctedStart
+        val remainingMs = if (durationMs > 0L && nowMs < startTimeMs + durationMs) {
+            (startTimeMs + durationMs - nowMs).coerceAtLeast(0L)
+        } else 0L
+        // Keep the marker's remaining target untouched, while pulling the camera target onto the
+        // safe corrected parameters so subsequent frames never drift back toward an unsafe target.
+        val deltaLat = camLat - current.camLat
+        val deltaLon = camLon - current.camLon
+        val correctedTarget = prevTarget.copy(
+            camLat = prevTarget.camLat + deltaLat,
+            camLon = prevTarget.camLon + deltaLon,
+            camZoom = minOf(prevTarget.camZoom, camZoom),
+            camTilt = minOf(prevTarget.camTilt, camTilt),
+            camBearing = normCamBearing,
+            padLeft = padL,
+            padTop = padT,
+            padRight = padR,
+            padBottom = padB,
+            updateCamera = isCameraFollowing
+        )
+        startPose = correctedStart
+        targetPose = correctedTarget
+        startTimeMs = nowMs
+        durationMs = remainingMs
+        hasInitializedPose = true
+    }
+
     companion object {
         const val GPS_GAP_SNAP_MS = 3_000L
         const val GPS_GAP_SNAP_METERS = 120.0

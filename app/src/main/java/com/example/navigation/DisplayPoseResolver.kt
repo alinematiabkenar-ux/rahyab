@@ -7,7 +7,8 @@ package com.example.navigation
 data class DisplayPose(
     val seq: Long, val lat: Double, val lon: Double, val bearingDeg: Float, val speedMps: Float,
     val poseElapsedMs: Long, val routeId: String?, val isNavigating: Boolean, val isSimulated: Boolean,
-    val source: String, val isHeadingOnly: Boolean = false, val fixElapsedMs: Long = poseElapsedMs
+    val source: String, val isHeadingOnly: Boolean = false, val fixElapsedMs: Long = poseElapsedMs,
+    val gpsAccuracyMeters: Float = Float.NaN, val hasRealGpsFix: Boolean = false
 )
 
 /** Pure helper matching the exact phone map position & heading resolution for phone and car. */
@@ -27,22 +28,31 @@ object DisplayPoseResolver {
         val bearingDeg = if (rawBearing.isFinite()) CompassTracker.normalizeAngle(rawBearing) else 0f
         val rawSpeed = if (navState.isNavigating) navState.currentSpeedMps else (gpsFix?.speedMps ?: 0f)
         val speedMps = if (rawSpeed.isFinite()) rawSpeed.coerceAtLeast(0f) else 0f
+        val isSim = navState.isNavigating && navState.isSimulatingDrive
+        val hasRealFix = !isSim && gpsFix != null && gpsFix.elapsedRealtimeMs > 0L
         val rawElapsedMs = when {
-            navState.isSimulatingDrive -> nowElapsedMs
-            gpsFix != null && gpsFix.elapsedRealtimeMs > 0L -> gpsFix.elapsedRealtimeMs
-            else -> nowElapsedMs
+            isSim -> nowElapsedMs
+            hasRealFix -> gpsFix!!.elapsedRealtimeMs
+            else -> 0L
+        }
+        val poseElapsed = if (rawElapsedMs > 0L) rawElapsedMs else nowElapsedMs
+        val accuracyMeters = when {
+            isSim -> 3.0f
+            gpsFix != null && gpsFix.accuracyMeters.isFinite() && gpsFix.accuracyMeters > 0f -> gpsFix.accuracyMeters
+            else -> Float.NaN
         }
         val source = when {
-            navState.isNavigating && navState.isSimulatingDrive -> SOURCE_SIMULATION
+            isSim -> SOURCE_SIMULATION
             navState.isNavigating && snappedNavLoc != null && !navState.isOffRoute -> SOURCE_NAV_SNAPPED
             navState.isNavigating -> SOURCE_NAV_RAW_GPS
             else -> SOURCE_FREE_DRIVE
         }
         return DisplayPose(
             seq = seq, lat = loc.lat, lon = loc.lon, bearingDeg = bearingDeg, speedMps = speedMps,
-            poseElapsedMs = rawElapsedMs, routeId = if (navState.isNavigating) navState.route?.id else null,
-            isNavigating = navState.isNavigating, isSimulated = navState.isNavigating && navState.isSimulatingDrive,
-            source = source, isHeadingOnly = false, fixElapsedMs = rawElapsedMs
+            poseElapsedMs = poseElapsed, routeId = if (navState.isNavigating) navState.route?.id else null,
+            isNavigating = navState.isNavigating, isSimulated = isSim,
+            source = source, isHeadingOnly = false, fixElapsedMs = rawElapsedMs,
+            gpsAccuracyMeters = accuracyMeters, hasRealGpsFix = hasRealFix
         )
     }
 
