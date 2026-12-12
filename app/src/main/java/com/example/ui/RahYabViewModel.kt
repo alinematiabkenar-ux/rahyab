@@ -373,9 +373,8 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
                 startNavigation(forceSimulate = true)
             }
         }
-        override fun onReportRoadClosure() {
-            submitUserReport(ReportType.ROAD_CLOSURE)
-        }
+        override fun onReportRoadClosure() { submitUserReport(ReportType.ROAD_CLOSURE) }
+        override fun onCancelPendingRouteCalculation() { multiModePreviewJob?.cancel(); _isWaitingForGpsForRoute.value = false; _isCalculatingRoute.value = false }
     }
 
     init {

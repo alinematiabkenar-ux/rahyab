@@ -25,99 +25,73 @@ internal fun RahYabViewModel.calculateAllTravelModePreviewsImpl(explicitOrigin: 
     multiModePreviewJob = viewModelScope.launch {
         _routeError.value = null
         _missingStatesForRoute.value = emptyList()
-
-        val nav = _navigationState.value
-        val initialOrigin = com.example.navigation.NavigationOriginResolver.resolveVehicleRouteOrigin(
-            currentFix = currentGpsFix.value,
-            activeNavSnapped = nav.snappedLocation,
-            isActivelyNavigating = nav.isNavigating,
-            explicitOrigin = explicitOrigin
-        )
-        val origin = if (initialOrigin != null) {
-            _isWaitingForGpsForRoute.value = false
-            initialOrigin
-        } else {
-            locationTracker.startTracking()
-            _isCalculatingRoute.value = false
-            _isWaitingForGpsForRoute.value = true
-            val awaitedFix = currentGpsFix.first { fix ->
-                com.example.navigation.NavigationOriginResolver.isValidRouteOriginFix(fix)
-            }
-            _isWaitingForGpsForRoute.value = false
-            if (_selectedPlace.value?.id != dest.id) return@launch
-            LatLon(awaitedFix!!.lat, awaitedFix.lon)
-        }
-
-        val routingHeading = LocationTracker.resolveRoutingHeadingDegrees(currentGpsFix.value)
-        val straightLineMeters = OfflinePlaceSearchEngine.haversineMeters(origin.lat, origin.lon, dest.lat, dest.lon)
-        _isCalculatingRoute.value = true
-
-        val initialSummaries = TravelMode.entries.associateWith { mode ->
-            val tooFarStraight = TravelMode.isTooFar(mode, straightLineMeters)
-            ModePreviewSummary(
-                mode = mode,
-                isLoading = !tooFarStraight,
-                isTooFar = tooFarStraight
+        try {
+            val nav = _navigationState.value
+            val initialOrigin = com.example.navigation.NavigationOriginResolver.resolveVehicleRouteOrigin(
+                currentFix = currentGpsFix.value, activeNavSnapped = nav.snappedLocation,
+                isActivelyNavigating = nav.isNavigating, explicitOrigin = explicitOrigin
             )
-        }
-        _modePreviewSummaries.value = initialSummaries
-
-        // Calculate the currently selected mode first so the user sees its route immediately,
-        // then compute the remaining two modes in the background.
-        val orderedModes = listOf(activeMode) + TravelMode.entries.filter { it != activeMode }
-
-        for (mode in orderedModes) {
+            val origin = com.example.navigation.RouteCalculationLifecycleHelper.awaitOriginOrNull(
+                initialOrigin = initialOrigin, gpsFixFlow = currentGpsFix,
+                onStartTracking = { locationTracker.startTracking() },
+                setWaitingForGps = { _isWaitingForGpsForRoute.value = it },
+                setCalculating = { _isCalculatingRoute.value = it }
+            ) ?: return@launch
             if (_selectedPlace.value?.id != dest.id) return@launch
-            if (TravelMode.isTooFar(mode, straightLineMeters)) {
-                if (mode == _selectedTravelMode.value) {
-                    applyModePreviewToActiveCandidatesImpl(mode)
-                    _isCalculatingRoute.value = false
+
+            val routingHeading = LocationTracker.resolveRoutingHeadingDegrees(currentGpsFix.value)
+            val straightLineMeters = OfflinePlaceSearchEngine.haversineMeters(origin.lat, origin.lon, dest.lat, dest.lon)
+            _isCalculatingRoute.value = true
+            _modePreviewSummaries.value = TravelMode.entries.associateWith { mode ->
+                val tooFarStraight = TravelMode.isTooFar(mode, straightLineMeters)
+                ModePreviewSummary(mode = mode, isLoading = !tooFarStraight, isTooFar = tooFarStraight)
+            }
+
+            val orderedModes = listOf(activeMode) + TravelMode.entries.filter { it != activeMode }
+            val timeoutMsg = stringsFor(s.language).carRouteTimeoutError
+            for (mode in orderedModes) {
+                if (_selectedPlace.value?.id != dest.id) return@launch
+                if (TravelMode.isTooFar(mode, straightLineMeters)) {
+                    if (mode == _selectedTravelMode.value) {
+                        applyModePreviewToActiveCandidatesImpl(mode); _isCalculatingRoute.value = false
+                    }
+                    continue
                 }
-                continue
-            }
-
-            val options = buildCurrentRouteOptionsImpl(s, mode)
-            val result = routingEngine.calculateRoutes(
-                origin = origin,
-                destination = LatLon(dest.lat, dest.lon),
-                options = options,
-                headingDegrees = if (mode == TravelMode.WALK) null else routingHeading,
-                allowDevOnlineFallback = s.devOnlineOregonMode,
-                language = s.language
-            )
-
-            if (_selectedPlace.value?.id != dest.id) return@launch
-
-            val updatedSummary = result.fold(
-                onSuccess = { routes ->
-                    val primary = routes.firstOrNull()
-                    if (primary != null && TravelMode.isTooFar(mode, primary.distanceMeters)) {
-                        ModePreviewSummary(mode = mode, routes = emptyList(), isLoading = false, isTooFar = true)
-                    } else {
-                        ModePreviewSummary(mode = mode, routes = routes, isLoading = false, isTooFar = false)
-                    }
-                },
-                onFailure = { err ->
-                    if (err is MissingStatesException && mode == _selectedTravelMode.value) {
-                        _missingStatesForRoute.value = err.missingStates
-                    }
-                    ModePreviewSummary(
-                        mode = mode,
-                        routes = emptyList(),
-                        isLoading = false,
-                        isTooFar = false,
-                        errorMessage = err.message
+                val options = buildCurrentRouteOptionsImpl(s, mode)
+                val result = kotlinx.coroutines.withTimeoutOrNull(
+                    com.example.navigation.RouteCalculationLifecycleHelper.ROUTE_CALC_TIMEOUT_MS
+                ) {
+                    routingEngine.calculateRoutes(
+                        origin = origin, destination = LatLon(dest.lat, dest.lon), options = options,
+                        headingDegrees = if (mode == TravelMode.WALK) null else routingHeading,
+                        allowDevOnlineFallback = s.devOnlineOregonMode, language = s.language
                     )
-                }
-            )
-            _modePreviewSummaries.value = _modePreviewSummaries.value + (mode to updatedSummary)
+                } ?: Result.failure(com.example.navigation.RouteCalculationTimeoutException(timeoutMsg))
+                if (_selectedPlace.value?.id != dest.id) return@launch
 
-            if (mode == _selectedTravelMode.value) {
-                applyModePreviewToActiveCandidatesImpl(mode)
-                _isCalculatingRoute.value = false
+                val updatedSummary = result.fold(
+                    onSuccess = { routes ->
+                        val primary = routes.firstOrNull()
+                        if (primary != null && TravelMode.isTooFar(mode, primary.distanceMeters)) {
+                            ModePreviewSummary(mode = mode, routes = emptyList(), isLoading = false, isTooFar = true)
+                        } else {
+                            ModePreviewSummary(mode = mode, routes = routes, isLoading = false, isTooFar = false)
+                        }
+                    },
+                    onFailure = { err ->
+                        if (err is MissingStatesException && mode == _selectedTravelMode.value) _missingStatesForRoute.value = err.missingStates
+                        ModePreviewSummary(mode = mode, routes = emptyList(), isLoading = false, isTooFar = false, errorMessage = err.message)
+                    }
+                )
+                _modePreviewSummaries.value = _modePreviewSummaries.value + (mode to updatedSummary)
+                if (mode == _selectedTravelMode.value) {
+                    applyModePreviewToActiveCandidatesImpl(mode); _isCalculatingRoute.value = false
+                }
             }
+        } finally {
+            _isWaitingForGpsForRoute.value = false
+            _isCalculatingRoute.value = false
         }
-        _isCalculatingRoute.value = false
     }
 }
 

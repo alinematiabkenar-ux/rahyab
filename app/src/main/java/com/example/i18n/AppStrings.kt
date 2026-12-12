@@ -777,7 +777,7 @@ interface AppStrings {
     val diagSectionCarSync: String; val diagCarSyncOwnerLabel: String; val diagCarSyncHandoffsLabel: String
     val diagCarSyncReroutesLabel: String; val diagCarSyncAnimRestartsLabel: String; val diagCarSyncDupSeqLabel: String
     val diagCarSyncHeadingPosesLabel: String; val diagCarSyncApplyLagLabel: String; val diagCarSyncDivergenceLabel: String
-    val diagCarSyncGpsProfileLabel: String; val diagCarSyncCopyButton: String; val diagCarSyncCopiedToast: String; val voiceMorePersianTitle: String; val voiceMorePersianEmpty: String; val voiceMorePersianRefresh: String; val voiceMorePersianLoading: String; val voiceMorePersianWifiHint: String; val voiceGenderFemale: String; val voiceGenderMale: String; val voiceGenderUnknown: String; val voiceSha256MismatchError: String
+    val diagCarSyncGpsProfileLabel: String; val diagCarSyncCopyButton: String; val diagCarSyncCopiedToast: String; val voiceMorePersianTitle: String; val voiceMorePersianEmpty: String; val voiceMorePersianRefresh: String; val voiceMorePersianLoading: String; val voiceMorePersianWifiHint: String; val voiceGenderFemale: String; val voiceGenderMale: String; val voiceGenderUnknown: String; val voiceSha256MismatchError: String; val carActionRetry: String; val carRouteTimeoutError: String; val carTemplateFallbackError: String
 }
 
 val LocalAppStrings = compositionLocalOf<AppStrings> { EnglishStrings }

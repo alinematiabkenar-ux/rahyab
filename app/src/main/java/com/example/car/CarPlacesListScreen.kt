@@ -78,48 +78,31 @@ class CarPlacesListScreen(
     override fun onGetTemplate(): Template {
         val str = stringsFor(settings.language)
         val title = if (showRecents) str.carActionRecent else str.carActionFavorites
-        val builder = ListTemplate.Builder()
-            .setTitle(title)
-            .setHeaderAction(Action.BACK)
-
-        if (isLoading) {
-            return builder.setLoading(true).build()
-        }
-
-        val ref = app.navigationHub.getCurrentReferenceLocation()
-        val listBuilder = ItemList.Builder()
-            .setNoItemsMessage(if (showRecents) str.carNoRecentPlaces else str.carNoSavedPlaces)
-
-        places.take(6).forEach { entity ->
-            val place = CarMapActionsHelper.savedEntityToPlace(entity, ref)
-            val distStr = BilingualFormatter.formatDistance(
-                place.distanceMeters,
-                settings.distanceUnit,
-                settings.language
-            )
-            val prefix = when (entity.type) {
-                SavedPlaceType.HOME.name -> "${str.savedHome} · "
-                SavedPlaceType.WORK.name -> "${str.savedWork} · "
-                else -> ""
-            }
-            val rowTitle = (prefix + entity.name).trim().ifBlank { entity.address }
-            val subtitle = listOf(distStr, entity.address.take(44))
-                .filter { it.isNotBlank() }
-                .joinToString(" · ")
-
-            val rowBuilder = Row.Builder()
-                .setTitle(rowTitle)
-                .setOnClickListener {
-                    screenManager.push(
-                        CarRoutePreviewScreen(carContext, app, renderer, place)
-                    )
+        return CarRoutePreviewTemplatePolicy.guardTemplateBuild(app, "CarPlacesListScreen", title, str.carTemplateFallbackError) {
+            val builder = ListTemplate.Builder().setTitle(title).setHeaderAction(Action.BACK)
+            if (isLoading) return@guardTemplateBuild builder.setLoading(true).build()
+            val ref = app.navigationHub.getCurrentReferenceLocation()
+            val listBuilder = ItemList.Builder()
+                .setNoItemsMessage(if (showRecents) str.carNoRecentPlaces else str.carNoSavedPlaces)
+            places.take(6).forEach { entity ->
+                val place = CarMapActionsHelper.savedEntityToPlace(entity, ref)
+                val distStr = BilingualFormatter.formatDistance(place.distanceMeters, settings.distanceUnit, settings.language)
+                val prefix = when (entity.type) {
+                    SavedPlaceType.HOME.name -> "${str.savedHome} · "
+                    SavedPlaceType.WORK.name -> "${str.savedWork} · "
+                    else -> ""
                 }
-            if (subtitle.isNotBlank()) {
-                rowBuilder.addText(subtitle)
+                val rowTitle = (prefix + entity.name).trim().ifBlank { entity.address }
+                val subtitle = listOf(distStr, entity.address.take(44)).filter { it.isNotBlank() }.joinToString(" · ")
+                val rowBuilder = Row.Builder()
+                    .setTitle(rowTitle)
+                    .setOnClickListener {
+                        CarScreenStackGuard.pushRoutePreviewIfNeeded(screenManager, carContext, app, renderer, place)
+                    }
+                if (subtitle.isNotBlank()) rowBuilder.addText(subtitle)
+                listBuilder.addItem(rowBuilder.build())
             }
-            listBuilder.addItem(rowBuilder.build())
+            builder.setSingleList(listBuilder.build()).build()
         }
-
-        return builder.setSingleList(listBuilder.build()).build()
     }
 }

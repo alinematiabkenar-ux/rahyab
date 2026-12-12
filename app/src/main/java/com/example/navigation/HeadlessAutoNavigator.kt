@@ -70,6 +70,7 @@ internal class HeadlessAutoNavigator(
         pendingRouteJob?.cancel()
         pendingRouteJob = null
         stateStore._isWaitingForGpsForRoute.value = false
+        stateStore._isCalculatingRoute.value = false
     }
 
     fun calculateRoutesOrWaitForGps(
@@ -87,22 +88,14 @@ internal class HeadlessAutoNavigator(
         pendingRouteJob = hubScope.launch {
             ensureLocalPacksReadyOffline()
             if (isDelegatedToPhone() || stateStore._selectedPlace.value?.id != place.id) return@launch
-
-            val initialOrigin = resolveOrigin(explicitOrigin)
-            val resolvedOrigin = if (initialOrigin != null) {
-                stateStore._isWaitingForGpsForRoute.value = false
-                initialOrigin
-            } else {
-                app.locationTracker.startTracking()
-                stateStore._isCalculatingRoute.value = false
-                stateStore._isWaitingForGpsForRoute.value = true
-                val awaitedFix = app.locationTracker.currentFix.first { fix ->
-                    NavigationOriginResolver.isValidRouteOriginFix(fix)
-                }
-                stateStore._isWaitingForGpsForRoute.value = false
-                if (isDelegatedToPhone() || stateStore._selectedPlace.value?.id != place.id) return@launch
-                LatLon(awaitedFix!!.lat, awaitedFix.lon)
-            }
+            val resolvedOrigin = RouteCalculationLifecycleHelper.awaitOriginOrNull(
+                initialOrigin = resolveOrigin(explicitOrigin),
+                gpsFixFlow = app.locationTracker.currentFix,
+                onStartTracking = { app.locationTracker.startTracking() },
+                setWaitingForGps = { stateStore._isWaitingForGpsForRoute.value = it },
+                setCalculating = { stateStore._isCalculatingRoute.value = it }
+            ) ?: return@launch
+            if (isDelegatedToPhone() || stateStore._selectedPlace.value?.id != place.id) return@launch
             executeHeadlessRouteCalculation(place, resolvedOrigin, isDelegatedToPhone)
         }
     }
@@ -113,14 +106,17 @@ internal class HeadlessAutoNavigator(
         isDelegatedToPhone: () -> Boolean
     ) {
         val s = currentSettings()
-        stateStore._isCalculatingRoute.value = true
         val heading = LocationTracker.resolveRoutingHeadingDegrees(app.locationTracker.currentFix.value)
-        val result = app.routingEngine.calculateRoutes(
-            origin = origin, destination = LatLon(place.lat, place.lon),
-            options = buildHeadlessRouteOptions(s), headingDegrees = heading,
-            allowDevOnlineFallback = s.devOnlineOregonMode, language = s.language
-        )
-        stateStore._isCalculatingRoute.value = false
+        val result = RouteCalculationLifecycleHelper.runWithBusyAndTimeout(
+            timeoutErrorMessage = stringsFor(s.language).carRouteTimeoutError,
+            setCalculating = { stateStore._isCalculatingRoute.value = it }
+        ) {
+            app.routingEngine.calculateRoutes(
+                origin = origin, destination = LatLon(place.lat, place.lon),
+                options = buildHeadlessRouteOptions(s), headingDegrees = heading,
+                allowDevOnlineFallback = s.devOnlineOregonMode, language = s.language
+            )
+        }
         if (isDelegatedToPhone() || stateStore._selectedPlace.value?.id != place.id) return
 
         result.onSuccess { routes ->

@@ -65,53 +65,32 @@ class CarHomeScreen(
     override fun onGetTemplate(): Template {
         CarScreenDiagnosticsStore.onTopScreenChanged("CarHomeScreen")
         val str = stringsFor(settings.language)
-        val actionStrip = ActionStrip.Builder()
-            .addAction(
-                Action.Builder()
-                    .setIcon(CarMapActionsHelper.icon(carContext, R.drawable.ic_car_search))
-                    .setTitle(str.carActionSearch)
-                    .setOnClickListener {
-                        screenManager.push(CarSearchScreen(carContext, app, renderer))
-                    }
-                    .build()
-            )
-            .addAction(
-                Action.Builder()
-                    .setIcon(CarMapActionsHelper.icon(carContext, R.drawable.ic_car_favorite))
-                    .setTitle(str.carActionFavorites)
-                    .setOnClickListener {
-                        screenManager.push(
-                            CarPlacesListScreen(carContext, app, renderer, showRecents = false)
-                        )
-                    }
-                    .build()
-            )
-            .addAction(
-                Action.Builder()
-                    .setIcon(CarMapActionsHelper.icon(carContext, R.drawable.ic_car_recent))
-                    .setTitle(str.carActionRecent)
-                    .setOnClickListener {
-                        screenManager.push(
-                            CarPlacesListScreen(carContext, app, renderer, showRecents = true)
-                        )
-                    }
-                    .build()
-            )
-            .addAction(CarMapTypeCycler.buildMapTypeAction(carContext, app, settings, scope))
-            .build()
-
-        val builder = NavigationTemplate.Builder()
-            .setActionStrip(actionStrip)
-
-        if (carContext.carAppApiLevel >= 2) {
-            builder
-                .setMapActionStrip(CarMapActionsHelper.buildMapActionStrip(carContext, renderer))
-                .setPanModeListener { enabled ->
-                    isInPanMode = enabled
-                    if (!enabled) renderer.recenter()
-                }
+        return CarRoutePreviewTemplatePolicy.guardTemplateBuild(app, "CarHomeScreen", str.appName, str.carTemplateFallbackError, includeBackHeader = false) {
+            val actionStrip = ActionStrip.Builder()
+                .addAction(
+                    Action.Builder().setIcon(CarMapActionsHelper.icon(carContext, R.drawable.ic_car_search))
+                        .setTitle(str.carActionSearch)
+                        .setOnClickListener { screenManager.push(CarSearchScreen(carContext, app, renderer)) }.build()
+                )
+                .addAction(
+                    Action.Builder().setIcon(CarMapActionsHelper.icon(carContext, R.drawable.ic_car_favorite))
+                        .setTitle(str.carActionFavorites)
+                        .setOnClickListener { screenManager.push(CarPlacesListScreen(carContext, app, renderer, showRecents = false)) }.build()
+                )
+                .addAction(
+                    Action.Builder().setIcon(CarMapActionsHelper.icon(carContext, R.drawable.ic_car_recent))
+                        .setTitle(str.carActionRecent)
+                        .setOnClickListener { screenManager.push(CarPlacesListScreen(carContext, app, renderer, showRecents = true)) }.build()
+                )
+                .addAction(CarMapTypeCycler.buildMapTypeAction(carContext, app, settings, scope))
+                .build()
+            val builder = NavigationTemplate.Builder().setActionStrip(actionStrip)
+            if (carContext.carAppApiLevel >= 2) {
+                builder.setMapActionStrip(CarMapActionsHelper.buildMapActionStrip(carContext, renderer))
+                    .setPanModeListener { enabled -> isInPanMode = enabled; if (!enabled) renderer.recenter() }
+            }
+            CarScreenDiagnosticsStore.onTemplateBuilt("NavigationTemplate", routingInfoHadStep = false)
+            builder.build()
         }
-        CarScreenDiagnosticsStore.onTemplateBuilt("NavigationTemplate", routingInfoHadStep = false)
-        return builder.build()
     }
 }

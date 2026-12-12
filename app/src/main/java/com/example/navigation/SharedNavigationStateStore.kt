@@ -99,5 +99,5 @@ interface PhoneNavigationDelegate {
     fun onStartNavigation(forceSimulate: Boolean?)
     fun onStopNavigation()
     fun onToggleSimulationForAutoDrive()
-    fun onReportRoadClosure()
+    fun onReportRoadClosure(); fun onCancelPendingRouteCalculation() {}
 }

@@ -2,15 +2,7 @@ package com.example.car
 
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
-import androidx.car.app.model.Action
-import androidx.car.app.model.ActionStrip
-import androidx.car.app.model.ItemList
-import androidx.car.app.model.ListTemplate
-import androidx.car.app.model.Row
 import androidx.car.app.model.Template
-import androidx.car.app.navigation.model.MapController
-import androidx.car.app.navigation.model.MapWithContentTemplate
-import androidx.car.app.navigation.model.RoutePreviewNavigationTemplate
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import com.example.RahYabApplication
@@ -27,10 +19,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
- * AA5: Android Auto Route Preview screen showing up to 3 offline Valhalla routes with duration
- * and distance. Uses [MapWithContentTemplate] on Car API level 7+ and
- * [RoutePreviewNavigationTemplate] on earlier API levels. Tapping "Start" launches active
- * turn-by-turn navigation in [com.example.navigation.RahYabNavigationHub].
+ * Android Auto Route Preview screen showing up to 3 offline Valhalla routes.
+ * Delegates template construction to [CarRoutePreviewTemplatePolicy] so every state
+ * (waiting for GPS, calculating, error/empty, or routes ready) builds a valid template.
  */
 class CarRoutePreviewScreen(
     carContext: CarContext,
@@ -38,6 +29,8 @@ class CarRoutePreviewScreen(
     private val renderer: CarMapSurfaceRenderer,
     private val destination: PlaceSearchResult
 ) : Screen(carContext) {
+
+    val destinationKey: String = CarScreenStackGuard.destinationKey(destination)
 
     private var scope: CoroutineScope? = null
     private var settings: UserSettings = UserSettings()
@@ -107,137 +100,36 @@ class CarRoutePreviewScreen(
 
     private fun startSelectedRoute() {
         app.navigationHub.startNavigation(forceSimulate = null)
-        screenManager.popToRoot()
-        screenManager.push(CarNavigationScreen(carContext, app, renderer))
+        CarScreenStackGuard.pushNavigationIfNeeded(screenManager, carContext, app, renderer)
     }
 
     override fun onGetTemplate(): Template {
         val str = stringsFor(settings.language)
         val title = destination.name.ifBlank { str.carRoutePreviewTitle }
-
-        if (carContext.carAppApiLevel >= 7 && !isCalculating && !isWaitingForGps && routes.isNotEmpty()) {
-            return buildApi7MapWithContentTemplate(title, str)
-        }
-
-        val builder = RoutePreviewNavigationTemplate.Builder()
-            .setTitle(title)
-            .setHeaderAction(Action.BACK)
-
-        if (carContext.carAppApiLevel >= 2) {
-            builder.setMapActionStrip(CarMapActionsHelper.buildMapActionStrip(carContext, renderer))
-        }
-
-        if (isWaitingForGps) {
-            val waitingList = ItemList.Builder()
-                .setNoItemsMessage("${str.waitingForGps}\n${str.waitingForGpsRouteDetail}")
-                .build()
-            return builder.setItemList(waitingList).build()
-        }
-
-        if (isCalculating) {
-            return builder.setLoading(true).build()
-        }
-
-        val itemList = buildSelectableRouteList(str)
-        builder.setItemList(itemList)
-        if (routes.isNotEmpty()) {
-            builder.setNavigateAction(
-                Action.Builder()
-                    .setTitle(str.carActionStart)
-                    .setOnClickListener { startSelectedRoute() }
-                    .build()
+        return CarRoutePreviewTemplatePolicy.guardTemplateBuild(
+            context = app,
+            tag = "CarRoutePreviewScreen",
+            title = title,
+            fallbackMessage = str.carTemplateFallbackError
+        ) {
+            val mapStrip = if (carContext.carAppApiLevel >= 2) {
+                CarMapActionsHelper.buildMapActionStrip(carContext, renderer)
+            } else null
+            CarRoutePreviewTemplatePolicy.buildRoutePreviewTemplate(
+                carAppApiLevel = carContext.carAppApiLevel,
+                title = title,
+                isWaitingForGps = isWaitingForGps,
+                isCalculating = isCalculating,
+                routeError = routeError,
+                routes = routes,
+                selectedIndex = selectedIndex,
+                distanceUnit = settings.distanceUnit,
+                language = settings.language,
+                mapActionStrip = mapStrip,
+                onSelectRoute = { idx -> app.navigationHub.selectCandidateRoute(idx) },
+                onStartRoute = { startSelectedRoute() },
+                onRetry = { app.navigationHub.calculateRoutesForPlace(destination) }
             )
         }
-        return builder.build()
-    }
-
-    private fun buildApi7MapWithContentTemplate(
-        title: String,
-        str: com.example.i18n.AppStrings
-    ): Template {
-        val listBuilder = ItemList.Builder()
-            .setNoItemsMessage(routeError ?: str.missingRoutingTiles)
-        routes.forEachIndexed { idx, route ->
-            val tag = routeTag(route, str)
-            val summary = CarMapActionsHelper.buildRouteSummarySpannable(
-                durationSeconds = route.durationSeconds,
-                distanceMeters = route.distanceMeters,
-                unit = settings.distanceUnit,
-                suffixLabel = tag
-            )
-            val isSelected = idx == selectedIndex
-            val row = Row.Builder()
-                .setTitle(summary)
-                .addText(
-                    if (isSelected) "${str.carActionStart} · ${route.summaryLabel}" else route.summaryLabel
-                )
-                .setOnClickListener {
-                    if (selectedIndex == idx) {
-                        startSelectedRoute()
-                    } else {
-                        app.navigationHub.selectCandidateRoute(idx)
-                    }
-                }
-                .build()
-            listBuilder.addItem(row)
-        }
-
-        val contentTemplate = ListTemplate.Builder()
-            .setTitle(title)
-            .setHeaderAction(Action.BACK)
-            .setSingleList(listBuilder.build())
-            .build()
-
-        val startStrip = ActionStrip.Builder()
-            .addAction(
-                Action.Builder()
-                    .setTitle(str.carActionStart)
-                    .setOnClickListener { startSelectedRoute() }
-                    .build()
-            )
-            .build()
-
-        val mapController = MapController.Builder()
-            .setMapActionStrip(CarMapActionsHelper.buildMapActionStrip(carContext, renderer))
-            .build()
-
-        return MapWithContentTemplate.Builder()
-            .setContentTemplate(contentTemplate)
-            .setActionStrip(startStrip)
-            .setMapController(mapController)
-            .build()
-    }
-
-    private fun buildSelectableRouteList(str: com.example.i18n.AppStrings): ItemList {
-        val listBuilder = ItemList.Builder()
-            .setNoItemsMessage(routeError ?: str.missingRoutingTiles)
-        if (routes.isNotEmpty()) {
-            listBuilder
-                .setSelectedIndex(selectedIndex)
-                .setOnSelectedListener { idx ->
-                    app.navigationHub.selectCandidateRoute(idx)
-                }
-            routes.forEach { route ->
-                val tag = routeTag(route, str)
-                val summary = CarMapActionsHelper.buildRouteSummarySpannable(
-                    durationSeconds = route.durationSeconds,
-                    distanceMeters = route.distanceMeters,
-                    unit = settings.distanceUnit,
-                    suffixLabel = tag
-                )
-                val rowBuilder = Row.Builder().setTitle(summary)
-                if (route.summaryLabel.isNotBlank()) {
-                    rowBuilder.addText(route.summaryLabel)
-                }
-                listBuilder.addItem(rowBuilder.build())
-            }
-        }
-        return listBuilder.build()
-    }
-
-    private fun routeTag(route: OfflineRoute, str: com.example.i18n.AppStrings): String = when {
-        route.isFastestRoute -> str.carRouteFastestTag
-        route.isShortestRoute -> str.carRouteShortestTag
-        else -> ""
     }
 }

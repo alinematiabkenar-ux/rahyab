@@ -155,7 +155,7 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
     }
 
     fun cancelPendingRouteCalculation() {
-        headlessAutoNavigator.cancelPendingRoute()
+        headlessAutoNavigator.cancelPendingRoute(); phoneDelegate?.onCancelPendingRouteCalculation()
     }
 
     fun calculateRoutesForPlace(place: PlaceSearchResult, explicitOrigin: LatLon? = null) {

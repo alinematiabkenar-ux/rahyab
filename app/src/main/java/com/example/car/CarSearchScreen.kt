@@ -116,72 +116,50 @@ class CarSearchScreen(
 
     override fun onGetTemplate(): Template {
         val str = stringsFor(settings.language)
-        val isDriving = (app.locationTracker.currentFix.value?.speedMps ?: 0f) > 2.2f
-        val callback = object : SearchTemplate.SearchCallback {
-            override fun onSearchTextChanged(searchText: String) {
-                runOfflineSearch(searchText, immediate = false)
+        return CarRoutePreviewTemplatePolicy.guardTemplateBuild(app, "CarSearchScreen", str.carActionSearch, str.carTemplateFallbackError) {
+            val isDriving = (app.locationTracker.currentFix.value?.speedMps ?: 0f) > 2.2f
+            val callback = object : SearchTemplate.SearchCallback {
+                override fun onSearchTextChanged(searchText: String) { runOfflineSearch(searchText, immediate = false) }
+                override fun onSearchSubmitted(searchText: String) { runOfflineSearch(searchText, immediate = true) }
             }
-
-            override fun onSearchSubmitted(searchText: String) {
-                runOfflineSearch(searchText, immediate = true)
-            }
+            val builder = SearchTemplate.Builder(callback)
+                .setHeaderAction(Action.BACK)
+                .setSearchHint(if (isDriving) str.carSearchDrivingHint else str.carSearchHint)
+                .setShowKeyboardByDefault(!isDriving)
+                .setLoading(isSearching)
+            if (!isSearching) builder.setItemList(buildItemList(str))
+            builder.build()
         }
-
-        val builder = SearchTemplate.Builder(callback)
-            .setHeaderAction(Action.BACK)
-            .setSearchHint(if (isDriving) str.carSearchDrivingHint else str.carSearchHint)
-            .setShowKeyboardByDefault(!isDriving)
-            .setLoading(isSearching)
-
-        if (!isSearching) {
-            builder.setItemList(buildItemList(str))
-        }
-        return builder.build()
     }
 
     private fun buildItemList(str: com.example.i18n.AppStrings): ItemList {
         val ref = app.navigationHub.getCurrentReferenceLocation()
         val listBuilder = ItemList.Builder()
-
         if (queryText.isBlank()) {
             listBuilder.setNoItemsMessage(str.carNoSavedPlaces)
             val prioritized = savedPlaces.filter { it.type == SavedPlaceType.HOME.name } +
                 savedPlaces.filter { it.type == SavedPlaceType.WORK.name } +
                 savedPlaces.filter { it.type == SavedPlaceType.FAVORITE.name }.sortedByDescending { it.updatedAt } +
                 savedPlaces.filter { it.type == SavedPlaceType.RECENT.name }.sortedByDescending { it.updatedAt }
-
             prioritized.take(6).forEach { entity ->
-                val place = CarMapActionsHelper.savedEntityToPlace(entity, ref)
-                listBuilder.addItem(buildPlaceRow(place))
+                listBuilder.addItem(buildPlaceRow(CarMapActionsHelper.savedEntityToPlace(entity, ref)))
             }
         } else {
             listBuilder.setNoItemsMessage(missingSearchDiagnostic ?: str.carNoResults)
-            results.take(6).forEach { place ->
-                listBuilder.addItem(buildPlaceRow(place))
-            }
+            results.take(6).forEach { place -> listBuilder.addItem(buildPlaceRow(place)) }
         }
         return listBuilder.build()
     }
 
     private fun buildPlaceRow(place: PlaceSearchResult): Row {
-        val distStr = BilingualFormatter.formatDistance(
-            place.distanceMeters,
-            settings.distanceUnit,
-            settings.language
-        )
-        val subtitle = listOf(distStr, place.formattedAddress.take(42))
-            .filter { it.isNotBlank() }
-            .joinToString(" · ")
+        val distStr = BilingualFormatter.formatDistance(place.distanceMeters, settings.distanceUnit, settings.language)
+        val subtitle = listOf(distStr, place.formattedAddress.take(42)).filter { it.isNotBlank() }.joinToString(" · ")
         val rowBuilder = Row.Builder()
             .setTitle(place.name.ifBlank { place.formattedAddress })
             .setOnClickListener {
-                screenManager.push(
-                    CarRoutePreviewScreen(carContext, app, renderer, place)
-                )
+                CarScreenStackGuard.pushRoutePreviewIfNeeded(screenManager, carContext, app, renderer, place)
             }
-        if (subtitle.isNotBlank()) {
-            rowBuilder.addText(subtitle)
-        }
+        if (subtitle.isNotBlank()) rowBuilder.addText(subtitle)
         return rowBuilder.build()
     }
 }

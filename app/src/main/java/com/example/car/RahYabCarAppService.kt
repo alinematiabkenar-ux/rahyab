@@ -78,9 +78,9 @@ class RahYabCarSession : Session() {
                     val top = screenManager.top
                     val shouldShowNav = nav.isNavigating && nav.effectiveTravelMode == TravelMode.DRIVE
                     if (shouldShowNav && top !is CarNavigationScreen) {
-                        screenManager.popToRoot()
-                        screenManager.push(CarNavigationScreen(carContext, app, renderer))
-                        CarScreenDiagnosticsStore.onTopScreenChanged("CarNavigationScreen")
+                        if (CarScreenStackGuard.pushNavigationIfNeeded(screenManager, carContext, app, renderer)) {
+                            CarScreenDiagnosticsStore.onTopScreenChanged("CarNavigationScreen")
+                        }
                     } else if (!nav.isNavigating && top is CarNavigationScreen) {
                         screenManager.popToRoot()
                         CarScreenDiagnosticsStore.onTopScreenChanged("CarHomeScreen")
