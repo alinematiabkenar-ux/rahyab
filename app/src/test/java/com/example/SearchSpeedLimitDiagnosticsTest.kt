@@ -281,71 +281,158 @@ class SearchSpeedLimitDiagnosticsTest {
         )
         val settings = UserSettings(language = AppLanguage.ENGLISH, distanceUnit = DistanceUnit.IMPERIAL)
 
-        // On I-5 (index 1): should show 65 mph
+        // On I-5 (index 1, ~434 m from start at 28 m/s ≈ 16 s): should show 65 mph
         val resI5 = controller.processGpsFix(
             currentState = navState,
-            fix = GpsFix(lat = shape[1].lat, lon = shape[1].lon, speedMps = 28f, bearing = 0f, accuracyMeters = 4f, timestampMs = 1_000L),
+            fix = GpsFix(lat = shape[1].lat, lon = shape[1].lon, speedMps = 28f, bearing = 0f, hasBearing = true, accuracyMeters = 4f, timestampMs = 16_000L),
             dbHazards = emptyList(),
             userReports = emptyList(),
             unit = DistanceUnit.IMPERIAL,
             language = AppLanguage.ENGLISH,
             speedAudioEnabled = false,
-            settings = settings
+            settings = settings,
+            nowMs = 16_000L
         )
         navState = resI5.state
         assertEquals(65, navState.currentSpeedLimitMph)
 
-        // At transition onto Coburg Rd (index 2 & 3): should immediately update to 35 mph
+        // At transition onto Coburg Rd (index 2, ~445 m further at ~28 m/s -> 32 s): should immediately update to 35 mph
         val resCoburgStart = controller.processGpsFix(
             currentState = navState,
-            fix = GpsFix(lat = shape[2].lat, lon = shape[2].lon, speedMps = 16f, bearing = 45f, accuracyMeters = 4f, timestampMs = 2_000L),
+            fix = GpsFix(lat = shape[2].lat, lon = shape[2].lon, speedMps = 16f, bearing = 45f, hasBearing = true, accuracyMeters = 4f, timestampMs = 32_000L),
             dbHazards = emptyList(),
             userReports = emptyList(),
             unit = DistanceUnit.IMPERIAL,
             language = AppLanguage.ENGLISH,
             speedAudioEnabled = false,
-            settings = settings
+            settings = settings,
+            nowMs = 32_000L
         )
         navState = resCoburgStart.state
         assertEquals(35, navState.currentSpeedLimitMph)
 
+        // Mid Coburg Rd (index 3, ~445 m further at ~16 m/s -> 60 s): stays 35 mph
         val resCoburgMid = controller.processGpsFix(
             currentState = navState,
-            fix = GpsFix(lat = shape[3].lat, lon = shape[3].lon, speedMps = 15f, bearing = 0f, accuracyMeters = 4f, timestampMs = 3_000L),
+            fix = GpsFix(lat = shape[3].lat, lon = shape[3].lon, speedMps = 15f, bearing = 0f, hasBearing = true, accuracyMeters = 4f, timestampMs = 60_000L),
             dbHazards = emptyList(),
             userReports = emptyList(),
             unit = DistanceUnit.IMPERIAL,
             language = AppLanguage.ENGLISH,
             speedAudioEnabled = false,
-            settings = settings
+            settings = settings,
+            nowMs = 60_000L
         )
         navState = resCoburgMid.state
         assertEquals(35, navState.currentSpeedLimitMph)
 
-        // On untagged Oak St (index 4 & 5): speed limit MUST be null (hidden!)
+        // On untagged Oak St (index 4 & 5, physically spaced timestamps): speed limit MUST be null (hidden!)
         val resUntaggedStart = controller.processGpsFix(
             currentState = navState,
-            fix = GpsFix(lat = shape[4].lat, lon = shape[4].lon, speedMps = 10f, bearing = 45f, accuracyMeters = 4f, timestampMs = 4_000L),
+            fix = GpsFix(lat = shape[4].lat, lon = shape[4].lon, speedMps = 10f, bearing = 45f, hasBearing = true, accuracyMeters = 4f, timestampMs = 95_000L),
             dbHazards = emptyList(),
             userReports = emptyList(),
             unit = DistanceUnit.IMPERIAL,
             language = AppLanguage.ENGLISH,
             speedAudioEnabled = false,
-            settings = settings
+            settings = settings,
+            nowMs = 95_000L
         )
         assertNull("Speed limit must be null at start of untagged street", resUntaggedStart.state.currentSpeedLimitMph)
 
         val resUntaggedMid = controller.processGpsFix(
             currentState = resUntaggedStart.state,
-            fix = GpsFix(lat = shape[5].lat, lon = shape[5].lon, speedMps = 10f, bearing = 0f, accuracyMeters = 4f, timestampMs = 5_000L),
+            fix = GpsFix(lat = shape[5].lat, lon = shape[5].lon, speedMps = 10f, bearing = 0f, hasBearing = true, accuracyMeters = 4f, timestampMs = 135_000L),
             dbHazards = emptyList(),
             userReports = emptyList(),
             unit = DistanceUnit.IMPERIAL,
             language = AppLanguage.ENGLISH,
             speedAudioEnabled = false,
-            settings = settings
+            settings = settings,
+            nowMs = 135_000L
         )
         assertNull("Speed limit sign must stay hidden when OSM speed_limit is absent", resUntaggedMid.state.currentSpeedLimitMph)
+    }
+
+    @Test
+    fun part2b_speedLimitTransitions_highwayExitJitterAndDelayedLocationRecovery() {
+        val shape = listOf(
+            LatLon(44.05210, -123.08680), // 0: I-5 (65 mph)
+            LatLon(44.05600, -123.08680), // 1: I-5 (~434 m)
+            LatLon(44.06000, -123.08680), // 2: Exit onto Coburg Rd (35 mph, ~878 m)
+            LatLon(44.06000, -123.08120), // 3: Eastbound Coburg Rd (35 mph, ~1326 m)
+            LatLon(44.06000, -123.07560), // 4: Untagged Oak St (null, ~1774 m)
+            LatLon(44.06400, -123.07560)  // 5: Untagged Oak St end
+        )
+        val baseRoute = OfflineRoute(
+            id = "speed_transition_edge_cases",
+            summaryLabel = "I-5 Exit to Coburg Rd",
+            distanceMeters = 2_220.0,
+            durationSeconds = 130.0,
+            shape = shape,
+            maneuvers = listOf(
+                RouteManeuver(0, ManeuverType.DEPART, "Head north on I-5", listOf("I-5"), 878.0, 32.0, 0, 2, shape[0].lat, shape[0].lon, isHighwayRoad = true),
+                RouteManeuver(1, ManeuverType.EXIT_RIGHT, "Exit onto Coburg Rd", listOf("Coburg Rd"), 896.0, 55.0, 2, 4, shape[2].lat, shape[2].lon, isHighwayExitOrSplit = true),
+                RouteManeuver(2, ManeuverType.LEFT, "Turn left onto Oak St", listOf("Oak St"), 446.0, 43.0, 4, 5, shape[4].lat, shape[4].lon)
+            )
+        )
+        val traceJson = """
+            {
+              "edges": [
+                { "begin_shape_index": 0, "end_shape_index": 2, "speed_limit": 105, "lane_count": 3 },
+                { "begin_shape_index": 2, "end_shape_index": 4, "speed_limit": 56, "lane_count": 2 },
+                { "begin_shape_index": 4, "end_shape_index": 5, "speed_limit": 0, "lane_count": 1 }
+              ]
+            }
+        """.trimIndent()
+        val route = ValhallaResponseParser.enrichRouteWithTraceAttributes(baseRoute, traceJson)
+        val settings = UserSettings(language = AppLanguage.ENGLISH, distanceUnit = DistanceUnit.IMPERIAL)
+
+        // 1. Normal driving + GPS jitter across the 65 -> 35 boundary -> untagged road
+        val ctrl1 = NavigationSessionController()
+        var st1 = ActiveNavigationState(isNavigating = true, route = route)
+        st1 = ctrl1.processGpsFix(
+            st1, GpsFix(44.0545, -123.0868, bearing = 0f, hasBearing = true, speedMps = 28f, accuracyMeters = 5f, timestampMs = 10_000L),
+            emptyList(), emptyList(), DistanceUnit.IMPERIAL, AppLanguage.ENGLISH, false, settings, nowMs = 10_000L
+        ).state
+        assertEquals(65, st1.currentSpeedLimitMph)
+
+        // Approaching exit vertex with slight lateral GPS jitter (8 m east), heading turns eastbound (85 deg)
+        st1 = ctrl1.processGpsFix(
+            st1, GpsFix(44.0600, -123.0867, bearing = 85f, hasBearing = true, speedMps = 16f, accuracyMeters = 10f, timestampMs = 32_000L),
+            emptyList(), emptyList(), DistanceUnit.IMPERIAL, AppLanguage.ENGLISH, false, settings, nowMs = 32_000L
+        ).state
+        assertEquals("Heading + boundary transition onto Coburg Rd must show 35 mph", 35, st1.currentSpeedLimitMph)
+
+        // Jitter 10 m lateral on Coburg Rd still reports 35 mph (never reverts to obsolete 65 mph)
+        st1 = ctrl1.processGpsFix(
+            st1, GpsFix(44.06009, -123.0840, bearing = 92f, hasBearing = true, speedMps = 15f, accuracyMeters = 12f, timestampMs = 46_000L),
+            emptyList(), emptyList(), DistanceUnit.IMPERIAL, AppLanguage.ENGLISH, false, settings, nowMs = 46_000L
+        ).state
+        assertEquals(35, st1.currentSpeedLimitMph)
+
+        // Enter untagged Oak St -> must clear speed limit to null
+        st1 = ctrl1.processGpsFix(
+            st1, GpsFix(44.0615, -123.0756, bearing = 0f, hasBearing = true, speedMps = 11f, accuracyMeters = 6f, timestampMs = 110_000L),
+            emptyList(), emptyList(), DistanceUnit.IMPERIAL, AppLanguage.ENGLISH, false, settings, nowMs = 110_000L
+        ).state
+        assertNull("Untagged street must never keep previous 35 mph limit", st1.currentSpeedLimitMph)
+
+        // 2. Delayed GPS location recovery (25-second tunnel/outage from I-5 directly onto mid-Coburg Rd)
+        val ctrl2 = NavigationSessionController()
+        var st2 = ActiveNavigationState(isNavigating = true, route = route)
+        st2 = ctrl2.processGpsFix(
+            st2, GpsFix(shape[1].lat, shape[1].lon, bearing = 0f, hasBearing = true, speedMps = 28f, accuracyMeters = 5f, timestampMs = 15_000L),
+            emptyList(), emptyList(), DistanceUnit.IMPERIAL, AppLanguage.ENGLISH, false, settings, nowMs = 15_000L
+        ).state
+        assertEquals(65, st2.currentSpeedLimitMph)
+
+        // 25 s later GPS recovers directly onto Coburg Rd (900 m downstream, eastbound)
+        st2 = ctrl2.processGpsFix(
+            st2, GpsFix(shape[3].lat, shape[3].lon, bearing = 90f, hasBearing = true, speedMps = 15f, accuracyMeters = 6f, timestampMs = 40_000L),
+            emptyList(), emptyList(), DistanceUnit.IMPERIAL, AppLanguage.ENGLISH, false, settings, nowMs = 40_000L
+        ).state
+        assertEquals("Delayed GPS recovery onto 35 mph road must immediately display 35 mph", 35, st2.currentSpeedLimitMph)
     }
 
     // -------------------------------------------------------------------------

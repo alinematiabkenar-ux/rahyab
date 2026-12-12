@@ -220,7 +220,7 @@ class NavigationSessionController {
         val prevDistForManeuver = previousDistByManeuver[upcomingManeuver.index]
         val prevSignalPassed = previousSignalPassedByManeuver[upcomingManeuver.index]
         val voiceTrigger = NavigationVoiceTriggerPolicy.evaluateVoiceTrigger(
-            hasArrived = hasArrived, isWalkingMode = isWalk, speedMps = timingSpeedMps, isHighway = isHighway,
+            hasArrived = hasArrived || bestDist > 80.0, isWalkingMode = isWalk, speedMps = timingSpeedMps, isHighway = isHighway,
             upcomingManeuver = upcomingManeuver, approachManeuver = approachManeuver,
             distToNextManeuver = timingDistToNext, unit = unit, spokenForManeuver = spokenForManeuver,
             eventTimeMs = eventTimeMs, lastSpokenManeuverIndex = lastSpokenManeuverIndex,

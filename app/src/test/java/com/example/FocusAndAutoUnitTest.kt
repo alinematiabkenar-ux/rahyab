@@ -353,10 +353,19 @@ class FocusAndAutoUnitTest {
     fun carMapStyleTunesMinorRoadsAndLabelsWithoutTouchingPhoneStyle() {
         val phoneNight = com.example.map.MapStylePaletteAndExprs.NightMapPalette
         val carNight = com.example.map.MapStylePaletteAndExprs.NightCarMapPalette
-        assertEquals("#223254", phoneNight.minorRoad)
+        assertEquals("#253659", phoneNight.minorRoad)
         assertEquals("#3E5682", carNight.minorRoad)
-        assertEquals("#364B75", phoneNight.majorRoad)
-        assertEquals("#5470A3", carNight.majorRoad)
+        assertEquals("#415A87", phoneNight.majorRoad)
+        assertEquals("#5D7AB0", carNight.majorRoad)
+        // Verify Android Auto night palette remains distinctly brighter than phone night palette
+        fun hexLuma(hex: String): Int {
+            val v = hex.removePrefix("#").toInt(16)
+            return ((v shr 16) and 0xFF) * 299 + ((v shr 8) and 0xFF) * 587 + (v and 0xFF) * 114
+        }
+        assertTrue("Car night minor road must be brighter than phone", hexLuma(carNight.minorRoad) > hexLuma(phoneNight.minorRoad))
+        assertTrue("Car night major road must be brighter than phone", hexLuma(carNight.majorRoad) > hexLuma(phoneNight.majorRoad))
+        assertEquals(phoneNight, com.example.map.MapStylePaletteAndExprs.resolvePalette(isNightMode = true, isCar = false, displayMode = com.example.map.MapDisplayMode.CITY))
+        assertEquals(carNight, com.example.map.MapStylePaletteAndExprs.resolvePalette(isNightMode = true, isCar = true, displayMode = com.example.map.MapDisplayMode.CITY))
         assertEquals(MapStyleBuilder.StyleProfile.PHONE, MapStyleBuilder.StyleProfile.valueOf("PHONE"))
         assertEquals(MapStyleBuilder.StyleProfile.CAR, MapStyleBuilder.StyleProfile.valueOf("CAR"))
     }

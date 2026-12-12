@@ -1,6 +1,7 @@
 package com.example.car
 
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import androidx.car.app.CarAppService
 import androidx.car.app.Screen
@@ -21,14 +22,24 @@ import kotlinx.coroutines.launch
 /**
  * Android Auto entry point for RahYab offline turn-by-turn navigation.
  *
- * Uses [HostValidator.ALLOW_ALL_HOSTS_VALIDATOR] because this personal build is sideloaded
- * directly with Android Auto Developer Settings -> "Unknown sources" enabled, and is also
- * tested with the Desktop Head Unit (DHU).
+ * Debuggable builds allow all hosts (including local DHU/dev testing); release builds restrict
+ * connections to the official AndroidX Car App Library trusted hosts allowlist (Google Android
+ * Auto, Android Automotive OS, and DHU).
  */
 class RahYabCarAppService : CarAppService() {
 
     override fun createHostValidator(): HostValidator {
-        return HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
+        return createHostValidatorForFlags(applicationInfo.flags)
+    }
+
+    internal fun createHostValidatorForFlags(appFlags: Int): HostValidator {
+        return if ((appFlags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
+        } else {
+            HostValidator.Builder(applicationContext)
+                .addAllowedHosts(androidx.car.app.R.array.hosts_allowlist_sample)
+                .build()
+        }
     }
 
     override fun onCreateSession(): Session {
@@ -37,7 +48,7 @@ class RahYabCarAppService : CarAppService() {
 }
 
 /**
- * B1: Single source of truth for switching Android Auto between [CarHomeScreen] and
+ * B1/D3: Single source of truth for switching Android Auto between [CarHomeScreen] and
  * [CarNavigationScreen] whenever navigation starts or ends (from phone OR car).
  */
 class RahYabCarSession : Session() {
@@ -72,7 +83,19 @@ class RahYabCarSession : Session() {
         val initialNav = app.navigationHub.navigationState.value
         val startInNav = initialNav.isNavigating && initialNav.effectiveTravelMode == TravelMode.DRIVE
 
-        scope.launch {
+        val initialScreen: Screen = if (startInNav) {
+            screenManager.push(home)
+            CarScreenDiagnosticsStore.onTopScreenChanged("CarNavigationScreen")
+            CarNavigationScreen(carContext, app, renderer)
+        } else {
+            CarScreenDiagnosticsStore.onTopScreenChanged("CarHomeScreen")
+            home
+        }
+
+        // Dispatch on Dispatchers.Main (non-immediate) so the initial screen returned by
+        // onCreateScreen() is attached to ScreenManager before any reactive push/pop runs,
+        // eliminating duplicate CarNavigationScreen stacking on active-trip reconnect.
+        scope.launch(Dispatchers.Main) {
             app.navigationHub.navigationState.collectLatest { nav ->
                 runCatching {
                     val top = screenManager.top
@@ -91,14 +114,7 @@ class RahYabCarSession : Session() {
             }
         }
 
-        return if (startInNav) {
-            screenManager.push(home)
-            CarScreenDiagnosticsStore.onTopScreenChanged("CarNavigationScreen")
-            CarNavigationScreen(carContext, app, renderer)
-        } else {
-            CarScreenDiagnosticsStore.onTopScreenChanged("CarHomeScreen")
-            home
-        }
+        return initialScreen
     }
 
     override fun onCarConfigurationChanged(newConfiguration: Configuration) {

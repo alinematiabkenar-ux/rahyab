@@ -12,15 +12,27 @@ import kotlin.math.cos
  */
 internal object NavigationSimulationEngine {
 
+    const val MAX_DEAD_RECKONING_STEP_SECONDS = 5.0
+    const val MIN_DEAD_RECKONING_SPEED_MPS = 1.5f
+    const val MAX_DEAD_RECKONING_SPEED_MPS = 38.0f
+
     fun advanceDeadReckoning(
         currentState: ActiveNavigationState,
         elapsedSeconds: Double
     ): ActiveNavigationState {
         val route = currentState.route ?: return currentState.copy(isGpsSignalLost = true)
-        if (route.shape.size < 2) return currentState.copy(isGpsSignalLost = true)
-
-        val speedMps = currentState.currentSpeedMps.coerceAtLeast(8f)
-        val advanceMeters = speedMps * elapsedSeconds
+        if (route.shape.size < 2 || !elapsedSeconds.isFinite() || elapsedSeconds <= 0.0) {
+            return currentState.copy(isGpsSignalLost = true)
+        }
+        // Never invent forward motion when stationary or off-route; hold position with GPS-lost status.
+        val rawSpeed = currentState.smoothedSpeedMps.takeIf { it.isFinite() && it > 0f }
+            ?: currentState.currentSpeedMps
+        if (!rawSpeed.isFinite() || rawSpeed < MIN_DEAD_RECKONING_SPEED_MPS || currentState.isOffRoute) {
+            return currentState.copy(isGpsSignalLost = true)
+        }
+        val boundedSeconds = elapsedSeconds.coerceIn(0.0, MAX_DEAD_RECKONING_STEP_SECONDS)
+        val speedMps = rawSpeed.coerceIn(MIN_DEAD_RECKONING_SPEED_MPS, MAX_DEAD_RECKONING_SPEED_MPS)
+        val advanceMeters = speedMps * boundedSeconds
         val (newIdx, newLoc, newBearing) = NavigationGeometryHelper.advanceAlongShape(
             shape = route.shape,
             startIndex = currentState.snappedShapeIndex,

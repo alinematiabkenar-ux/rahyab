@@ -1,7 +1,6 @@
 package com.example
 
 import android.content.Context
-import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.BackupAndTransferManager
 import com.example.data.local.ReportType
@@ -11,6 +10,7 @@ import com.example.data.local.UserReportEntity
 import com.example.data.model.UsStatesCatalog
 import com.example.data.packs.StatePackManager
 import com.example.data.preferences.UserSettings
+import com.example.data.search.OfflinePlaceSearchEngine
 import com.example.data.search.RoadHazardPoint
 import com.example.i18n.AppLanguage
 import com.example.i18n.BilingualFormatter
@@ -43,9 +43,13 @@ import java.io.File
 @Config(sdk = [35])
 class RahYabNavigationTests {
 
+    private val hostSqliteDriver = RobolectricSqliteTestDriver()
+
+    private fun testSearchEngine(app: RahYabApplication): OfflinePlaceSearchEngine =
+        OfflinePlaceSearchEngine(app.packManager, app.database.savedPlaceDao(), sqliteDriver = hostSqliteDriver)
+
     private fun execBundledSql(dbFile: File, statements: List<String>) {
-        val driver = BundledSQLiteDriver()
-        val conn = driver.open(dbFile.absolutePath)
+        val conn = hostSqliteDriver.open(dbFile.absolutePath)
         try {
             for (sql in statements) {
                 val stmt = conn.prepare(sql)
@@ -149,7 +153,8 @@ class RahYabNavigationTests {
         val dbFile = createTempOregonFts5Db(context)
         try {
             val app = context as RahYabApplication
-            val results = app.offlineSearchEngine.searchAcrossDatabases(
+            val searchEngine = testSearchEngine(app)
+            val results = searchEngine.searchAcrossDatabases(
                 query = "Best Buy",
                 userLat = 44.0521,
                 userLon = -123.0868,
@@ -171,20 +176,21 @@ class RahYabNavigationTests {
         val dbFile = createTempOregonFts5Db(context)
         try {
             val app = context as RahYabApplication
+            val searchEngine = testSearchEngine(app)
 
-            val bestBuyFa = app.offlineSearchEngine.searchAcrossDatabases("بست بای", 44.0521, -123.0868, listOf("or" to dbFile))
+            val bestBuyFa = searchEngine.searchAcrossDatabases("بست بای", 44.0521, -123.0868, listOf("or" to dbFile))
             assertTrue("Expected Best Buy from بست بای", bestBuyFa.any { it.name == "Best Buy" })
 
-            val pharmacyFa = app.offlineSearchEngine.searchAcrossDatabases("داروخانه", 44.0521, -123.0868, listOf("or" to dbFile))
+            val pharmacyFa = searchEngine.searchAcrossDatabases("داروخانه", 44.0521, -123.0868, listOf("or" to dbFile))
             assertTrue("Expected Pharmacy from داروخانه", pharmacyFa.any { it.category.contains("pharmacy") })
 
-            val gasFa = app.offlineSearchEngine.searchAcrossDatabases("پمپ بنزین", 44.0521, -123.0868, listOf("or" to dbFile))
+            val gasFa = searchEngine.searchAcrossDatabases("پمپ بنزین", 44.0521, -123.0868, listOf("or" to dbFile))
             assertTrue("Expected Gas Station from پمپ بنزین", gasFa.any { it.category.contains("gas_station") })
 
-            val groceryFa = app.offlineSearchEngine.searchAcrossDatabases("سوپرمارکت", 44.0521, -123.0868, listOf("or" to dbFile))
+            val groceryFa = searchEngine.searchAcrossDatabases("سوپرمارکت", 44.0521, -123.0868, listOf("or" to dbFile))
             assertTrue("Expected Supermarket from سوپرمارکت", groceryFa.any { it.name == "Fred Meyer" })
 
-            val typoResults = app.offlineSearchEngine.searchAcrossDatabases("Bset Buy", 44.0521, -123.0868, listOf("or" to dbFile))
+            val typoResults = searchEngine.searchAcrossDatabases("Bset Buy", 44.0521, -123.0868, listOf("or" to dbFile))
             assertTrue("Expected Best Buy despite typo", typoResults.any { it.name == "Best Buy" })
 
             val savedHome = SavedPlaceEntity(
@@ -192,7 +198,7 @@ class RahYabNavigationTests {
                 address = "100 Willamette St, Eugene, OR", category = "home",
                 lat = 44.05, lon = -123.09, stateCode = "or"
             )
-            val homeResults = app.offlineSearchEngine.searchAcrossDatabases("خانه", 44.0521, -123.0868, listOf("or" to dbFile), listOf(savedHome))
+            val homeResults = searchEngine.searchAcrossDatabases("خانه", 44.0521, -123.0868, listOf("or" to dbFile), listOf(savedHome))
             assertEquals("My Home", homeResults.firstOrNull()?.name)
         } finally {
             dbFile.delete()
@@ -203,12 +209,13 @@ class RahYabNavigationTests {
     fun `Phase 1 - Corrupted database and invalid PMTiles never crash`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val app = context as RahYabApplication
+        val searchEngine = testSearchEngine(app)
         val corruptDb = File(context.cacheDir, "corrupt_places.db").apply { writeText("not a sqlite file") }
         val corruptPm = File(context.cacheDir, "corrupt.pmtiles").apply { writeText("bad header") }
         try {
             assertFalse(app.packManager.isValidPlacesDb(corruptDb))
             assertFalse(app.packManager.isValidPmtilesFile(corruptPm))
-            val results = app.offlineSearchEngine.searchAcrossDatabases("Best Buy", 44.0521, -123.0868, listOf("or" to corruptDb))
+            val results = searchEngine.searchAcrossDatabases("Best Buy", 44.0521, -123.0868, listOf("or" to corruptDb))
             assertTrue(results.isEmpty())
         } finally {
             corruptDb.delete()
@@ -415,7 +422,7 @@ class RahYabNavigationTests {
         val orDb = createTempOregonFts5Db(context)
         val waDb = createTempWashingtonFts5Db(context)
         try {
-            val crossStateResults = app.offlineSearchEngine.searchAcrossDatabases(
+            val crossStateResults = testSearchEngine(app).searchAcrossDatabases(
                 query = "Pike Place Market",
                 userLat = eugene.lat,
                 userLon = eugene.lon,

@@ -13,9 +13,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -60,6 +60,9 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
     private var headlessCachedHazards: List<RoadHazardPoint> = emptyList()
     private var headlessCachedFraCrossings: List<com.example.data.packs.FraCrossingRecord> = emptyList()
     private val headlessHpmsFallbackCache = HpmsSpeedFallbackCache()
+    val tripRecoveryStore = ActiveSessionRecoveryStore(app)
+    val latestSettings: StateFlow<UserSettings> = app.preferencesRepository.settingsFlow
+        .stateIn(hubScope, SharingStarted.Eagerly, UserSettings())
     val voiceSettingsBinder = com.example.voice.AppVoiceSettingsBinder(
         app.preferencesRepository.settingsFlow, com.example.voice.AppVoiceSettingsBinder.forVoiceManager(app.voiceGuidanceManager), hubScope
     ).also { it.start() }
@@ -224,6 +227,14 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
             headlessAutoNavigator.refreshRouteHazardsOffline(route) { hazards, fra ->
                 headlessCachedHazards = hazards; headlessCachedFraCrossings = fra
             }
+            val nowWall = System.currentTimeMillis()
+            tripRecoveryStore.saveActiveTrip(
+                RecoverableTripSnapshot(
+                    destinationId = dest.id, destinationName = dest.name, destinationAddress = dest.formattedAddress,
+                    destLat = dest.lat, destLon = dest.lon, travelMode = route.travelMode,
+                    routingPackCode = route.routingPackCode, startedAtMs = nowWall, lastActiveAtMs = nowWall
+                )
+            )
             val etaText = BilingualFormatter.formatDuration(route.durationSeconds, s.language)
             NavigationForegroundService.startOrUpdate(
                 context = app, title = "${dest.name} • $etaText", body = firstManeuver?.instructionEn ?: dest.name
@@ -247,7 +258,7 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
             return
         }
         app.locationTracker.setNavigationMode(false); app.voiceGuidanceManager.setNavigating(false)
-        sessionController.reset(); headlessLaneVoice.reset()
+        sessionController.reset(); headlessLaneVoice.reset(); tripRecoveryStore.clearActiveTrip()
         stateStore.clearSession()
         NavigationForegroundService.stop(app)
         hubScope.launch { app.packManager.applyPendingSwapsIfIdle() }
@@ -310,8 +321,8 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
                 while (ownerTracker.isCurrentOwner(NavigationOwner.HEADLESS) && navigationState.value.isNavigating &&
                     navigationState.value.isSimulatingDrive && !navigationState.value.hasArrived
                 ) {
-                    delay(300L)
-                    val s = currentSettings()
+                    kotlinx.coroutines.delay(300L)
+                    val s = latestSettings.value
                     val cur = navigationState.value
                     val batch = withContext(Dispatchers.Default) {
                         sessionController.advanceSimulationStep(
@@ -350,7 +361,7 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
                         stateStore.publishDisplayPose(cur, fix, hdg)
                         return@collect
                     }
-                    val s = currentSettings()
+                    val s = latestSettings.value
                     val res = sessionController.processGpsFix(
                         currentState = cur, fix = fix, dbHazards = headlessCachedHazards, userReports = emptyList(),
                         unit = s.distanceUnit, language = s.language, speedAudioEnabled = s.speedWarningAudioEnabled,
@@ -388,11 +399,15 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
         }
         if (chime) app.voiceGuidanceManager.playOverspeedChime()
         if (enriched.hasArrived && !wasArrived) {
+            tripRecoveryStore.clearActiveTrip()
             val arrivalType = enriched.route?.maneuvers?.lastOrNull()?.type ?: ManeuverType.ARRIVE
             app.voiceGuidanceManager.speakArrival(arrivalType, enriched.destinationName, s.language)
             headlessArrivalJob?.cancel()
-            headlessArrivalJob = hubScope.launch { delay(6000L); if (navigationState.value.hasArrived) stopNavigation() }
+            headlessArrivalJob = hubScope.launch { kotlinx.coroutines.delay(6000L); if (navigationState.value.hasArrived) stopNavigation() }
         } else {
+            val etaStr = BilingualFormatter.formatDuration(enriched.remainingTimeSeconds, s.language)
+            val stepBody = enriched.displayedManeuver?.let { m -> m.streetNames.firstOrNull()?.takeIf { it.isNotBlank() } ?: m.instructionEn } ?: enriched.destinationName
+            NavigationForegroundService.updateNotification(app, "${enriched.destinationName} • $etaStr", stepBody)
             headlessLaneVoice.dispatchVoiceForStep(
                 enriched = enriched, tfDecision = focusRes.turnFocusDecision, maneuverToSpeak = maneuverToSpeak,
                 settings = s, voiceManager = app.voiceGuidanceManager, currentStateProvider = { navigationState.value }
@@ -418,6 +433,5 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
         headlessArrivalJob?.cancel(); headlessArrivalJob = null
     }
 
-    private suspend fun currentSettings(): UserSettings =
-        runCatching { app.preferencesRepository.settingsFlow.first() }.getOrDefault(UserSettings())
+    private fun currentSettings(): UserSettings = latestSettings.value
 }

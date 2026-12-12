@@ -97,10 +97,12 @@ class RahYabApplication : Application() {
         // All heavy subsystems (MapLibre, Room, PackManager, TTS, Compass, Valhalla) are
         // initialized lazily so that if a crash log is pending on next launch, MainActivity
         // can show the safe crash recovery screen without touching any of them.
-        if (CrashLogManager.readPendingCrashLog(this) == null) {
+        if (CrashLogManager.readPendingCrashLog(this) == null &&
+            !android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+        ) {
             Thread({
                 com.example.data.packs.MapUpdateCheckWorker.schedulePeriodic(this)
-            }, "rahyab-work-init").start()
+            }, "rahyab-work-init").apply { isDaemon = true }.start()
         }
     }
 

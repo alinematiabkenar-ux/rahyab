@@ -115,6 +115,9 @@ fun DiagnosticsScreen(
     val wrongLaneReports by viewModel.wrongLaneReports.collectAsStateWithLifecycle()
     val wrongExitReports by viewModel.wrongExitReports.collectAsStateWithLifecycle()
     val carScreenDiag by com.example.car.CarScreenDiagnosticsStore.state.collectAsStateWithLifecycle()
+    val carSyncDiag by com.example.navigation.CarSyncDiagnosticsStore.snapshot.collectAsStateWithLifecycle()
+    val voiceDiag by com.example.voice.VoiceDiagnosticsStore.snapshot.collectAsStateWithLifecycle()
+    val locationReadiness by viewModel.locationReadiness.collectAsStateWithLifecycle()
     val mapDisplayDiag by com.example.map.MapDisplayDiagnosticsStore.state.collectAsStateWithLifecycle()
     val exitGoreCues by com.example.navigation.ExitGoreCueDiagnosticsStore.records.collectAsStateWithLifecycle()
     val laneVoiceLogs by com.example.navigation.LaneVoiceLogStore.entries.collectAsStateWithLifecycle()
@@ -307,6 +310,32 @@ fun DiagnosticsScreen(
                         value = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
                     )
                 }
+            }
+
+            // 1a. Consolidated Automotive Readiness Report & Offline Pre-Drive Self-Test (D15)
+            item {
+                DiagnosticsAutomotiveCard(
+                    reportInput = com.example.diagnostics.AutomotiveDiagnosticsReport.Input(
+                        settings = settings,
+                        installedPacks = installedPacks,
+                        routingSelfTests = routingSelfTests,
+                        lastRoute = lastRouteDiag,
+                        gpsFix = gpsFix,
+                        locationReadiness = locationReadiness,
+                        hasFineLocationPermission = hasFineLocationPermission,
+                        navState = navState,
+                        ttsInfo = ttsDiag,
+                        voiceDiag = voiceDiag,
+                        carScreenDiag = carScreenDiag,
+                        carViewDiag = com.example.car.CarViewDiagnosticsStore.snapshot(),
+                        carSyncDiag = carSyncDiag,
+                        recentErrorLines = errorLines,
+                        nowMs = nowMs
+                    ),
+                    strings = strings,
+                    language = language,
+                    onCopied = { viewModel.showSnackbar(it) }
+                )
             }
 
             // 1b. Android Auto Car Screen, Car View & Car Sync Diagnostics (A4 / S1 / V8)

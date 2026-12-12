@@ -5,10 +5,12 @@
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- Exclude large downloaded state packs & Valhalla tiles from 25 MB cloud backup quota
-             so Room DB and DataStore settings back up reliably while device storage preserves packs across upgrades. -->
+        <!-- Exclude large downloaded state packs, Valhalla tiles, voice models, and imagery
+             from 25 MB cloud backup quota so Room DB and DataStore settings back up reliably. -->
         <exclude domain="file" path="packs" />
         <exclude domain="file" path="valhalla_tiles" />
+        <exclude domain="file" path="voices" />
+        <exclude domain="file" path="imagery" />
     </cloud-backup>
     <device-transfer>
         <include domain="database" path="." />

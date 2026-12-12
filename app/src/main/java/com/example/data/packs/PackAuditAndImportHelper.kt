@@ -102,6 +102,9 @@ internal object PackAuditAndImportHelper {
                 )
             }
         }
+        if (manager.hasAnyValidValhallaTiles()) {
+            manager.cleanupLegacyUnifiedValhallaTilesOnce()
+        }
         manager.notifyPacksChangedInternal()
     }
 

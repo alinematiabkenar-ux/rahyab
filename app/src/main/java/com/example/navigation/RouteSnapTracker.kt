@@ -118,6 +118,36 @@ class RouteSnapTracker {
             return windowSnap
         }
 
+        // Forward on-route GPS gap/jump recovery: when a fix lands far beyond the forward progress
+        // window (> 100 m from window edge) yet sits directly on the route centerline ahead with
+        // compatible heading, recover immediately instead of clamping to a stale window boundary.
+        if (windowSnap.distanceMeters > FORWARD_GAP_RECOVERY_MIN_WINDOW_DIST_M &&
+            segRange.last < shape.lastIndex - 1
+        ) {
+            val forwardSnap = searchRange(
+                geoIndex = geoIndex,
+                fix = fix,
+                startSeg = segRange.last + 1,
+                endSegInclusive = shape.lastIndex - 1,
+                useHeading = useHeading,
+                validDistThreshold = validDistThreshold,
+                preferredProgressMeters = null
+            )
+            val forwardProgress = geoIndex.progressMeters(forwardSnap.segmentIndex, forwardSnap.point)
+            val headingAligned = !useHeading ||
+                GeoMath.angleDiffDegrees(fix.bearing.toDouble(), forwardSnap.roadBearing.toDouble()) <=
+                FORWARD_GAP_RECOVERY_MAX_HEADING_DIFF_DEG
+            if (forwardSnap.distanceMeters <= minOf(FORWARD_GAP_RECOVERY_MAX_ON_ROUTE_DIST_M, validDistThreshold) &&
+                forwardProgress > lastProgressMeters + FORWARD_GAP_RECOVERY_MIN_WINDOW_DIST_M &&
+                headingAligned
+            ) {
+                consecutivePoorWindowFixes = 0
+                lastProgressMeters = forwardProgress
+                lastGoodEventTimeMs = eventTimeMs
+                return forwardSnap
+            }
+        }
+
         // Poor window fix: only fall back to whole-route after 3 consecutive poor fixes
         consecutivePoorWindowFixes++
         if (consecutivePoorWindowFixes < WHOLE_ROUTE_FALLBACK_CONSECUTIVE_FIXES) {
@@ -209,12 +239,39 @@ class RouteSnapTracker {
         }
 
         val useValidTier = useHeading && hasHeadingValid
-        val bestTierScore = if (useValidTier) bestValidScore else bestOverallScore
+        var bestTierScore = if (useValidTier) bestValidScore else bestOverallScore
         var bestIdx = if (useValidTier) bestValidIdx else bestOverallIdx
         var bestPoint = if (useValidTier) bestValidPoint else bestOverallPoint
         var bestDist = if (useValidTier) bestValidDist else bestOverallDist
         var bestBearing = if (useValidTier) bestValidBearing else bestOverallBearing
-        val bestT = if (useValidTier) bestValidT else bestOverallT
+        var bestT = if (useValidTier) bestValidT else bestOverallT
+
+        // Boundary vertex continuity: if the match sits at the exact end (t >= 0.999) of the window's
+        // final segment hi, inspect the immediately adjacent outgoing segment hi + 1 so speed limits
+        // and road attributes transition cleanly at segment boundaries.
+        if (bestIdx == hi && bestT >= 0.999 && hi < shape.lastIndex - 1) {
+            val nextIdx = hi + 1
+            val nextProj = projectOntoSegment(fix.lat, fix.lon, shape[nextIdx], shape[nextIdx + 1])
+            val nextBearing = GeoMath.initialBearingDegrees(shape[nextIdx], shape[nextIdx + 1])
+            val nextHeadingOk = !useHeading ||
+                GeoMath.angleDiffDegrees(fix.bearing.toDouble(), nextBearing) <= HEADING_MAX_DIFF_DEGREES
+            if (nextProj.t < 0.999 && nextProj.distMeters <= bestDist + 0.05 && nextHeadingOk) {
+                val nextScore = if (useHeading) {
+                    nextProj.distMeters + HEADING_PENALTY_METERS_PER_DEG *
+                        GeoMath.angleDiffDegrees(fix.bearing.toDouble(), nextBearing)
+                } else {
+                    nextProj.distMeters
+                }
+                if (nextScore <= bestTierScore + 0.05) {
+                    bestTierScore = nextScore
+                    bestIdx = nextIdx
+                    bestPoint = nextProj.point
+                    bestDist = nextProj.distMeters
+                    bestBearing = nextBearing.toFloat()
+                    bestT = nextProj.t
+                }
+            }
+        }
 
         if (preferredProgressMeters == null) {
             return NavigationSessionController.SnapProjection(
@@ -309,5 +366,8 @@ class RouteSnapTracker {
         private const val HEADING_PENALTY_METERS_PER_DEG = 0.4
         private const val HEADING_MAX_DIFF_DEGREES = 75.0
         private const val BASE_VALID_DIST_METERS = 30.0
+        private const val FORWARD_GAP_RECOVERY_MIN_WINDOW_DIST_M = 100.0
+        private const val FORWARD_GAP_RECOVERY_MAX_ON_ROUTE_DIST_M = 15.0
+        private const val FORWARD_GAP_RECOVERY_MAX_HEADING_DIFF_DEG = 50.0
     }
 }

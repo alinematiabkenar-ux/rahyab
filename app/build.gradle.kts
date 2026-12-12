@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.rahyab.kqzmxv"
     minSdk = 24
     targetSdk = 36
-    versionCode = 75
-    versionName = "75.0"
+    versionCode = 76
+    versionName = "76.0"
 
     ndk {
       abiFilters += listOf("arm64-v8a", "x86_64")
@@ -72,7 +72,16 @@ android {
       useLegacyPackaging = false
     }
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all {
+        it.maxHeapSize = "1024m"
+        it.maxParallelForks = 3
+        it.forkEvery = 1L
+      }
+    }
+  }
   lint {
     checkReleaseBuilds = false
   }

@@ -6,9 +6,11 @@
    See https://developer.android.com/about/versions/12/backup-restore
 -->
 <full-backup-content>
-    <!-- Exclude large downloaded offline map packs & extracted Valhalla tiles from 25 MB cloud backup
-         so app upgrades preserve Room DB metadata, DataStore preferences, and local files cleanly. -->
+    <!-- Exclude large downloaded offline map packs, Valhalla tiles, voice models, and imagery
+         from 25 MB cloud backup so upgrades preserve Room DB metadata and DataStore cleanly. -->
     <exclude domain="file" path="packs" />
     <exclude domain="file" path="valhalla_tiles" />
+    <exclude domain="file" path="voices" />
+    <exclude domain="file" path="imagery" />
 </full-backup-content>
 

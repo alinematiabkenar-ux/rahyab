@@ -125,8 +125,17 @@ class LocationSubscriptionController(
         return false
     }
 
-    fun markFusedAsyncFailure(reason: String) = synchronized(lock) {
+    fun markFusedAsyncFailure(reason: String, fallbackSpec: LocationRequestSpec? = null) = synchronized(lock) {
         isFusedSubscribed = false
+        if (!isGpsFallbackActive && fallbackSpec != null && hasLocationPermission() && isLocationEnabled()) {
+            val gpsResult = runCatching { requestGpsFallback(fallbackSpec) }.getOrElse { Result.failure(it) }
+            if (gpsResult.isSuccess) {
+                isGpsFallbackActive = true
+                isTracking = true
+                recordFailureLocked("fused_async_failed_fallback_gps: $reason")
+                return@synchronized
+            }
+        }
         if (!isGpsFallbackActive) {
             isTracking = false
         }

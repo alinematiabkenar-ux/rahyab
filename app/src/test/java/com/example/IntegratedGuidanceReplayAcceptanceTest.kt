@@ -315,14 +315,27 @@ class IntegratedGuidanceReplayAcceptanceTest {
         )
         assertFalse("Camera must NOT zoom prematurely at 2 miles when set to 500 m", cues[0].focusActiveAtCue)
         assertFalse("Camera must NOT zoom prematurely at 1 mile when set to 500 m", cues[1].focusActiveAtCue)
-        assertTrue("Camera MUST enter Turn Focus at 500 m", cues[2].focusActiveAtCue)
-        assertTrue("Top lane panel MUST be visible at 500 m", cues[2].lanePanelVisibleAtCue)
+        // Speech latency compensation submits STAGE_HW_500M ~0.6 s + 0.35 s early (~500..540 m) so actual
+        // audio playback starts right at 500 m, while Turn Focus camera activates at the user's 500 m setting.
+        val hw500Cue = cues[2]
+        assertTrue("500 m TTS submission must occur with latency lead in 490..545 m (got ${hw500Cue.remainingMeters})", hw500Cue.remainingMeters in 490.0..545.0)
+        val expectedSpeechStartDist = com.example.navigation.SpeechTimingEstimator.expectedDistanceAtSpeechStartMeters(
+            currentDistanceMeters = hw500Cue.remainingMeters,
+            speedMps = 29.0f,
+            language = AppLanguage.ENGLISH
+        )
+        assertTrue(
+            "Expected 500 m audio playback start must align with 500 m decision point (got $expectedSpeechStartDist m)",
+            expectedSpeechStartDist in 470.0..525.0
+        )
+        assertTrue("Top lane panel MUST be visible at 500 m", hw500Cue.lanePanelVisibleAtCue)
         assertTrue("2 mi cue must mention two miles & Exit 195 on the right: ${cues[0].textEn}", cues[0].textEn.contains("In two miles, take Exit 195 on the right"))
         assertTrue("1 mi cue must mention one mile & right two lanes for Exit 195: ${cues[1].textEn}", cues[1].textEn.contains("In one mile, use the right two lanes for Exit 195"))
         assertTrue("500 m cue must use mixed units 'In 500 meters': ${cues[2].textEn}", cues[2].textEn.contains("In 500 meters, take Exit 195 on the right"))
         assertTrue("Final cue must say Exit 195 ... now: ${cues[3].textEn}", cues[3].textEn.contains("Take Exit 195") && cues[3].textEn.contains("now"))
         assertNotNull("First camera move must trigger near 500 m", firstCameraFocusDist)
         assertTrue("First camera move must be inside 470..520 m, got $firstCameraFocusDist", firstCameraFocusDist!! in 470.0..520.0)
+        assertTrue("Final exit cue must have Turn Focus camera active", cues[3].focusActiveAtCue)
         assertTrue("Outgoing ramp path must be built during highway focus", sawOutgoingRampPath)
         assertNotNull("Focus must persist onto ramp and release once established", focusReleasePastPivotDist)
         assertTrue("Focus must hold well past exit gore before releasing (got $focusReleasePastPivotDist m)", focusReleasePastPivotDist!! >= 80.0)
@@ -668,11 +681,26 @@ class IntegratedGuidanceReplayAcceptanceTest {
         assertNull(r1.maneuverToSpeak)
         st = r1.state
 
-        // Step 2: GPS gap straight to 450 m away -> MUST play ONLY STAGE_HW_500M (never 1 mi backlog!)
+        // Step 2: Extreme GPS jump straight to 450 m away (dt = 14 s) -> MUST play ONLY STAGE_HW_500M (never obsolete 1 mi!)
         val (_, loc450, brg450) = NavigationGeometryHelper.advanceAlongShape(shape, 0, pivotProgress - 450.0)
         val r2 = ctrl.processGpsFix(st, GpsFix(loc450.lat, loc450.lon, brg450, speedMps = 28f, accuracyMeters = 4f, timestampMs = 15_000L), emptyList(), emptyList(), DistanceUnit.IMPERIAL, AppLanguage.ENGLISH, false, nowMs = 15_000L)
         assertEquals(NavigationSessionController.STAGE_HW_500M, r2.maneuverToSpeak?.second)
         st = r2.state
+
+        // Step 2b: Physically realistic 48 s GPS interruption (1,350 m at 28 m/s) -> ALSO plays ONLY STAGE_HW_500M (never 1 mi!)
+        val realisticCtrl = NavigationSessionController()
+        val realisticStart = realisticCtrl.processGpsFix(
+            ActiveNavigationState(isNavigating = true, route = route, currentManeuverIndex = 1, snappedLocation = shape[0], snappedBearing = 0f),
+            GpsFix(loc1800.lat, loc1800.lon, brg1800, hasBearing = true, speedMps = 28f, accuracyMeters = 4f, timestampMs = 1_000L),
+            emptyList(), emptyList(), DistanceUnit.IMPERIAL, AppLanguage.ENGLISH, false, nowMs = 1_000L
+        )
+        assertNull(realisticStart.maneuverToSpeak)
+        val realisticRecovered = realisticCtrl.processGpsFix(
+            realisticStart.state,
+            GpsFix(loc450.lat, loc450.lon, brg450, hasBearing = true, speedMps = 28f, accuracyMeters = 4f, timestampMs = 49_000L),
+            emptyList(), emptyList(), DistanceUnit.IMPERIAL, AppLanguage.ENGLISH, false, nowMs = 49_000L
+        )
+        assertEquals(NavigationSessionController.STAGE_HW_500M, realisticRecovered.maneuverToSpeak?.second)
 
         // Step 3: GPS jitter back to 510 m then forward to 440 m -> MUST NOT repeat STAGE_HW_500M or play 1 mi!
         val (_, loc510, brg510) = NavigationGeometryHelper.advanceAlongShape(shape, 0, pivotProgress - 510.0)

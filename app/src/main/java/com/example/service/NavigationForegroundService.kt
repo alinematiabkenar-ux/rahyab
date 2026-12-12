@@ -80,11 +80,18 @@ class NavigationForegroundService : Service() {
             return START_NOT_STICKY
         }
 
-        // Notification "Stop" action button -> notify UI and stop cleanly using startId
+        // Notification "Stop" action button -> stop active hub navigation (works even headless
+        // when MainActivity is not alive), notify UI, and stop cleanly using startId.
         if (intent.action == ACTION_STOP) {
             shouldRemainRunning = false
             isServiceCreatedAndRunning = false
             resetThrottleState()
+            runCatching {
+                val app = applicationContext as? com.example.RahYabApplication
+                if (app != null && app.navigationHub.navigationState.value.isNavigating) {
+                    app.navigationHub.stopNavigation()
+                }
+            }
             sendBroadcast(Intent(BROADCAST_NAVIGATION_STOPPED).setPackage(packageName))
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf(startId)

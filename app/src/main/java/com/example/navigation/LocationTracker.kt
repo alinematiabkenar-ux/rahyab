@@ -58,6 +58,7 @@ class LocationTracker(context: Context) {
     private val holdRegistry = GpsHoldRegistry()
     private var providersReceiverRegistered = false
     private var lastAcceptedElapsedMs: Long = 0L
+    private var lastAcceptedFixElapsedMs: Long = 0L
     private var lastAcceptedAccuracyMeters: Float = Float.MAX_VALUE
 
     private val fusedFallbackRunnable = Runnable { activateGpsFallbackIfNeeded() }
@@ -105,7 +106,10 @@ class LocationTracker(context: Context) {
                     .build()
                 fusedClient.requestLocationUpdates(req, fusedCallback, Looper.getMainLooper())
                     .addOnFailureListener { err: Exception ->
-                        subscriptions.markFusedAsyncFailure(err.message ?: err.javaClass.simpleName)
+                        subscriptions.markFusedAsyncFailure(
+                            reason = err.message ?: err.javaClass.simpleName,
+                            fallbackSpec = spec
+                        )
                         refreshReadiness()
                     }
                 Unit
@@ -231,6 +235,7 @@ class LocationTracker(context: Context) {
     internal fun setFixForTesting(fix: GpsFix?) { _currentFix.value = fix; refreshReadiness() }
 
     private fun isUsableLastKnownLocation(loc: Location): Boolean {
+        if (!isValidCoordinate(loc.latitude, loc.longitude)) return false
         if (!loc.hasAccuracy() || loc.accuracy <= 0f || loc.accuracy > MAX_LAST_KNOWN_ACCURACY_M) return false
         val ageMs = when {
             loc.elapsedRealtimeNanos > 0L -> (SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos) / 1_000_000L
@@ -240,10 +245,15 @@ class LocationTracker(context: Context) {
         return ageMs in 0L..MAX_LAST_KNOWN_AGE_MS
     }
 
-    private fun emitLocation(loc: Location) {
+    internal fun emitLocation(loc: Location) {
+        if (!isValidCoordinate(loc.latitude, loc.longitude)) return
         val prev = _currentFix.value
         val nowElapsed = SystemClock.elapsedRealtime()
-        val incomingAccuracy = if (loc.hasAccuracy() && loc.accuracy > 0f) loc.accuracy else Float.MAX_VALUE
+        val fixElapsedMs = if (loc.elapsedRealtimeNanos > 0L) loc.elapsedRealtimeNanos / 1_000_000L else nowElapsed
+        if (prev != null && loc.elapsedRealtimeNanos > 0L && lastAcceptedFixElapsedMs > 0L && fixElapsedMs <= lastAcceptedFixElapsedMs) {
+            return
+        }
+        val incomingAccuracy = if (loc.hasAccuracy() && loc.accuracy > 0f && loc.accuracy.isFinite()) loc.accuracy else Float.MAX_VALUE
         if (prev != null) {
             val elapsedSinceLast = nowElapsed - lastAcceptedElapsedMs
             if (elapsedSinceLast in 0L..RECENT_FIX_WINDOW_MS && incomingAccuracy > lastAcceptedAccuracyMeters &&
@@ -251,10 +261,11 @@ class LocationTracker(context: Context) {
             ) return
         }
         val nowWallMs = loc.time.takeIf { it > 0 } ?: System.currentTimeMillis()
-        val speedMps = if (loc.hasSpeed()) loc.speed.coerceAtLeast(0f) else 0f
-        val locHasRealBearing = loc.hasBearing() && speedMps > MIN_BEARING_SPEED_MPS
+        val speedMps = if (loc.hasSpeed() && loc.speed.isFinite()) loc.speed.coerceAtLeast(0f) else 0f
+        val hasValidBearing = loc.hasBearing() && loc.bearing.isFinite()
+        val locHasRealBearing = hasValidBearing && speedMps > MIN_BEARING_SPEED_MPS
         val bearing = when {
-            locHasRealBearing || (loc.hasBearing() && speedMps > 0.5f) -> loc.bearing
+            locHasRealBearing || (hasValidBearing && speedMps > 0.5f) -> ((loc.bearing % 360f) + 360f) % 360f
             else -> prev?.bearing ?: 0f
         }
         val bearingTimestampMs = when {
@@ -262,12 +273,13 @@ class LocationTracker(context: Context) {
             prev?.hasBearing == true -> prev.bearingTimestampMs
             else -> 0L
         }
-        lastAcceptedElapsedMs = nowElapsed; lastAcceptedAccuracyMeters = incomingAccuracy
-        val fixElapsedMs = if (loc.elapsedRealtimeNanos > 0L) loc.elapsedRealtimeNanos / 1_000_000L else nowElapsed
+        lastAcceptedElapsedMs = nowElapsed
+        if (loc.elapsedRealtimeNanos > 0L) lastAcceptedFixElapsedMs = fixElapsedMs
+        lastAcceptedAccuracyMeters = incomingAccuracy
         _currentFix.value = GpsFix(
             lat = loc.latitude, lon = loc.longitude, bearing = bearing, speedMps = speedMps,
-            accuracyMeters = if (loc.hasAccuracy()) loc.accuracy.coerceAtLeast(0f) else 0f,
-            timestampMs = nowWallMs, hasBearing = loc.hasBearing(), bearingTimestampMs = bearingTimestampMs,
+            accuracyMeters = if (loc.hasAccuracy() && loc.accuracy.isFinite()) loc.accuracy.coerceAtLeast(0f) else 0f,
+            timestampMs = nowWallMs, hasBearing = hasValidBearing, bearingTimestampMs = bearingTimestampMs,
             provider = loc.provider?.takeIf { it.isNotBlank() } ?: if (subscriptions.isGpsFallbackActive) "gps" else "fused",
             elapsedRealtimeMs = fixElapsedMs
         )
@@ -282,6 +294,11 @@ class LocationTracker(context: Context) {
         const val FUSED_FALLBACK_TIMEOUT_MS = 3_000L
         const val NAV_INTERVAL_MS = 1_000L; const val FOREGROUND_MAP_INTERVAL_MS = 2_000L; const val BACKGROUND_LOW_POWER_INTERVAL_MS = 10_000L
         const val MIN_BEARING_SPEED_MPS = 1.34112f; const val MAX_ROUTING_BEARING_AGE_MS = 10_000L
+
+        fun isValidCoordinate(lat: Double, lon: Double): Boolean =
+            lat.isFinite() && lon.isFinite() &&
+                lat in -90.0..90.0 && lon in -180.0..180.0 &&
+                !(lat == 0.0 && lon == 0.0)
 
         fun resolveRoutingHeadingDegrees(fix: GpsFix?, nowMs: Long = System.currentTimeMillis()): Float? {
             if (fix == null || !fix.hasBearing || fix.speedMps <= MIN_BEARING_SPEED_MPS) return null

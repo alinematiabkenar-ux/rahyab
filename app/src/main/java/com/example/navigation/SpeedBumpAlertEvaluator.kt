@@ -90,6 +90,7 @@ class SpeedBumpAlertEvaluator {
 
     companion object {
         const val SPEED_30_MPH_MPS = 13.4112f
+        const val MIN_BANNER_SPEED_MPS = 0.8f // ~1.8 mph; blocks stationary GPS drift while showing < 5 mph banner
         const val MIN_SPEECH_SPEED_MPS = 2.2352f // ~5 mph
         const val ALERT_DISTANCE_UNDER_30_MPH_M = 120.0
         const val ALERT_DISTANCE_30_PLUS_MPH_M = 200.0
@@ -138,7 +139,7 @@ class SpeedBumpAlertEvaluator {
                 val isAhead = if (routeSlice != null && routeSlice.size >= 2) {
                     isPointNearPolyline(bump.lat, bump.lon, routeSlice, ROUTE_LATERAL_TOLERANCE_M)
                 } else {
-                    if (speedMps < RouteHazardCorridorIndex.FREE_DRIVE_MIN_SPEED_MPS || !headingDegrees.isFinite()) {
+                    if (speedMps < MIN_BANNER_SPEED_MPS || !headingDegrees.isFinite()) {
                         false
                     } else {
                         val bearingToBump = GeoMath.initialBearingDegrees(userLat, userLon, bump.lat, bump.lon)

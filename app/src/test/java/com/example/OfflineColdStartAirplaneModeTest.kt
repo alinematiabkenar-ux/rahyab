@@ -145,6 +145,49 @@ class OfflineColdStartAirplaneModeTest {
     }
 
     @Test
+    fun coldStartUpgrade_preservesPerStateOregonTilesAndDefersLegacyCleanupIfReplacementUnusable() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<RahYabApplication>()
+        app.networkStatusMonitor.setOverrideStateForTesting(NetworkState(isOnline = false))
+        val fakePackDao = InMemoryInstalledPackDao()
+        val manager = StatePackManager(app, fakePackDao)
+
+        // 1. Corrupt/unreadable Oregon tar with NO valid per-state tiles -> legacy 0/1/2 MUST NOT be deleted
+        val orDir = manager.stateDir("or").apply { mkdirs() }
+        manager.valhallaTarFile("or").writeBytes(ByteArray(1024)) // all-zero invalid tar header
+        val legacyRoot = File(app.filesDir, "valhalla_tiles").apply { mkdirs() }
+        val legacy0 = File(legacyRoot, "0/000/001.gph").apply { parentFile?.mkdirs(); writeBytes(ByteArray(64) { 0x11 }) }
+        val legacy1 = File(legacyRoot, "1/000/002.gph").apply { parentFile?.mkdirs(); writeBytes(ByteArray(64) { 0x22 }) }
+        val legacy2 = File(legacyRoot, "2/000/003.gph").apply { parentFile?.mkdirs(); writeBytes(ByteArray(64) { 0x33 }) }
+        manager.auditInstalledPacks()
+        assertTrue("Legacy tile 0 must be preserved when replacement per-state routing is unusable", legacy0.exists())
+        assertTrue("Legacy tile 1 must be preserved when replacement per-state routing is unusable", legacy1.exists())
+        assertTrue("Legacy tile 2 must be preserved when replacement per-state routing is unusable", legacy2.exists())
+
+        // 2. Install valid Oregon pack AND valid per-state valhalla_tiles/or/ extracted tiles
+        installRealisticOregonPack(manager)
+        val perStateOrTile = File(legacyRoot, "or/2/000/123.gph").apply {
+            parentFile?.mkdirs()
+            writeBytes("VALID_OR_PER_STATE_TILE".toByteArray(StandardCharsets.UTF_8))
+        }
+        manager.auditInstalledPacks()
+
+        // Legacy 0/1/2 MUST now be removed while valhalla_tiles/or/ is strictly preserved!
+        assertFalse("Legacy valhalla_tiles/0 must be removed after per-state routing is verified", File(legacyRoot, "0").exists())
+        assertFalse("Legacy valhalla_tiles/1 must be removed after per-state routing is verified", File(legacyRoot, "1").exists())
+        assertFalse("Legacy valhalla_tiles/2 must be removed after per-state routing is verified", File(legacyRoot, "2").exists())
+        assertTrue("Per-state valhalla_tiles/or/ directory MUST be preserved", File(legacyRoot, "or").exists())
+        assertTrue("Per-state Oregon .gph tile MUST remain intact", perStateOrTile.exists())
+        assertEquals("VALID_OR_PER_STATE_TILE", perStateOrTile.readText(StandardCharsets.UTF_8))
+        assertTrue("Oregon routing must be usable offline after upgrade", manager.hasUsableRoutingForState("or"))
+
+        // 3. Simulated cold restart: new StatePackManager audit preserves valhalla_tiles/or/ and Oregon stays ready
+        val restartedManager = StatePackManager(app, fakePackDao)
+        restartedManager.auditInstalledPacks()
+        assertTrue("Per-state Oregon tile must survive app restart", perStateOrTile.exists())
+        assertTrue("Oregon routing must stay usable after restart", restartedManager.hasUsableRoutingForState("or"))
+    }
+
+    @Test
     fun offlineFirstSearch_unqueriedAddressAndEnFaNearMeGasStationsRankNearestWithoutNetwork() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<RahYabApplication>()
         app.networkStatusMonitor.setOverrideStateForTesting(NetworkState(isOnline = false))
