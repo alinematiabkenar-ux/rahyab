@@ -41,6 +41,14 @@ fun DiagnosticsVoiceSectionContent(strings: AppStrings, onCopied: (String) -> Un
             strings.diagVoiceModelLoadLabel,
             if (snapshot.modelLoadTimeMs > 0L) "${snapshot.modelLoadTimeMs} ms" else "—"
         )
+        VoiceDiagRow(
+            strings.diagVoiceDictionaryLabel,
+            VoiceDiagnosticsStore.formatDictionaryStatus(snapshot)
+        )
+        VoiceDiagRow(
+            strings.diagVoicePrerenderCacheHitsLabel,
+            snapshot.prerenderCacheHits.toString()
+        )
         if (!snapshot.abiFallbackNotice.isNullOrBlank()) {
             Surface(
                 shape = RoundedCornerShape(10.dp),

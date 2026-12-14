@@ -482,6 +482,7 @@ interface AppStrings {
     val speedLimitEstimatedLabel: String
     // LN3: Lane Highlight on Map
     val laneHighlightOnMapToggle: String
+    val showVehicleInRecommendedLaneToggle: String
     val laneHighlightColorLabel: String
     val laneColorRed: String
     val laneColorBlue: String
@@ -799,6 +800,7 @@ interface AppStrings {
     val safeModeBannerTitle: String; val safeModeBannerMessageFormat: String; val safeModeRestoreSettingsButton: String
     val safeModeDisabledMapMode: String; val safeModeDisabledBuiltInVoice: String; val safeModeDisabledTurnFocus3D: String; val safeModeDisabledCarRenderer: String; val safeModeDisabledRouteExtras: String
     val diagSectionMainThreadStalls: String; val diagNoMainThreadStalls: String
+    val diagVoiceDictionaryLabel: String; val diagVoicePrerenderCacheHitsLabel: String
 }
 
 val LocalAppStrings = compositionLocalOf<AppStrings> { EnglishStrings }

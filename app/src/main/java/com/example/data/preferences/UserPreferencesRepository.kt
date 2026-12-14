@@ -254,6 +254,7 @@ class UserPreferencesRepository(private val context: Context) {
                 minimalAlertsEnabled = GuidePreferencesHelper.readMinimalAlertsEnabled(prefs),
                 minimalAlertsSavedSnapshot = GuidePreferencesHelper.readMinimalAlertsSnapshot(prefs),
                 autoDeclutterDriveScreen = GuidePreferencesHelper.readAutoDeclutterDrive(prefs),
+                showVehicleInRecommendedLane = GuidePreferencesHelper.readShowVehicleInRecommendedLane(prefs),
                 voiceConfig = VoicePreferencesHelper.readVoicePreferences(prefs),
                 lastValidPhoneViewport = PhoneViewportPreferencesHelper.read(prefs)
             )
@@ -286,11 +287,8 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setSpeedWarningThresholdMph(thresholdMph: Int) { context.rahYabDataStore.edit { it[Keys.SPEED_THRESHOLD_MPH] = thresholdMph.coerceIn(0, 15) } }
     suspend fun setJunctionPreviewEnabled(enabled: Boolean) { context.rahYabDataStore.edit { it[Keys.JUNCTION_PREVIEW_ENABLED] = enabled } }
     suspend fun setLaneHighlightOnMapEnabled(enabled: Boolean) { context.rahYabDataStore.edit { it[KEY_LANE_HIGHLIGHT_ON_MAP] = enabled } }
-    suspend fun setLaneHighlightColor(color: LaneHighlightColor) {
-        context.rahYabDataStore.edit {
-            it[KEY_LANE_HIGHLIGHT_COLOR] = color.code; it[KEY_LANE_COLOR_USER_MODIFIED] = true; it[KEY_LANE_COLOR_MIGRATED_TO_BLUE] = true
-        }
-    }
+    suspend fun setShowVehicleInRecommendedLane(enabled: Boolean) { context.rahYabDataStore.edit { it[GuidePreferencesHelper.KEY_SHOW_VEHICLE_IN_RECOMMENDED_LANE] = enabled } }
+    suspend fun setLaneHighlightColor(color: LaneHighlightColor) { context.rahYabDataStore.edit { it[KEY_LANE_HIGHLIGHT_COLOR] = color.code; it[KEY_LANE_COLOR_USER_MODIFIED] = true; it[KEY_LANE_COLOR_MIGRATED_TO_BLUE] = true } }
     suspend fun runOneTimeLaneColorMigrationIfNeeded() {
         context.rahYabDataStore.edit { p ->
             if (p[KEY_LANE_COLOR_MIGRATED_TO_BLUE] == true) return@edit

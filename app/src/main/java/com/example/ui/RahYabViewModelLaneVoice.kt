@@ -64,7 +64,10 @@ internal fun RahYabViewModel.evaluateScheduledLaneVoiceImpl(
             nowMs = System.currentTimeMillis(),
             sectionProfile = sectionProfile,
             distanceUnit = s.distanceUnit,
-            unknownBeforeApproachDrawMeters = unknownCap
+            unknownBeforeApproachDrawMeters = unknownCap,
+            distanceFromPreviousManeuverMeters = LaneVoiceCueScheduler.computeDistanceFromPreviousManeuverMeters(
+                route = route, maneuver = maneuver, hintIdx = state.currentManeuverIndex
+            )
         )
     ) ?: return null
 

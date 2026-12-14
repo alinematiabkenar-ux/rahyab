@@ -565,6 +565,7 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     fun setSpeedWarningThresholdMph(thresholdMph: Int) { viewModelScope.launch { prefs.setSpeedWarningThresholdMph(thresholdMph) } }
     fun setJunctionPreviewEnabled(enabled: Boolean) { viewModelScope.launch { prefs.setJunctionPreviewEnabled(enabled) } }
     fun setLaneHighlightOnMapEnabled(enabled: Boolean) { viewModelScope.launch { prefs.setLaneHighlightOnMapEnabled(enabled) } }
+    fun setShowVehicleInRecommendedLane(enabled: Boolean) { viewModelScope.launch { prefs.setShowVehicleInRecommendedLane(enabled) } }
     fun setLaneHighlightColor(color: com.example.map.LaneHighlightColor) { viewModelScope.launch { prefs.setLaneHighlightColor(color) } }
     fun setTurnFocusModeEnabled(enabled: Boolean) { viewModelScope.launch { prefs.setTurnFocusModeEnabled(enabled) } }
     fun setTurnFocusBeepsEnabled(enabled: Boolean) { viewModelScope.launch { prefs.setTurnFocusBeepsEnabled(enabled) } }

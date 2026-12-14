@@ -255,10 +255,10 @@ internal object VoicePhraseBuilder {
                 LaneVoiceCueBuilder.appendLaneCueToInstruction(primary, sideHint, language)
             }
             includeLaneGuidance && !isFinalStage && lanePhrase == null &&
+                hasHighOrMedLanes &&
                 effectiveDecision != null &&
-                !effectiveDecision.shouldSkipLaneChangeInstruction &&
-                (effectiveDecision.confidence == LaneConfidence.LOW ||
-                    (hasHighOrMedLanes && LaneVoiceCueBuilder.resolveUsableTargetIndices(effectiveDecision).size >= 3)) -> {
+                LaneVoiceCueBuilder.isUsefulLaneDecision(effectiveDecision) &&
+                LaneVoiceCueBuilder.resolveUsableTargetIndices(effectiveDecision).size >= 3 -> {
                 val sideHint = LaneVoiceCueBuilder.buildLowConfidenceSideHint(effectiveDecision, maneuver.type, language)
                 LaneVoiceCueBuilder.appendLaneCueToInstruction(primary, sideHint, language)
             }

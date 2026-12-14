@@ -125,6 +125,8 @@ internal fun formatVoiceDiagnosticsExport(snapshot: OfflineVoiceDiagnosticsSnaps
     appendLine("Engine: ${snapshot.activeEngine}")
     appendLine("Voice: ${snapshot.activeVoiceLabel}")
     appendLine("Model load ms: ${snapshot.modelLoadTimeMs}")
+    appendLine("Dictionary: ${com.example.voice.VoiceDiagnosticsStore.formatDictionaryStatus(snapshot)}")
+    appendLine("Pre-render cache hits: ${snapshot.prerenderCacheHits}")
     if (!snapshot.abiFallbackNotice.isNullOrBlank()) appendLine("ABI notice: ${snapshot.abiFallbackNotice}")
     if (!snapshot.lastFallbackReason.isNullOrBlank()) appendLine("Last fallback: ${snapshot.lastFallbackReason}")
     appendLine("--- Recent utterances (${snapshot.recentUtterances.size}) ---")

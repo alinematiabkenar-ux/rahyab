@@ -117,7 +117,8 @@ object CameraFramePipeline {
         onDrawMarker: (lat: Double, lon: Double, bearingDeg: Float) -> Unit,
         preSampledPose: SynchronizedMapPose? = null,
         recordDiagnostics: Boolean = true,
-        allowUnprotectedCandidateForNegativeControl: Boolean = false
+        allowUnprotectedCandidateForNegativeControl: Boolean = false,
+        displayVisible: Boolean = true
     ): CameraFrameExecutionRecord? {
         val pose = preSampledPose ?: animator.sample(nowMs) ?: return null
         val autoFollowActive = isFollowing && !isManualPanActive
@@ -297,7 +298,8 @@ object CameraFramePipeline {
                 actualMarkerTopDp = finalClearance.actualTopDp, actualMarkerBottomDp = finalClearance.actualBottomDp,
                 actualMarkerLeftDp = finalClearance.actualLeftDp, actualMarkerRightDp = finalClearance.actualRightDp,
                 safetyMarginViolated = finalClearance.isSafetyMarginViolated,
-                actualMarkerClipped = finalClearance.isActualMarkerClipped
+                actualMarkerClipped = finalClearance.isActualMarkerClipped,
+                displayVisible = displayVisible
             )
         }
 

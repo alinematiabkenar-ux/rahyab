@@ -52,24 +52,54 @@ object CarLanePanelBitmapRenderer {
 
     const val PANEL_WIDTH_PX = 500
     const val PANEL_HEIGHT_PX = 260
+    const val CITY_LANE_PANEL_DISTANCE_METERS = 400.0
+    const val HIGHWAY_LANE_PANEL_DISTANCE_METERS = 2000.0
 
-    fun shouldShowTurnFocusLanePanel(nav: ActiveNavigationState): Boolean {
+    fun shouldShowTurnFocusLanePanel(
+        nav: ActiveNavigationState,
+        junctionPreviewEnabled: Boolean = true
+    ): Boolean = shouldShowLanePanel(nav, junctionPreviewEnabled)
+
+    fun shouldShowLanePanel(
+        nav: ActiveNavigationState,
+        junctionPreviewEnabled: Boolean = true
+    ): Boolean {
+        if (!junctionPreviewEnabled) return false
         if (!nav.isNavigating || nav.hasArrived || nav.isRerouting) return false
         if (nav.effectiveTravelMode != TravelMode.DRIVE) return false
-        if (!nav.turnFocusActive) return false
         val maneuver = nav.displayedManeuver ?: return false
         if (maneuver.lanes.size < 2) return false
         val decision = nav.laneDecision?.takeIf { it.maneuverIndex == maneuver.index }
             ?: LaneGuidanceDecision.evaluate(maneuver)
-        return !decision.shouldSkipLaneChangeInstruction && decision.slots.size >= 2
+        if (decision.shouldSkipLaneChangeInstruction || decision.slots.size < 2) return false
+        if (nav.turnFocusActive) return true
+
+        val effectiveConfidence = if (nav.laneConfidence == LaneConfidence.LOW ||
+            decision.confidence == LaneConfidence.LOW ||
+            !decision.hasActionableLaneGuidance
+        ) LaneConfidence.LOW else decision.confidence
+        if (effectiveConfidence != LaneConfidence.HIGH && effectiveConfidence != LaneConfidence.MEDIUM) {
+            return false
+        }
+        val hasInvalidLane = decision.slots.any { it.tier == LaneHighlightTier.INACTIVE } ||
+            maneuver.lanes.any { !it.isValid && !it.isActive && !it.isRecommended }
+        if (!hasInvalidLane) return false
+        val maxDist = if (maneuver.isHighwayExitOrSplit || maneuver.isHighwayRoad) {
+            HIGHWAY_LANE_PANEL_DISTANCE_METERS
+        } else {
+            CITY_LANE_PANEL_DISTANCE_METERS
+        }
+        val dist = nav.displayedManeuverDistanceMeters
+        return dist >= 0.0 && dist <= maxDist
     }
 
     fun buildPanelSpec(
         nav: ActiveNavigationState,
         unit: DistanceUnit,
-        language: AppLanguage
+        language: AppLanguage,
+        junctionPreviewEnabled: Boolean = true
     ): CarLanePanelSpec? {
-        if (!shouldShowTurnFocusLanePanel(nav)) return null
+        if (!shouldShowLanePanel(nav, junctionPreviewEnabled)) return null
         val maneuver = nav.displayedManeuver ?: return null
         val decision = nav.laneDecision?.takeIf { it.maneuverIndex == maneuver.index }
             ?: LaneGuidanceDecision.evaluate(maneuver)
@@ -275,27 +305,27 @@ object CarLanePanelBitmapRenderer {
             canvas.drawRoundRect(slotRect, 12f, 12f, fillPaint)
             canvas.drawRoundRect(slotRect, 12f, 12f, borderPaint)
 
-            val arrowCenterY = laneAreaTop + laneH * 0.48f
-            val arrowBoxH = minOf(laneH * 0.78f, slotW * 1.15f)
+            val arrowCenterY = laneAreaTop + laneH * 0.50f
+            val arrowBoxH = laneH * 0.94f
             if (lane.isUnmarkedSlot || lane.directions.isEmpty()) {
                 canvas.drawCircle(cx, arrowCenterY, 6f, unmarkedPaint)
             } else {
                 val scale = when (laneStyle.visualTier) {
                     LaneVisualTier.STRONG -> 1.0f
-                    LaneVisualTier.LIGHT -> 0.86f
-                    LaneVisualTier.ASPHALT, LaneVisualTier.RESTRICTED -> 0.68f
+                    LaneVisualTier.LIGHT -> 0.92f
+                    LaneVisualTier.ASPHALT, LaneVisualTier.RESTRICTED -> 0.80f
                 }
                 val primaryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = laneStyle.arrowArgb
                     style = Paint.Style.STROKE
-                    strokeWidth = if (laneStyle.isTarget) 7.2f else 4.8f
+                    strokeWidth = if (laneStyle.isTarget) 9.0f else 6.0f
                     strokeCap = Paint.Cap.ROUND
                     strokeJoin = Paint.Join.ROUND
                 }
                 val secondaryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = laneStyle.secondaryArrowArgb
                     style = Paint.Style.STROKE
-                    strokeWidth = 4.6f
+                    strokeWidth = 5.6f
                     strokeCap = Paint.Cap.ROUND
                     strokeJoin = Paint.Join.ROUND
                 }
@@ -311,7 +341,8 @@ object CarLanePanelBitmapRenderer {
                         boxHeight = arrowBoxH,
                         dir = dir,
                         scale = scale,
-                        paint = if (isRec) primaryPaint else secondaryPaint
+                        paint = if (isRec) primaryPaint else secondaryPaint,
+                        maxHalfWidth = slotW * 0.36f
                     )
                 }
             }

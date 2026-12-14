@@ -56,7 +56,8 @@ internal object CarMapStyleHelper {
         laneLayersReady: Boolean = true,
         currentZoom: Double = 0.0,
         positionMarkerStyle: String = "arrow",
-        laneMinZoom: Double = com.example.map.LaneDisplayShiftController.MIN_VISIBLE_ZOOM
+        laneMinZoom: Double = com.example.map.LaneDisplayShiftController.MIN_VISIBLE_ZOOM,
+        showVehicleInRecommendedLane: Boolean = false
     ): com.example.map.LaneOverlayData? {
         if (style == null || !style.isFullyLoaded) return null
         val hub = app.navigationHub
@@ -85,7 +86,8 @@ internal object CarMapStyleHelper {
                     focusManeuverIndex = focusIdx,
                     laneConfidence = nav.laneConfidence,
                     assumedLane = nav.assumedLane,
-                    sideHint = nav.laneSideHint
+                    sideHint = nav.laneSideHint,
+                    showVehicleInRecommendedLane = showVehicleInRecommendedLane
                 )
             } else null
 

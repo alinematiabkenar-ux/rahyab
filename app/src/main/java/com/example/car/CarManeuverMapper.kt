@@ -274,7 +274,8 @@ object CarManeuverMapper {
         laneConfidence: LaneConfidence = LaneConfidence.HIGH,
         laneSideHint: LaneTargetSide? = null,
         laneDecision: LaneGuidanceDecision? = null,
-        maneuverReference: com.example.navigation.ManeuverReference? = null
+        maneuverReference: com.example.navigation.ManeuverReference? = null,
+        wideningLabel: String? = null
     ): androidx.car.app.navigation.model.Step {
         val baseCue = formatFallbackStepCue(maneuver, language)
         val effectiveDecision = if (includeLanes && maneuver != null && maneuver.lanes.isNotEmpty()) {
@@ -300,11 +301,12 @@ object CarManeuverMapper {
         } else {
             baseCue
         }
-        val cue = if (useLowConfidenceHint && effectiveSideHint != null) {
+        val withHintCue = if (useLowConfidenceHint && effectiveSideHint != null) {
             "$withRefCue · ${formatCarLaneSideHint(effectiveSideHint, language)}"
         } else {
             withRefCue
         }
+        val cue = if (!wideningLabel.isNullOrBlank()) "$withHintCue · $wideningLabel" else withHintCue
         val carManeuver = if (maneuver != null) {
             toCarManeuver(maneuver)
         } else {

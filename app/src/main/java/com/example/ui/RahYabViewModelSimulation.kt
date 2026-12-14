@@ -123,6 +123,7 @@ internal fun RahYabViewModel.startSimulationOnActiveRouteImpl() {
     resetTurnFocusImpl()
     seedSimulationSpeedBumpsImpl(route.shape)
     voiceManager.resetDeduplication()
+    com.example.navigation.CarSyncDiagnosticsStore.notifyTransition("simulation_start")
     simulatedWrongTurnTicksRemaining = 0
     val startLoc = route.shape.firstOrNull() ?: getEffectiveReferenceLocation()
     val initialBearing = if (route.shape.size >= 2) {

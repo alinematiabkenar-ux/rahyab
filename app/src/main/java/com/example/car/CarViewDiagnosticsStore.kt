@@ -80,7 +80,8 @@ data class CarViewDiagnosticsSnapshot(
     val forwardDistanceDiffPct: Double = Double.NaN,
     val projectionMaxErrorPx: Float = Float.NaN,
     val projectionAvgErrorPx: Float = Float.NaN,
-    val projectionSampleCount: Int = 0
+    val projectionSampleCount: Int = 0,
+    val phoneMapVisible: Boolean = true
 ) {
     /** Aggregate actual clipping events across phone + car (kept separate in phone/car.visibility). */
     val markerClippingEvents: Long
@@ -112,6 +113,10 @@ object CarViewDiagnosticsStore {
 
     fun setMeasurementSource(source: MeasurementSource) = synchronized(lock) {
         snapshot = snapshot.copy(measurementSource = source)
+    }
+
+    fun setPhoneMapVisible(visible: Boolean) = synchronized(lock) {
+        snapshot = snapshot.copy(phoneMapVisible = visible)
     }
 
     fun snapshot(nowMs: Long = monotonicMs()): CarViewDiagnosticsSnapshot = synchronized(lock) {
@@ -217,8 +222,11 @@ object CarViewDiagnosticsStore {
         isCar: Boolean, screenX: Float, screenY: Float, usablePctX: Float, usablePctY: Float,
         topClearanceDp: Float, bottomClearanceDp: Float, leftClearanceDp: Float, rightClearanceDp: Float,
         actualMarkerTopDp: Float, actualMarkerBottomDp: Float, actualMarkerLeftDp: Float, actualMarkerRightDp: Float,
-        safetyMarginViolated: Boolean, actualMarkerClipped: Boolean
+        safetyMarginViolated: Boolean, actualMarkerClipped: Boolean,
+        displayVisible: Boolean = if (isCar) true else snapshot.phoneMapVisible
     ) = synchronized(lock) {
+        val effectiveVisible = if (isCar) displayVisible else (displayVisible && snapshot.phoneMapVisible)
+        if (!effectiveVisible) return@synchronized
         updateDisplay(isCar) { d ->
             val prev = d.minClearance
             val prevAct = d.minActualMarkerClearance

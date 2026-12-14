@@ -74,7 +74,7 @@ class CarMapSurfaceRenderer(
     private var lastAppliedLaneMinZoom: Float = Float.NaN
     private var isDarkMode: Boolean = carContext.isDarkMode
     private var currentSettings: UserSettings = UserSettings()
-    private val carModeHelper = CarMapModeHelper()
+    private val carModeHelper = CarMapModeHelper(); private val detailsVisibility = CarMapDetailsVisibilityHelper()
     private val packOverlayCache = CarPackOverlayCache.forPackManager(app.packManager)
     private var lastCarEffectiveMode: com.example.map.MapDisplayMode = com.example.map.MapDisplayMode.CITY; private var activeLaneOverlay: com.example.map.LaneOverlayData? = null
     private var lastOverlayZoomVisible: Boolean = false; private var laneLayersReady: Boolean = false
@@ -85,6 +85,7 @@ class CarMapSurfaceRenderer(
             if (lastFrameNanos > 0L) {
                 val intervalMs = (frameTimeNanos - lastFrameNanos) / 1_000_000f
                 CarViewDiagnosticsStore.recordFrameTiming(isCar = true, frameIntervalMs = intervalMs)
+                detailsVisibility.onFrameIntervalMs(intervalMs.toDouble(), SystemClock.uptimeMillis(), loadedStyle, lastCarEffectiveMode, currentSettings.effectiveCarMapDetails, mapLibreMap?.cameraPosition?.tilt ?: 0.0, loadedStyleGeneration)
             }
             lastFrameNanos = frameTimeNanos
             val nowMs = SystemClock.uptimeMillis()
@@ -176,7 +177,7 @@ class CarMapSurfaceRenderer(
                 val ref = app.navigationHub.getCurrentReferenceLocation()
                 map.cameraPosition = CameraPosition.Builder().target(LatLng(ref.lat, ref.lon)).zoom(14.5).build()
                 map.addOnCameraMoveListener {
-                    val z = map.cameraPosition.zoom
+                    val z = map.cameraPosition.zoom; detailsVisibility.applyIfNeeded(loadedStyle, lastCarEffectiveMode, currentSettings.effectiveCarMapDetails, map.cameraPosition.tilt, loadedStyleGeneration)
                     val laneMin = poseFollower.effectiveLaneMinZoom.toDouble()
                     val zVis = z >= laneMin
                     if (zVis != lastOverlayZoomVisible) { lastOverlayZoomVisible = zVis; updatePositionAndRoutes(updatePuck = false) }
@@ -265,7 +266,7 @@ class CarMapSurfaceRenderer(
                 currentSettings = settings
                 viewportTracker.updateOverlayContext(isRtlLayout = settings.language == com.example.i18n.AppLanguage.PERSIAN)
                 reloadMapStyleIfNeeded(force = false)
-                com.example.map.MapDetailsLayerController.applyVisibilityToStyle(loadedStyle, lastCarEffectiveMode, settings.effectiveCarMapDetails, isMapTilted = false)
+                detailsVisibility.applyIfNeeded(loadedStyle, lastCarEffectiveMode, settings.effectiveCarMapDetails, mapLibreMap?.cameraPosition?.tilt ?: 0.0, loadedStyleGeneration, force = true)
                 syncLaneLayerMinZoom()
                 updatePositionAndRoutes(updatePuck = false); updateExtraLayers(); refreshSpeedOverlay()
                 if (cameraChanged && poseFollower.isFollowing) applyLatestPose(forceImmediate = true)
@@ -354,7 +355,7 @@ class CarMapSurfaceRenderer(
         if (thresholdChanged || styleChanged) {
             lastAppliedLaneMinZoom = nextMin
             lastAppliedLaneStyleGen = loadedStyleGeneration
-            com.example.map.LaneVisibilityPolicy.applyEffectiveMinZoomToStyle(style, nextMin)
+            com.example.map.LaneVisibilityPolicy.applyEffectiveMinZoomToStyle(style, nextMin, currentSettings.carMapView, res.viewport.usableHeightDp, phoneVp.usableHeightDp, surfacePixelRatio)
         }
     }
 
@@ -404,7 +405,7 @@ class CarMapSurfaceRenderer(
             loadedStyleGeneration++
             loadedStyle = style
             syncLaneLayerMinZoom()
-            com.example.map.MapDetailsLayerController.applyVisibilityToStyle(style, resolved.effectiveMode, currentSettings.effectiveCarMapDetails, isMapTilted = false)
+            detailsVisibility.applyIfNeeded(style, resolved.effectiveMode, currentSettings.effectiveCarMapDetails, map.cameraPosition.tilt, loadedStyleGeneration, force = true)
             com.example.map.MapDisplayDiagnosticsStore.recordCarReload(resolved.effectiveMode)
             updatePositionAndRoutes(updatePuck = true); updateExtraLayers(); applyLatestPose(forceImmediate = true); ensureFrameLoopRunning()
         }
@@ -415,7 +416,7 @@ class CarMapSurfaceRenderer(
             app, loadedStyle, currentSettings.laneHighlightOnMapEnabled, currentSettings.laneHighlightColor.hex,
             updatePuck = updatePuck, isNightMode = isDarkMode, laneLayersReady = laneLayersReady,
             currentZoom = mapLibreMap?.cameraPosition?.zoom ?: 0.0, positionMarkerStyle = currentSettings.positionMarkerStyle,
-            laneMinZoom = poseFollower.effectiveLaneMinZoom.toDouble()
+            laneMinZoom = poseFollower.effectiveLaneMinZoom.toDouble(), showVehicleInRecommendedLane = currentSettings.showVehicleInRecommendedLane
         )
     }
 
@@ -439,7 +440,7 @@ class CarMapSurfaceRenderer(
     private fun tearDownSurface() {
         mainHandler.removeCallbacks(autoRecenterRunnable)
         choreographer?.removeFrameCallback(frameCallback)
-        choreographer = null; isFrameLoopPosted = false; lastFrameNanos = 0L; poseFollower.reset(); viewportTracker.reset(); packOverlayCache.reset(); activeLaneOverlay = null
+        choreographer = null; isFrameLoopPosted = false; lastFrameNanos = 0L; poseFollower.reset(); viewportTracker.reset(); packOverlayCache.reset(); detailsVisibility.reset(); activeLaneOverlay = null
         CarViewDiagnosticsStore.onCarDisconnected()
         scope?.cancel(); scope = null; loadedStyle = null; mapLibreMap = null; carModeHelper.reset(); speedOverlay = null
         runCatching { mapView?.onPause(); mapView?.onStop(); mapView?.onDestroy() }; mapView = null

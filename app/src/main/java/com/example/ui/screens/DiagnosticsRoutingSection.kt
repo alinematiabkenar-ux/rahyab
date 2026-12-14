@@ -284,7 +284,9 @@ fun formatRoutingSectionForReport(
                 }
                 appendLine("  SelfTest: $distStr, $durStr, ${strings.diagRoutingUsesMotorwayLabel}=$mw")
             } else if (res?.routeSucceeded == false) {
-                appendLine("  SelfTest ERROR: ${res.routeError.orEmpty()}")
+                appendLine("  SelfTest: FAIL (${res.routeError.orEmpty()})")
+            } else {
+                appendLine("  SelfTest: NOT_RUN")
             }
         }
     }

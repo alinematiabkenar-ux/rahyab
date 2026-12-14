@@ -96,6 +96,23 @@ class TranslitDictionary private constructor(
             return TranslitDictionary(kBuf.toExactArray(), kOff, vBuf.toExactArray(), vOff, sorted.size)
         }
 
+        fun loadFromStream(input: InputStream): TranslitDictionary {
+            val bis = java.io.BufferedInputStream(input, 32 * 1024)
+            bis.mark(4)
+            val b0 = bis.read()
+            val b1 = bis.read()
+            bis.reset()
+            return if (b0 == 0x1F && b1 == 0x8B) {
+                GZIPInputStream(bis, 32 * 1024).use { gz ->
+                    loadFromReader(BufferedReader(InputStreamReader(gz, Charsets.UTF_8), 32 * 1024))
+                }
+            } else {
+                BufferedReader(InputStreamReader(bis, Charsets.UTF_8), 32 * 1024).use { reader ->
+                    loadFromReader(reader)
+                }
+            }
+        }
+
         fun loadFromGzipStream(input: InputStream): TranslitDictionary =
             GZIPInputStream(input, 32 * 1024).use { gz -> loadFromReader(BufferedReader(InputStreamReader(gz, Charsets.UTF_8), 32 * 1024)) }
 
@@ -140,7 +157,14 @@ class TranslitDictionary private constructor(
 
 /** Lazy background loader keeping the transliteration dictionary in memory while navigating. */
 object TranslitDictionaryHolder {
-    private val ASSET_PATHS = listOf("translit/en_fa_names.tsv.gz", "en_fa_names.tsv.gz")
+    const val RETRY_COOLDOWN_MS = 60_000L
+    const val DIAG_DICT_MISSING_PREFIX = "translit_dictionary_missing"
+    val ASSET_PATHS = listOf(
+        "translit/en_fa_names.tsv",
+        "translit/en_fa_names.tsv.gz",
+        "en_fa_names.tsv",
+        "en_fa_names.tsv.gz"
+    )
     private val loadLock = Any()
     private val futureLock = Any()
     private val loaderExecutor = Executors.newSingleThreadExecutor { r ->
@@ -148,11 +172,15 @@ object TranslitDictionaryHolder {
     }
 
     @Volatile private var loaded: TranslitDictionary? = null
+    @Volatile private var loadedAssetPath: String? = null
     @Volatile private var testOverride: TranslitDictionary? = null
-    @Volatile private var loadAttempted = false
+    @Volatile private var lastFailureMs: Long = 0L
     @Volatile private var inFlightFuture: Future<TranslitDictionary?>? = null
+    @Volatile private var nowMsProvider: () -> Long = { System.currentTimeMillis() }
+    @Volatile private var assetOpenerOverride: ((String) -> InputStream)? = null
 
     fun currentOrNull(): TranslitDictionary? = testOverride ?: loaded
+    fun loadedAssetPathOrNull(): String? = loadedAssetPath
 
     fun preloadAsync(context: Context) {
         if (testOverride != null || loaded != null) return
@@ -161,11 +189,22 @@ object TranslitDictionaryHolder {
 
     fun preloadFuture(context: Context): Future<TranslitDictionary?> {
         currentOrNull()?.let { d -> return java.util.concurrent.CompletableFuture.completedFuture(d) }
+        val now = nowMsProvider()
+        val failedAt = lastFailureMs
+        if (failedAt > 0L && (now - failedAt) < RETRY_COOLDOWN_MS) {
+            return java.util.concurrent.CompletableFuture.completedFuture(null)
+        }
         synchronized(futureLock) {
             currentOrNull()?.let { d -> return java.util.concurrent.CompletableFuture.completedFuture(d) }
-            inFlightFuture?.let { return it }
+            inFlightFuture?.takeIf { !it.isDone }?.let { return it }
             val appCtx = context.applicationContext
-            return loaderExecutor.submit(Callable { getOrLoad(appCtx) }).also { inFlightFuture = it }
+            val submitted = loaderExecutor.submit(Callable {
+                val result = getOrLoad(appCtx)
+                if (result == null) synchronized(futureLock) { inFlightFuture = null }
+                result
+            })
+            inFlightFuture = submitted
+            return submitted
         }
     }
 
@@ -175,12 +214,33 @@ object TranslitDictionaryHolder {
         synchronized(loadLock) {
             testOverride?.let { return it }
             loaded?.let { return it }
-            if (loadAttempted) return null
-            loadAttempted = true
-            val assets = context.applicationContext.assets
+            val now = nowMsProvider()
+            if (lastFailureMs > 0L && (now - lastFailureMs) < RETRY_COOLDOWN_MS) return null
+            val opener: (String) -> InputStream = assetOpenerOverride ?: { path -> context.applicationContext.assets.open(path) }
+            val failureReasons = mutableListOf<String>()
             for (path in ASSET_PATHS) {
-                val dict = runCatching { assets.open(path).use { TranslitDictionary.loadFromGzipStream(it) } }.getOrNull()
-                if (dict != null) { loaded = dict; return dict }
+                val outcome = runCatching { opener(path).use { TranslitDictionary.loadFromStream(it) } }
+                val dict = outcome.getOrNull()
+                if (dict != null && dict.size > 0) {
+                    loaded = dict
+                    loadedAssetPath = path
+                    lastFailureMs = 0L
+                    VoiceDiagnosticsStore.recordDictionaryLoaded(dict.size, path)
+                    return dict
+                }
+                val err = outcome.exceptionOrNull()
+                failureReasons += if (err != null) "$path:${err.javaClass.simpleName}" else "$path:empty"
+            }
+            lastFailureMs = now
+            val reason = failureReasons.joinToString("; ").ifBlank { "no_matching_asset" }
+            VoiceDiagnosticsStore.recordDictionaryMissing(reason)
+            runCatching {
+                com.example.util.CrashLogManager.logError(
+                    context = context.applicationContext,
+                    tag = "TranslitDictionary",
+                    message = "$DIAG_DICT_MISSING_PREFIX: $reason",
+                    timestampMs = now
+                )
             }
             return null
         }
@@ -192,14 +252,26 @@ object TranslitDictionaryHolder {
         synchronized(loadLock) {
             val had = loaded != null
             loaded = null
-            loadAttempted = false
+            loadedAssetPath = null
+            lastFailureMs = 0L
             return had
         }
     }
 
     fun setForTest(dict: TranslitDictionary?) { testOverride = dict }
+    fun setTestHooks(nowMs: (() -> Long)? = null, assetOpener: ((String) -> InputStream)? = null) {
+        nowMsProvider = nowMs ?: { System.currentTimeMillis() }
+        assetOpenerOverride = assetOpener
+    }
     fun resetForTest() {
         synchronized(futureLock) { inFlightFuture = null }
-        synchronized(loadLock) { loaded = null; testOverride = null; loadAttempted = false }
+        synchronized(loadLock) {
+            loaded = null
+            loadedAssetPath = null
+            testOverride = null
+            lastFailureMs = 0L
+            nowMsProvider = { System.currentTimeMillis() }
+            assetOpenerOverride = null
+        }
     }
 }

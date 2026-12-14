@@ -433,6 +433,7 @@ object EnglishStrings : AppStrings {
     override val speedLimitEstimatedLabel = "est."
     // LN3: Lane Highlight on Map
     override val laneHighlightOnMapToggle = "Lane highlight on map"
+    override val showVehicleInRecommendedLaneToggle = "Show vehicle in recommended lane"
     override val laneHighlightColorLabel = "Lane highlight color"
     override val laneColorRed = "Red"
     override val laneColorBlue = "Blue"
@@ -753,4 +754,5 @@ object EnglishStrings : AppStrings {
     override val safeModeBannerTitle = "Safe mode active"; override val safeModeBannerMessageFormat = "Temporary safe mode after recent crashes. Disabled: %s. Your saved settings were not changed."; override val safeModeRestoreSettingsButton = "Restore settings"
     override val safeModeDisabledMapMode = "Satellite/Terrain map"; override val safeModeDisabledBuiltInVoice = "Built-in voice (using system voice)"; override val safeModeDisabledTurnFocus3D = "Turn Focus 3D"; override val safeModeDisabledCarRenderer = "Car 3D extras"; override val safeModeDisabledRouteExtras = "Map 3D & lane overlays"
     override val diagSectionMainThreadStalls = "Main-thread stalls"; override val diagNoMainThreadStalls = "No main-thread stalls (>700 ms) recorded."
+    override val diagVoiceDictionaryLabel = "Dictionary"; override val diagVoicePrerenderCacheHitsLabel = "Pre-render cache hits"
 }

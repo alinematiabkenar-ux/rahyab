@@ -208,20 +208,32 @@ fun MapLibreMapContainer(
         }
     }
 
+    var isPhoneMapVisible by remember { mutableStateOf(true) }
+
     DisposableEffect(lifecycleOwner, mapView) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> mapView.onStart()
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
+                Lifecycle.Event.ON_RESUME -> {
+                    isPhoneMapVisible = true
+                    com.example.car.CarViewDiagnosticsStore.setPhoneMapVisible(true)
+                    mapView.onResume()
+                }
                 Lifecycle.Event.ON_PAUSE -> {
+                    isPhoneMapVisible = false
+                    com.example.car.CarViewDiagnosticsStore.setPhoneMapVisible(false)
                     currentOnPhoneSurfaceInactive?.invoke(phoneSurfaceOwnerId)
                     mapView.onPause()
                 }
                 Lifecycle.Event.ON_STOP -> {
+                    isPhoneMapVisible = false
+                    com.example.car.CarViewDiagnosticsStore.setPhoneMapVisible(false)
                     currentOnPhoneSurfaceInactive?.invoke(phoneSurfaceOwnerId)
                     mapView.onStop()
                 }
                 Lifecycle.Event.ON_DESTROY -> {
+                    isPhoneMapVisible = false
+                    com.example.car.CarViewDiagnosticsStore.setPhoneMapVisible(false)
                     currentOnPhoneSurfaceInactive?.invoke(phoneSurfaceOwnerId)
                     mapView.onDestroy()
                 }
@@ -230,6 +242,8 @@ fun MapLibreMapContainer(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            isPhoneMapVisible = false
+            com.example.car.CarViewDiagnosticsStore.setPhoneMapVisible(false)
             currentOnPhoneSurfaceInactive?.invoke(phoneSurfaceOwnerId)
             lifecycleOwner.lifecycle.removeObserver(observer)
             mapView.onPause()
@@ -715,6 +729,7 @@ fun MapLibreMapContainer(
     fun applySynchronizedPose(pose: SynchronizedMapPose, nowMs: Long = SystemClock.uptimeMillis()): Boolean {
         val activeOverlay = if (currentLaneHighlightEnabled && currentActiveRoute != null) currentLaneOverlay else null
         val sink = mapLibreMap?.let { com.example.navigation.MapLibreCameraFrameSink(it) }
+        val mapVisibleNow = isPhoneMapVisible && mapView.isShown && mapView.width > 0 && mapView.height > 0
         val rec = com.example.navigation.CameraFramePipeline.processFrame(
             nowMs = nowMs,
             animator = syncAnimator,
@@ -735,7 +750,8 @@ fun MapLibreMapContainer(
             sink = sink,
             onDrawMarker = { lat, lon, brg -> applyPuckPose(loadedStyle, lat, lon, brg) },
             preSampledPose = pose,
-            recordDiagnostics = true
+            recordDiagnostics = mapVisibleNow,
+            displayVisible = mapVisibleNow
         ) ?: return false
         val overlayZoomNow = rec.finalCamera.zoom >= com.example.map.LaneDisplayShiftController.MIN_VISIBLE_ZOOM
         if (overlayZoomNow != isAtLaneOverlayZoom) isAtLaneOverlayZoom = overlayZoomNow

@@ -165,14 +165,12 @@ class LaneVoiceGuidanceTest {
             LaneVoiceCueBuilder.buildStandaloneCue(wideDec, wideM.type, AppLanguage.PERSIAN, LaneVoiceVerb.USE)
         )
 
-        // LOW confidence -> side hint only (never lane number)
+        // D5: LOW confidence -> no standalone lane cue (turn instruction itself is enough)
         val lowDec = midDec.copy(confidence = LaneConfidence.LOW, maneuverType = ManeuverType.RIGHT)
-        assertEquals(
-            "Keep right.",
+        assertNull(
             LaneVoiceCueBuilder.buildStandaloneCue(lowDec, ManeuverType.RIGHT, AppLanguage.ENGLISH, LaneVoiceVerb.MOVE_TO)
         )
-        assertEquals(
-            "سمت راست بمانید.",
+        assertNull(
             LaneVoiceCueBuilder.buildStandaloneCue(lowDec, ManeuverType.RIGHT, AppLanguage.PERSIAN, LaneVoiceVerb.MOVE_TO)
         )
 

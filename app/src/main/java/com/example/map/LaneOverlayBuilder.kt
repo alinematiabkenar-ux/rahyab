@@ -77,7 +77,9 @@ data class LaneOverlayData(
     val outgoingLaneCount: Int? = null,
     val outgoingLateralOffsetMeters: Double = 0.0,
     val laneChangeConnectorPoints: List<LatLon> = emptyList(),
-    val centerlineYellowPoints: List<LatLon> = emptyList()
+    val centerlineYellowPoints: List<LatLon> = emptyList(),
+    val targetLaneIndex: Int = displayLaneIndex,
+    val targetLaneOffsetMeters: Double = displayLaneOffsetMeters
 )
 
 /**
@@ -158,7 +160,8 @@ object LaneOverlayBuilder {
         focusManeuverIndex: Int = -1,
         laneConfidence: LaneConfidence = LaneConfidence.HIGH,
         assumedLane: AssumedLane = AssumedLane.UNKNOWN,
-        sideHint: LaneTargetSide? = null
+        sideHint: LaneTargetSide? = null,
+        showVehicleInRecommendedLane: Boolean = false
     ): LaneOverlayData? {
         if (!enabled || isOffRoute || travelMode != TravelMode.DRIVE) return null
         if (route == null || route.shape.size < 2) return null
@@ -300,16 +303,16 @@ object LaneOverlayBuilder {
             emptyList()
         }
 
-        val displayPlan = DisplayLanePlanner.plan(lanes, isOneWay, maneuver.type, laneConfidence, assumedLane, sideHint)
+        val displayResult = OwnLanePositionPlanner.resolveDisplayAndConnector(
+            route, maneuver, pivotIdx, centerLine, pivotLocalIndex, origin,
+            lanes, isOneWay, isHighwaySplit, laneConfidence, assumedLane, sideHint, showVehicleInRecommendedLane
+        )
         val pivotProgressMeters = route.geoIndex.vertexProgressMeters(pivotIdx)
         val actualApproachMeters = LaneOverlayGeometryHelper.distanceAlongShape(centerLine, 0, pivotLocalIndex)
         val actualAfterMeters = LaneOverlayGeometryHelper.distanceAlongShape(centerLine, pivotLocalIndex, centerLine.lastIndex)
         val outgoingIsOneWay = DisplayLanePlanner.isOutgoingRoadOneWay(route, maneuver, pivotIdx)
         val outgoingLaneCount = DisplayLanePlanner.outgoingRoadLaneCount(route, pivotIdx)
         val outgoingOffsetMeters = DisplayLanePlanner.computeOutgoingLateralOffsetMeters(outgoingIsOneWay, outgoingLaneCount, maneuver.type)
-        val connectorPoints = if (displayPlan != null) {
-            LaneDisplayShiftController.buildLaneChangeConnector(centerLine, pivotLocalIndex, origin, displayPlan.lateralOffsetMeters)
-        } else emptyList()
 
         return LaneOverlayData(
             maneuverIndex = maneuver.index,
@@ -326,8 +329,8 @@ object LaneOverlayBuilder {
             overlayStartPoint = centerLine.first(),
             overlayEndPoint = centerLine.last(),
             laneConfidence = laneConfidence,
-            displayLaneIndex = displayPlan?.displayLaneIndex ?: -1,
-            displayLaneOffsetMeters = displayPlan?.lateralOffsetMeters ?: 0.0,
+            displayLaneIndex = displayResult.displayLaneIndex,
+            displayLaneOffsetMeters = displayResult.displayLaneOffsetMeters,
             origin = origin,
             overlayStartProgressMeters = (pivotProgressMeters - actualApproachMeters).coerceAtLeast(0.0),
             pivotProgressMeters = pivotProgressMeters,
@@ -335,8 +338,10 @@ object LaneOverlayBuilder {
             outgoingIsOneWay = outgoingIsOneWay,
             outgoingLaneCount = outgoingLaneCount,
             outgoingLateralOffsetMeters = outgoingOffsetMeters,
-            laneChangeConnectorPoints = connectorPoints,
-            centerlineYellowPoints = centerlineYellowPoints
+            laneChangeConnectorPoints = displayResult.connectorPoints,
+            centerlineYellowPoints = centerlineYellowPoints,
+            targetLaneIndex = displayResult.targetLaneIndex,
+            targetLaneOffsetMeters = displayResult.targetLaneOffsetMeters
         )
     }
 

@@ -227,7 +227,10 @@ class HeadlessLaneVoiceCoordinator(
                     nowMs = clockMs(),
                     sectionProfile = profile,
                     distanceUnit = settings.distanceUnit,
-                    unknownBeforeApproachDrawMeters = unknownCap
+                    unknownBeforeApproachDrawMeters = unknownCap,
+                    distanceFromPreviousManeuverMeters = LaneVoiceCueScheduler.computeDistanceFromPreviousManeuverMeters(
+                        route = route, maneuver = targetM, hintIdx = enriched.currentManeuverIndex
+                    )
                 )
             )
             when (action?.kind) {

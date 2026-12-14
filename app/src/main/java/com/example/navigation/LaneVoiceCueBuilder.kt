@@ -86,8 +86,22 @@ object LaneVoiceCueBuilder {
     }
 
     /**
+     * D5: A lane voice cue is useful ONLY when confidence is MEDIUM or HIGH, the approach has
+     * at least 2 lanes in the travel direction, and at least one lane is NOT valid for the maneuver.
+     */
+    fun isUsefulLaneDecision(decision: LaneGuidanceDecision?): Boolean {
+        if (decision == null || decision.shouldSkipLaneChangeInstruction) return false
+        if (decision.confidence != LaneConfidence.MEDIUM && decision.confidence != LaneConfidence.HIGH) return false
+        if (!decision.hasActionableLaneGuidance) return false
+        val totalLanes = decision.slots.size
+        if (totalLanes < 2) return false
+        val targets = resolveUsableTargetIndices(decision)
+        return targets.isNotEmpty() && targets.size < totalLanes
+    }
+
+    /**
      * Builds a standalone spoken lane sentence (e.g. "Use the right lane.", "Move to the left lane.",
-     * "Stay in the right two lanes.", "Keep right."). Never mentions color ("blue").
+     * "Stay in the right two lanes.", "Keep left."). Returns null unless [isUsefulLaneDecision] holds.
      */
     fun buildStandaloneCue(
         decision: LaneGuidanceDecision?,
@@ -95,30 +109,15 @@ object LaneVoiceCueBuilder {
         language: AppLanguage,
         verb: LaneVoiceVerb = LaneVoiceVerb.USE
     ): String? {
-        if (decision == null) {
-            return buildLowConfidenceSideHint(null, maneuverType, language)
-        }
-        if (decision.shouldSkipLaneChangeInstruction) return null
-
-        val totalLanes = decision.slots.size
-        val targets = resolveUsableTargetIndices(decision)
-
-        // LOW confidence, non-actionable, or insufficient lane data -> side hint only, never a lane number.
-        if (decision.confidence == LaneConfidence.LOW ||
-            !decision.hasActionableLaneGuidance ||
-            totalLanes < 2 ||
-            targets.isEmpty()
-        ) {
-            return buildLowConfidenceSideHint(decision, maneuverType, language)
-        }
-
-        // All lanes usable (no restricted lane excluded) -> say nothing about lanes.
-        if (targets.size >= totalLanes) return null
+        if (!isUsefulLaneDecision(decision)) return null
+        val activeDecision = decision!!
+        val totalLanes = activeDecision.slots.size
+        val targets = resolveUsableTargetIndices(activeDecision)
 
         // >= 3 target lanes out of >= 4 total -> side-only hint ("Keep left." / "سمت چپ بمانید.").
         if (targets.size >= 3 && totalLanes >= 4) {
             val side = resolveTargetBlockSide(targets, totalLanes)
-                ?: resolveFallbackSide(maneuverType ?: decision.maneuverType, decision.suggestedSide)
+                ?: resolveFallbackSide(maneuverType ?: activeDecision.maneuverType, activeDecision.suggestedSide)
             return side?.let { formatSideKeepSentence(it, language) }
         }
 

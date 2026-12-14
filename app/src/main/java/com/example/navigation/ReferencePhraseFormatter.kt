@@ -176,10 +176,6 @@ object ReferencePhraseFormatter {
                 LaneVoiceCueBuilder.buildStandaloneCue(effectiveDecision, maneuver.type, language)
             includeLaneGuidance && !isFinalStage && suppressPreWideningPositions && effectiveDecision != null ->
                 LaneWideningVoiceHelper.buildPreWideningSideHintOnly(effectiveDecision, maneuver.type, language)
-            includeLaneGuidance && !isFinalStage && effectiveDecision != null &&
-                !effectiveDecision.shouldSkipLaneChangeInstruction &&
-                effectiveDecision.confidence == LaneConfidence.LOW ->
-                LaneVoiceCueBuilder.buildLowConfidenceSideHint(effectiveDecision, maneuver.type, language)
             else -> null
         }
         val refPhrase = formatSpokenReferenceTurn(maneuver, maneuverReference, language, trailingLane) ?: return null

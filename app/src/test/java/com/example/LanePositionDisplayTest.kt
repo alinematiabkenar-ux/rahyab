@@ -251,7 +251,8 @@ class LanePositionDisplayTest {
             distanceToNextManeuverMeters = 30.0,
             travelMode = TravelMode.DRIVE,
             enabled = true,
-            startDistanceMeters = 400.0
+            startDistanceMeters = 400.0,
+            showVehicleInRecommendedLane = true
         )
         assertNotNull(overlay)
         val ov = overlay!!
@@ -301,7 +302,8 @@ class LanePositionDisplayTest {
             currentManeuverIndex = 1,
             snappedShapeIndex = 30,
             distanceToNextManeuverMeters = 100.0,
-            travelMode = TravelMode.DRIVE
+            travelMode = TravelMode.DRIVE,
+            showVehicleInRecommendedLane = true
         )!!
         val pt = route.shape[30]
 
@@ -352,7 +354,8 @@ class LanePositionDisplayTest {
             snappedShapeIndex = 36,
             distanceToNextManeuverMeters = 40.0,
             travelMode = TravelMode.DRIVE,
-            enabled = true
+            enabled = true,
+            showVehicleInRecommendedLane = true
         )!!
 
         val laneArrow = ManeuverArrowGeometry.build(
@@ -436,7 +439,8 @@ class LanePositionDisplayTest {
             currentManeuverIndex = 1,
             snappedShapeIndex = 15,
             distanceToNextManeuverMeters = 250.0,
-            travelMode = TravelMode.DRIVE
+            travelMode = TravelMode.DRIVE,
+            showVehicleInRecommendedLane = true
         )!!
         val conn = overlay.laneChangeConnectorPoints
         assertTrue("Expected S-curve connector with >= 6 vertices", conn.size >= 6)

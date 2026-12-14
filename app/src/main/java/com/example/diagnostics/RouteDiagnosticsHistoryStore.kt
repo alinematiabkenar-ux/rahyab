@@ -43,6 +43,8 @@ data class PersistedRouteDiagnosticsRecord(
     val traceMethod: String = "none",
     val traceFailureCount: Int = 0,
     val traceAttributesEnriched: Boolean = false,
+    val traceStatus: String = if (traceAttributesEnriched) "ENRICHED_OK" else "FAILED",
+    val traceFailureReason: String? = null,
     val sanityWarning: String? = null
 ) {
     fun toLastRouteDiagnostics(): LastRouteDiagnostics = LastRouteDiagnostics(
@@ -60,7 +62,9 @@ data class PersistedRouteDiagnosticsRecord(
         laneSource = laneSource,
         exitInfoSource = exitInfoSource,
         traceMethod = traceMethod,
-        traceFailureCount = traceFailureCount
+        traceFailureCount = traceFailureCount,
+        traceStatus = traceStatus,
+        traceFailureReason = traceFailureReason
     )
 }
 
@@ -126,6 +130,8 @@ object RouteDiagnosticsHistoryStore {
             traceMethod = diag.traceMethod,
             traceFailureCount = diag.traceFailureCount,
             traceAttributesEnriched = diag.traceAttributesEnriched,
+            traceStatus = diag.traceStatus,
+            traceFailureReason = diag.traceFailureReason?.let { AutomotiveDiagnosticsReport.sanitizeLine(it) },
             sanityWarning = cleanWarn
         )
         val updated = synchronized(lock) {
@@ -161,6 +167,8 @@ object RouteDiagnosticsHistoryStore {
             append(",\"traceMethod\":").append(SimpleFlatJson.quote(r.traceMethod))
             append(",\"traceFailureCount\":").append(r.traceFailureCount)
             append(",\"traceAttributesEnriched\":").append(r.traceAttributesEnriched)
+            append(",\"traceStatus\":").append(SimpleFlatJson.quote(r.traceStatus))
+            append(",\"traceFailureReason\":").append(r.traceFailureReason?.let { SimpleFlatJson.quote(it) } ?: "null")
             append(",\"sanityWarning\":").append(r.sanityWarning?.let { SimpleFlatJson.quote(it) } ?: "null")
             append("}")
         }
@@ -171,6 +179,7 @@ object RouteDiagnosticsHistoryStore {
         SimpleFlatJson.splitObjects(raw).mapNotNull { obj ->
             val f = SimpleFlatJson.parseObject(obj)
             val ts = f["timestampMs"]?.toLongOrNull() ?: return@mapNotNull null
+            val enrichedFlag = f["traceAttributesEnriched"] == "true"
             PersistedRouteDiagnosticsRecord(
                 timestampMs = ts,
                 routeSource = f["routeSource"] ?: "offline",
@@ -185,7 +194,9 @@ object RouteDiagnosticsHistoryStore {
                 exitInfoSource = f["exitInfoSource"] ?: "NONE",
                 traceMethod = f["traceMethod"] ?: "none",
                 traceFailureCount = f["traceFailureCount"]?.toIntOrNull() ?: 0,
-                traceAttributesEnriched = f["traceAttributesEnriched"] == "true",
+                traceAttributesEnriched = enrichedFlag,
+                traceStatus = f["traceStatus"] ?: if (enrichedFlag) "ENRICHED_OK" else "FAILED",
+                traceFailureReason = f["traceFailureReason"],
                 sanityWarning = f["sanityWarning"]
             )
         }

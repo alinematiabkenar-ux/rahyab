@@ -29,6 +29,10 @@ import com.example.navigation.LaneVisualTier
  */
 object CarLaneBitmapRenderer {
 
+    const val LANE_CELL_WIDTH_PX = 44
+    const val LANE_CELL_HEIGHT_PX = 88
+    const val ARROW_HALF_SPAN_RATIO = 0.44f
+
     fun renderLanesIcon(
         lanes: List<LaneInfo>,
         confidence: LaneConfidence = LaneConfidence.HIGH,
@@ -47,7 +51,7 @@ object CarLaneBitmapRenderer {
         decision: LaneGuidanceDecision? = null,
         highlightColor: LaneHighlightColor = LaneHighlightColor.BLUE,
         isNightMode: Boolean = true,
-        wideningLabel: String? = null
+        @Suppress("UNUSED_PARAMETER") wideningLabel: String? = null
     ): Bitmap? {
         if (lanes.isEmpty() || confidence == LaneConfidence.LOW) return null
         if (decision != null && (
@@ -78,42 +82,25 @@ object CarLaneBitmapRenderer {
             isNightMode = isNightMode
         )
 
-        val hasWidening = !wideningLabel.isNullOrBlank()
-        val labelBandH = if (hasWidening) 26 else 0
-        val laneW = 54
-        val laneH = 72
-        val totalH = laneH + labelBandH
-        val pad = 6
-        val minWidth = if (hasWidening) 190 else (laneW + pad * 2)
-        val width = (visible.size * laneW + pad * 2).coerceAtLeast(minWidth)
-        val bmp = Bitmap.createBitmap(width, totalH, Bitmap.Config.ARGB_8888)
+        // D2: No widening text band and no outer padding so Android Auto host height limits
+        // produce the largest possible lane arrows (~90% of bitmap height).
+        val laneW = LANE_CELL_WIDTH_PX
+        val laneH = LANE_CELL_HEIGHT_PX
+        val width = visible.size * laneW
+        val bmp = Bitmap.createBitmap(width, laneH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
 
         val backdropPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = LaneTierPalette.asphaltArgb(isNightMode)
             style = Paint.Style.FILL
         }
-        canvas.drawRoundRect(RectF(0f, 0f, width.toFloat(), totalH.toFloat()), 12f, 12f, backdropPaint)
+        canvas.drawRect(0f, 0f, width.toFloat(), laneH.toFloat(), backdropPaint)
 
-        if (hasWidening) {
-            val wRect = RectF(6f, 4f, width - 6f, labelBandH.toFloat())
-            val wBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(80, 245, 158, 11) }
-            val wTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
-                textSize = 13f
-                isFakeBoldText = true
-                textAlign = Paint.Align.CENTER
-            }
-            canvas.drawRoundRect(wRect, 6f, 6f, wBg)
-            canvas.drawText(wideningLabel!!, width * 0.5f, wRect.bottom - 5f, wTextPaint)
-        }
-
-        val laneTopOffset = labelBandH.toFloat()
         val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(175, 255, 255, 255)
+            color = Color.argb(185, 255, 255, 255)
             strokeWidth = 2f
             style = Paint.Style.STROKE
-            pathEffect = DashPathEffect(floatArrayOf(6f, 5f), 0f)
+            pathEffect = DashPathEffect(floatArrayOf(7f, 5f), 0f)
         }
         val unmarkedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = LaneTierPalette.INACTIVE_ARROW_ARGB
@@ -122,19 +109,18 @@ object CarLaneBitmapRenderer {
         val restrictedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = LaneTierPalette.RESTRICTED_BADGE_ARGB
             style = Paint.Style.STROKE
-            strokeWidth = 1.8f
+            strokeWidth = 2.0f
         }
 
-        val lanesStartPad = (width - visible.size * laneW) * 0.5f
         visible.forEachIndexed { idx, lane ->
-            val left = lanesStartPad + idx * laneW.toFloat()
+            val left = idx * laneW.toFloat()
             val cx = left + laneW / 2f
             if (idx > 0) {
-                canvas.drawLine(left, laneTopOffset + 8f, left, laneTopOffset + laneH - 8f, dividerPaint)
+                canvas.drawLine(left, 3f, left, laneH - 3f, dividerPaint)
             }
 
             val laneStyle = styles[idx]
-            val slotRect = RectF(left + 4f, laneTopOffset + 6f, left + laneW - 4f, laneTopOffset + laneH - 6f)
+            val slotRect = RectF(left + 1.5f, 1.5f, left + laneW - 1.5f, laneH - 1.5f)
             val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = laneStyle.fillArgb
                 style = Paint.Style.FILL
@@ -143,33 +129,33 @@ object CarLaneBitmapRenderer {
                 color = laneStyle.borderArgb
                 style = Paint.Style.STROKE
                 strokeWidth = when (laneStyle.visualTier) {
-                    LaneVisualTier.STRONG -> 2.6f
-                    LaneVisualTier.LIGHT -> 1.8f
+                    LaneVisualTier.STRONG -> 2.8f
+                    LaneVisualTier.LIGHT -> 2.0f
                     LaneVisualTier.ASPHALT, LaneVisualTier.RESTRICTED -> 1.1f
                 }
             }
-            canvas.drawRoundRect(slotRect, 8f, 8f, fillPaint)
-            canvas.drawRoundRect(slotRect, 8f, 8f, borderPaint)
+            canvas.drawRoundRect(slotRect, 6f, 6f, fillPaint)
+            canvas.drawRoundRect(slotRect, 6f, 6f, borderPaint)
 
             if (lane.isUnmarkedSlot || lane.directions.isEmpty()) {
-                canvas.drawCircle(cx, laneTopOffset + laneH * 0.5f, 4f, unmarkedPaint)
+                canvas.drawCircle(cx, laneH * 0.5f, 4.5f, unmarkedPaint)
             } else {
                 val scale = when (laneStyle.visualTier) {
                     LaneVisualTier.STRONG -> 1.0f
-                    LaneVisualTier.LIGHT -> 0.86f
-                    LaneVisualTier.ASPHALT, LaneVisualTier.RESTRICTED -> 0.68f
+                    LaneVisualTier.LIGHT -> 0.94f
+                    LaneVisualTier.ASPHALT, LaneVisualTier.RESTRICTED -> 0.84f
                 }
                 val primaryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = laneStyle.arrowArgb
                     style = Paint.Style.STROKE
-                    strokeWidth = if (laneStyle.isTarget) 5.2f else 3.6f
+                    strokeWidth = if (laneStyle.isTarget) 7.0f else 5.0f
                     strokeCap = Paint.Cap.ROUND
                     strokeJoin = Paint.Join.ROUND
                 }
                 val secondaryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = laneStyle.secondaryArrowArgb
                     style = Paint.Style.STROKE
-                    strokeWidth = 3.6f
+                    strokeWidth = 4.8f
                     strokeCap = Paint.Cap.ROUND
                     strokeJoin = Paint.Join.ROUND
                 }
@@ -179,12 +165,21 @@ object CarLaneBitmapRenderer {
                 for (dir in sorted) {
                     val isRecDir = laneStyle.isTarget &&
                         (lane.activeDirections.isEmpty() || dir in lane.activeDirections)
-                    drawArrowCentered(canvas, cx, laneTopOffset + laneH * 0.5f, laneH.toFloat(), dir, scale, if (isRecDir) primaryPaint else secondaryPaint)
+                    drawArrowCentered(
+                        canvas = canvas,
+                        cx = cx,
+                        cy = laneH * 0.5f,
+                        boxHeight = laneH.toFloat(),
+                        dir = dir,
+                        scale = scale,
+                        paint = if (isRecDir) primaryPaint else secondaryPaint,
+                        maxHalfWidth = laneW * 0.34f
+                    )
                 }
             }
 
             if (laneStyle.isRestricted) {
-                val dy = laneTopOffset + laneH - 13f
+                val dy = laneH - 11f
                 val dPath = Path().apply {
                     moveTo(cx, dy - 4.5f)
                     lineTo(cx + 4f, dy)
@@ -199,15 +194,6 @@ object CarLaneBitmapRenderer {
         return bmp
     }
 
-    private fun drawArrow(
-        canvas: Canvas,
-        cx: Float,
-        height: Float,
-        dir: LaneDirection,
-        scale: Float,
-        paint: Paint
-    ) = drawArrowCentered(canvas, cx, height * 0.5f, height, dir, scale, paint)
-
     internal fun drawArrowCentered(
         canvas: Canvas,
         cx: Float,
@@ -215,14 +201,15 @@ object CarLaneBitmapRenderer {
         boxHeight: Float,
         dir: LaneDirection,
         scale: Float,
-        paint: Paint
+        paint: Paint,
+        maxHalfWidth: Float = boxHeight * 0.24f
     ) {
-        val halfSpan = (boxHeight * 0.36f) * scale
+        val halfSpan = (boxHeight * ARROW_HALF_SPAN_RATIO) * scale
         val bottomY = cy + halfSpan
         val topY = cy - halfSpan
         val midY = cy + halfSpan * 0.04f
-        val armX = (boxHeight * 0.195f) * scale
-        val head = (boxHeight * 0.105f) * scale
+        val armX = minOf((boxHeight * 0.21f) * scale, maxHalfWidth)
+        val head = minOf((boxHeight * 0.125f) * scale, maxHalfWidth * 0.72f)
         val path = Path()
 
         when (dir) {

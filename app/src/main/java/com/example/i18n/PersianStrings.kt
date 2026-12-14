@@ -433,6 +433,7 @@ object PersianStrings : AppStrings {
     override val speedLimitEstimatedLabel = "تخمینی"
     // LN3: Lane Highlight on Map
     override val laneHighlightOnMapToggle = "نمایش خط درست روی نقشه"
+    override val showVehicleInRecommendedLaneToggle = "نمایش خودرو در خط پیشنهادی"
     override val laneHighlightColorLabel = "رنگ خط درست"
     override val laneColorRed = "قرمز"
     override val laneColorBlue = "آبی"
@@ -753,4 +754,5 @@ object PersianStrings : AppStrings {
     override val safeModeBannerTitle = "حالت امن فعال است"; override val safeModeBannerMessageFormat = "حالت امن موقت پس از خطاهای اخیر فعال شد. موارد غیرفعال‌شده: %s. تنظیمات ذخیره‌شده شما تغییر نکرده است."; override val safeModeRestoreSettingsButton = "بازگردانی تنظیمات"
     override val safeModeDisabledMapMode = "نقشه ماهواره‌ای/ناهمواری"; override val safeModeDisabledBuiltInVoice = "صدای داخلی (استفاده از صدای سیستم)"; override val safeModeDisabledTurnFocus3D = "بزرگنمایی سه‌بعدی پیچ"; override val safeModeDisabledCarRenderer = "افزودنی‌های سه‌بعدی خودرو"; override val safeModeDisabledRouteExtras = "سه‌بعدی و لایه‌های خطوط نقشه"
     override val diagSectionMainThreadStalls = "مکث‌های رشته اصلی"; override val diagNoMainThreadStalls = "هنوز هیچ مکث رشته اصلی (بیش از ۷۰۰ میلی‌ثانیه) ثبت نشده است."
+    override val diagVoiceDictionaryLabel = "فرهنگ‌لغت نام خیابان‌ها"; override val diagVoicePrerenderCacheHitsLabel = "دفعات استفاده از کش پیش‌ساخته"
 }

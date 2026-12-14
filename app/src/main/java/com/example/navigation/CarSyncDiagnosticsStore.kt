@@ -36,6 +36,7 @@ data class CarSyncDiagnosticsSnapshot(
 /** S1/F1/B3: Thread-safe ring buffer (last 300 events) and rolling metrics for phone-to-car sync diagnostics. */
 object CarSyncDiagnosticsStore {
     const val MAX_EVENTS = 300
+    const val TRANSITION_SUPPRESSION_WINDOW_MS = 5_000L
     private const val RESTART_WINDOW_MS = 60_000L
     private const val POSE_EVENT_MIN_INTERVAL_MS = 1_000L
     private const val DIVERGENCE_SAMPLE_INTERVAL_MS = 1_000L
@@ -59,6 +60,8 @@ object CarSyncDiagnosticsStore {
     private var lastPoseEventMs = 0L; private var lastCarApplyEventMs = 0L; private var lastDivergenceSampleMs = 0L
     private var lastPhoneLat = Double.NaN; private var lastPhoneLon = Double.NaN; private var lastPhoneAtMs = 0L
     private var lastCarLat = Double.NaN; private var lastCarLon = Double.NaN; private var lastCarAtMs = 0L
+    private var suppressMetricsUntilElapsedMs = 0L
+    private var lastObservedRouteId: String? = null
 
     fun monotonicMs(): Long = runCatching { SystemClock.elapsedRealtime() }
         .getOrElse { System.nanoTime() / 1_000_000L }
@@ -101,8 +104,27 @@ object CarSyncDiagnosticsStore {
         }
     }
 
+    fun notifyTransition(reason: String, nowElapsedMs: Long = monotonicMs()) {
+        synchronized(lock) {
+            activateSuppressionLocked(nowElapsedMs)
+            appendEventLocked(nowElapsedMs, "SYNC_TRANSITION", reason)
+            publishLocked(nowElapsedMs)
+        }
+    }
+
+    fun isMetricsSuppressed(nowElapsedMs: Long = monotonicMs()): Boolean = synchronized(lock) {
+        nowElapsedMs < suppressMetricsUntilElapsedMs
+    }
+
+    private fun activateSuppressionLocked(nowElapsedMs: Long) {
+        suppressMetricsUntilElapsedMs = maxOf(suppressMetricsUntilElapsedMs, nowElapsedMs + TRANSITION_SUPPRESSION_WINDOW_MS)
+        lastPhoneAtMs = 0L
+        lastCarAtMs = 0L
+    }
+
     fun recordRerouteResult(applied: Boolean, detail: String, nowElapsedMs: Long = monotonicMs()) {
         synchronized(lock) {
+            if (applied) activateSuppressionLocked(nowElapsedMs)
             val status = if (applied) "APPLIED" else "DISCARDED"
             appendEventLocked(nowElapsedMs, "REROUTE_RESULT", "$status $detail".trim())
             publishLocked(nowElapsedMs)
@@ -122,6 +144,10 @@ object CarSyncDiagnosticsStore {
 
     fun recordPosePublished(seq: Long, source: String, routeId: String?, nowElapsedMs: Long = monotonicMs()) {
         synchronized(lock) {
+            if (routeId != null && lastObservedRouteId != null && routeId != lastObservedRouteId) {
+                activateSuppressionLocked(nowElapsedMs)
+            }
+            if (routeId != null) lastObservedRouteId = routeId
             if (nowElapsedMs - lastPoseEventMs >= POSE_EVENT_MIN_INTERVAL_MS || lastPoseEventMs == 0L) {
                 lastPoseEventMs = nowElapsedMs
                 appendEventLocked(nowElapsedMs, "POSE", "seq=$seq src=$source route=${routeId ?: "none"}")
@@ -141,8 +167,10 @@ object CarSyncDiagnosticsStore {
     fun recordCarPoseApplied(seq: Long, lagMs: Long, restartedAnimation: Boolean, nowElapsedMs: Long = monotonicMs()) {
         synchronized(lock) {
             val clampedLag = lagMs.coerceAtLeast(0L)
-            lagSumMs += clampedLag; lagCount++
-            if (clampedLag > maxLagMs) maxLagMs = clampedLag
+            if (nowElapsedMs >= suppressMetricsUntilElapsedMs) {
+                lagSumMs += clampedLag; lagCount++
+                if (clampedLag > maxLagMs) maxLagMs = clampedLag
+            }
             if (restartedAnimation) animRestartTimes.addLast(nowElapsedMs)
             pruneRestartsLocked(nowElapsedMs)
             if (nowElapsedMs - lastCarApplyEventMs >= POSE_EVENT_MIN_INTERVAL_MS || clampedLag >= 500L) {
@@ -172,6 +200,7 @@ object CarSyncDiagnosticsStore {
     }
 
     private fun maybeSampleDivergenceLocked(nowElapsedMs: Long) {
+        if (nowElapsedMs < suppressMetricsUntilElapsedMs) return
         if (!carSessionConnected || lastPhoneAtMs <= 0L || lastCarAtMs <= 0L) return
         if (nowElapsedMs - lastPhoneAtMs > POSE_FRESHNESS_MS || nowElapsedMs - lastCarAtMs > POSE_FRESHNESS_MS) return
         if (nowElapsedMs - lastDivergenceSampleMs < DIVERGENCE_SAMPLE_INTERVAL_MS && lastDivergenceSampleMs != 0L) return
@@ -241,6 +270,7 @@ object CarSyncDiagnosticsStore {
             activeGpsProfile = "—"; carSessionConnected = false
             lastPoseEventMs = 0L; lastCarApplyEventMs = 0L; lastDivergenceSampleMs = 0L
             lastPhoneAtMs = 0L; lastCarAtMs = 0L
+            suppressMetricsUntilElapsedMs = 0L; lastObservedRouteId = null
             _snapshot.value = CarSyncDiagnosticsSnapshot()
         }
     }

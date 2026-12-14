@@ -93,6 +93,7 @@ object GuidePreferencesHelper {
     val KEY_MINIMAL_ALERTS_ENABLED = booleanPreferencesKey("minimal_alerts_enabled")
     val KEY_MINIMAL_ALERTS_SNAPSHOT = stringPreferencesKey("minimal_alerts_saved_snapshot")
     val KEY_AUTO_DECLUTTER_DRIVE = booleanPreferencesKey("auto_declutter_drive_screen")
+    val KEY_SHOW_VEHICLE_IN_RECOMMENDED_LANE = booleanPreferencesKey("show_vehicle_in_recommended_lane")
 
     fun readLandmarksEnabled(prefs: Preferences): Boolean =
         prefs[KEY_LANDMARKS_AND_LIGHTS_IN_DIRECTIONS] ?: true
@@ -114,6 +115,9 @@ object GuidePreferencesHelper {
 
     fun readAutoDeclutterDrive(prefs: Preferences): Boolean =
         prefs[KEY_AUTO_DECLUTTER_DRIVE] ?: true
+
+    fun readShowVehicleInRecommendedLane(prefs: Preferences): Boolean =
+        prefs[KEY_SHOW_VEHICLE_IN_RECOMMENDED_LANE] ?: false
 
     /**
      * Toggles Minimal Alerts ON (capturing current individual alert toggles into a snapshot)

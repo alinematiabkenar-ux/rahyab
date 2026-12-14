@@ -31,6 +31,7 @@ data class UserSettings(
     // LN3 / F6: Lane highlight on the map itself (default BLUE)
     val laneHighlightOnMapEnabled: Boolean = true,
     val laneHighlightColor: LaneHighlightColor = LaneHighlightColor.BLUE,
+    val showVehicleInRecommendedLane: Boolean = false,
     // F1-F7: Turn Focus Mode (3 beeps, zoom, blue lanes)
     val turnFocusModeEnabled: Boolean = true,
     val turnFocusBeepsEnabled: Boolean = true,

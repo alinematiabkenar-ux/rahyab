@@ -480,7 +480,7 @@ fun DiagnosticsScreen(
                             label = strings.diagRoutingPackLabel,
                             value = (routeDiag.routingPackCode ?: navState.route?.routingPackCode)?.uppercase(Locale.US) ?: "—"
                         )
-                        DiagKeyValueRow(strings.diagTraceResultLabel, "${routeDiag.traceMethod} (${strings.diagTraceFailuresLabel}=${routeDiag.traceFailureCount})")
+                        DiagKeyValueRow(strings.diagTraceResultLabel, "${routeDiag.traceMethod} (${routeDiag.traceStatus}, ${strings.diagTraceFailuresLabel}=${routeDiag.traceFailureCount})")
                         DiagKeyValueRow(strings.diagManeuversCount, BilingualFormatter.formatNumber(routeDiag.maneuverCount, language))
                         DiagKeyValueRow(
                             label = strings.diagManeuversWithLanes,

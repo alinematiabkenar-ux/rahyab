@@ -236,7 +236,8 @@ class CarNavigationScreen(
         val spec = CarLanePanelBitmapRenderer.buildPanelSpec(
             nav = nav,
             unit = settings.distanceUnit,
-            language = settings.language
+            language = settings.language,
+            junctionPreviewEnabled = settings.junctionPreviewEnabled
         ) ?: return null
         val isNight = carContext.isDarkMode
         val key = Triple(spec, isNight, settings.laneHighlightColor)
@@ -265,28 +266,30 @@ class CarNavigationScreen(
             !nav.isRerouting &&
             (nav.showLaneStrip || nav.turnFocusActive) &&
             displayManeuver?.lanes?.isNotEmpty() == true
+        val wideningLabel = if (includeLanes) {
+            displayManeuver?.let { m ->
+                com.example.navigation.LaneWideningVoiceHelper.formatWideningPanelLabel(
+                    nav.route?.laneSectionProfilesByManeuverIndex?.get(m.index),
+                    nav.displayedManeuverDistanceMeters, settings.distanceUnit, settings.language
+                )
+            }
+        } else null
         return runCatching {
             CarManeuverMapper.buildStepOrFallback(
                 maneuver = displayManeuver,
                 language = settings.language,
                 includeLanes = includeLanes,
                 lanesImageProvider = { lanes ->
-                    val wLabel = displayManeuver?.let { m ->
-                        com.example.navigation.LaneWideningVoiceHelper.formatWideningPanelLabel(
-                            nav.route?.laneSectionProfilesByManeuverIndex?.get(m.index),
-                            nav.displayedManeuverDistanceMeters, settings.distanceUnit, settings.language
-                        )
-                    }
                     CarLaneBitmapRenderer.renderLanesIcon(
                         lanes = lanes, confidence = nav.laneConfidence, decision = nav.laneDecision,
-                        highlightColor = settings.laneHighlightColor, isNightMode = carContext.isDarkMode,
-                        wideningLabel = wLabel
+                        highlightColor = settings.laneHighlightColor, isNightMode = carContext.isDarkMode
                     )
                 },
                 laneConfidence = nav.laneConfidence,
                 laneSideHint = nav.laneSideHint,
                 laneDecision = nav.laneDecision,
-                maneuverReference = nav.activeManeuverReference
+                maneuverReference = nav.activeManeuverReference,
+                wideningLabel = wideningLabel
             )
         }.getOrElse {
             CarManeuverMapper.buildStepOrFallback(

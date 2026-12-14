@@ -369,7 +369,8 @@ internal fun RahYabViewModel.computeFocusOrFollowCameraCommandImpl(
             enabled = s.laneHighlightOnMapEnabled,
             isFocusMode = state.turnFocusActive,
             focusManeuverIndex = state.turnFocusManeuverIndex,
-            laneConfidence = state.laneConfidence
+            laneConfidence = state.laneConfidence,
+            showVehicleInRecommendedLane = s.showVehicleInRecommendedLane
         ) != null
 
     val update = cameraFollowController.computeFollowCameraUpdate(

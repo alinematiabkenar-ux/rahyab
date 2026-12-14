@@ -303,9 +303,11 @@ class LaneViewRedesignTest {
             isNightMode = true
         )
         assertNotNull(stripBmp)
-        val p0 = stripBmp!!.getPixel(6 + 0 * 54 + 10, 56) // HOV restricted -> asphalt
-        val p2 = stripBmp.getPixel(6 + 2 * 54 + 10, 56) // VALID -> LIGHT blue (#64B5F6)
-        val p3 = stripBmp.getPixel(6 + 3 * 54 + 10, 56) // ACTIVE -> STRONG blue (#1E88E5)
+        val cellW = CarLaneBitmapRenderer.LANE_CELL_WIDTH_PX
+        val sampleY = CarLaneBitmapRenderer.LANE_CELL_HEIGHT_PX - 14
+        val p0 = stripBmp!!.getPixel(0 * cellW + 6, sampleY) // HOV restricted -> asphalt
+        val p2 = stripBmp.getPixel(2 * cellW + 6, sampleY) // VALID -> LIGHT blue (#64B5F6)
+        val p3 = stripBmp.getPixel(3 * cellW + 6, sampleY) // ACTIVE -> STRONG blue (#1E88E5)
         assertTrue("Lane 0 (HOV) must be asphalt gray, got #${Integer.toHexString(p0)}", abs(AndroidColor.blue(p0) - AndroidColor.red(p0)) < 40)
         assertTrue("Lane 2 (VALID) must be light blue (B > R + 80), got #${Integer.toHexString(p2)}", AndroidColor.blue(p2) > AndroidColor.red(p2) + 80)
         assertTrue("Lane 3 (ACTIVE) must be strong blue (B > R + 120), got #${Integer.toHexString(p3)}", AndroidColor.blue(p3) > AndroidColor.red(p3) + 120)

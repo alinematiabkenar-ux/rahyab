@@ -75,11 +75,11 @@ object AutomotiveDiagnosticsReport {
         }
         // 5. Routing engine
         val routeStatus = input.lastRoute?.let { r ->
-            "pack=${r.routingPackCode ?: "?"} time=${r.routingTimeMs}ms maneuvers=${r.maneuverCount} trace=${r.traceAttributesEnriched}"
+            "pack=${r.routingPackCode ?: "?"} time=${r.routingTimeMs}ms maneuvers=${r.maneuverCount} trace=${r.traceAttributesEnriched}(${r.traceMethod}/${r.traceStatus})"
         } ?: "idle"
         val selfTestSummary = if (input.routingSelfTests.isEmpty()) "not_run" else {
             input.routingSelfTests.entries.joinToString(",") { (k, v) ->
-                "${k.uppercase()}=${if (v.routeSucceeded == true) "PASS" else "FAIL"}"
+                "${k.uppercase()}=${formatRoutingSelfTestVerdict(v.routeSucceeded)}"
             }
         }
         sb.appendLine("5. Routing: $routeStatus | selfTests=$selfTestSummary")
@@ -136,7 +136,7 @@ object AutomotiveDiagnosticsReport {
         val cvVis = cv.car.visibility
         sb.appendLine(
             "15. MarkerVisibility: source=${cv.measurementSource.code} " +
-                "phone(prevented=${pv.preventedUnsafeFrames}, marginViol=${pv.actualSafetyMarginViolations}, clip=${pv.actualMarkerClippingEvents}, emerg=${pv.emergencyCorrections}, maxCorr=${pv.maxCorrectionDurationMs}ms) " +
+                "phone(visible=${cv.phoneMapVisible}, prevented=${pv.preventedUnsafeFrames}, marginViol=${pv.actualSafetyMarginViolations}, clip=${pv.actualMarkerClippingEvents}, emerg=${pv.emergencyCorrections}, maxCorr=${pv.maxCorrectionDurationMs}ms) " +
                 "car(prevented=${cvVis.preventedUnsafeFrames}, marginViol=${cvVis.actualSafetyMarginViolations}, clip=${cvVis.actualMarkerClippingEvents}, emerg=${cvVis.emergencyCorrections}, maxCorr=${cvVis.maxCorrectionDurationMs}ms)"
         )
         // 16. Frame timing & sync performance
@@ -156,6 +156,12 @@ object AutomotiveDiagnosticsReport {
             sanitizedErrors.forEach { sb.appendLine("   - $it") }
         }
         return sb.toString().trimEnd()
+    }
+
+    fun formatRoutingSelfTestVerdict(routeSucceeded: Boolean?): String = when (routeSucceeded) {
+        true -> "PASS"
+        false -> "FAIL"
+        null -> "NOT_RUN"
     }
 
     private val COORD_PATTERN = Regex("""-?\d{1,2}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,}""")

@@ -58,11 +58,14 @@ internal object LaneAlignedArrowHelper {
         val inTotalLen = inCumFromStart.last()
         val inStartProgress = overlay.pivotProgressMeters - inTotalLen
 
-        // Offset each incoming vertex along its local tangent using the exact same smoothstep formula as the marker
+        // Offset each incoming vertex along its local tangent using the target lane offset (equals displayLaneOffsetMeters when marker is in target lane)
         val inOffsetLocal = ArrayList<Pt2>(inCenter.size)
+        val arrowOverlay = if (overlay.targetLaneIndex >= 0) {
+            overlay.copy(displayLaneIndex = overlay.targetLaneIndex, displayLaneOffsetMeters = overlay.targetLaneOffsetMeters)
+        } else overlay
         for (i in inCenter.indices) {
             val prog = inStartProgress + inCumFromStart[i]
-            val offsetM = LaneDisplayShiftController.computeOverlayLateralOffsetMeters(overlay, prog)
+            val offsetM = LaneDisplayShiftController.computeOverlayLateralOffsetMeters(arrowOverlay, prog)
             val bearingDeg = if (i < inCenter.lastIndex) {
                 GeoMath.initialBearingDegrees(inCenter[i], inCenter[i + 1])
             } else {

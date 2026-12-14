@@ -449,6 +449,12 @@ fun SettingsScreen(
                     testTag = "switch_lane_highlight_on_map"
                 )
                 if (settings.laneHighlightOnMapEnabled) {
+                    SettingsToggleRow(
+                        label = strings.showVehicleInRecommendedLaneToggle,
+                        checked = settings.showVehicleInRecommendedLane,
+                        onCheckedChange = { viewModel.setShowVehicleInRecommendedLane(it) },
+                        testTag = "switch_show_vehicle_in_recommended_lane"
+                    )
                     Text(strings.laneHighlightColorLabel, style = MaterialTheme.typography.labelLarge)
                     Row(
                         modifier = Modifier.fillMaxWidth(),

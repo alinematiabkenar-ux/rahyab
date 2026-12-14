@@ -201,7 +201,8 @@ object DiagnosticsFullReportBuilder {
             appendLine("${s.diagManeuversWithLanes}: ${effectiveRoute.maneuversWithLaneDataCount}/${effectiveRoute.maneuverCount}")
             appendLine("${s.diagShapeSpeedLimits}: ${effectiveRoute.shapePointsWithSpeedLimitCount}/${effectiveRoute.totalShapePoints}")
             appendLine("${s.diagRoutingTimeMs}: ${effectiveRoute.routingTimeMs} ms")
-            appendLine("${s.diagTraceResultLabel}: ${effectiveRoute.traceMethod} (enriched=${effectiveRoute.traceAttributesEnriched}, ${s.diagTraceFailuresLabel}=${effectiveRoute.traceFailureCount})")
+            val reasonPart = effectiveRoute.traceFailureReason?.takeIf { it.isNotBlank() }?.let { ", reason=${AutomotiveDiagnosticsReport.sanitizeLine(it)}" }.orEmpty()
+            appendLine("${s.diagTraceResultLabel}: ${effectiveRoute.traceMethod} (status=${effectiveRoute.traceStatus}, enriched=${effectiveRoute.traceAttributesEnriched}, ${s.diagTraceFailuresLabel}=${effectiveRoute.traceFailureCount}$reasonPart)")
             if (!effectiveRoute.sanityWarning.isNullOrBlank()) {
                 appendLine("${s.diagRoutingSanityWarningLabel}: ${effectiveRoute.sanityWarning}")
             }
@@ -216,7 +217,7 @@ object DiagnosticsFullReportBuilder {
         if (input.persistedRoutes.size > 1) {
             appendLine("Recent routes (${input.persistedRoutes.size}):")
             input.persistedRoutes.take(RouteDiagnosticsHistoryStore.MAX_ROUTES).forEachIndexed { idx, r ->
-                appendLine("  ${idx + 1}. src=${r.routeSource} trace=${r.traceMethod}(fail=${r.traceFailureCount}) spd=${r.speedLimitSource} lane=${r.laneSource} exit=${r.exitInfoSource} time=${r.routingTimeMs}ms")
+                appendLine("  ${idx + 1}. src=${r.routeSource} trace=${r.traceMethod}/${r.traceStatus}(fail=${r.traceFailureCount}) spd=${r.speedLimitSource} lane=${r.laneSource} exit=${r.exitInfoSource} time=${r.routingTimeMs}ms")
             }
         }
         appendLine()
@@ -238,6 +239,8 @@ object DiagnosticsFullReportBuilder {
         )
         if (!vd.lastFallbackReason.isNullOrBlank()) appendLine("Last fallback: ${vd.lastFallbackReason}")
         appendLine("Street-name mode: ${vc.persianStreetNameMode.code}")
+        appendLine("Dictionary: ${VoiceDiagnosticsStore.formatDictionaryStatus(vd)}")
+        appendLine("Pre-render cache hits: ${vd.prerenderCacheHits}")
         appendLine("Unknown street words count: ${input.unknownStreetWordsCount}")
         appendLine()
 

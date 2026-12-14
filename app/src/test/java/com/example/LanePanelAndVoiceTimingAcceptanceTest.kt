@@ -364,11 +364,11 @@ class LanePanelAndVoiceTimingAcceptanceTest {
 
         val carBmp = CarLaneBitmapRenderer.renderLanesBitmap(maneuver.lanes, decision.confidence, decision)
         assertNotNull(carBmp)
-        assertEquals(4 * 54 + 12, carBmp!!.width)
-        assertEquals(72, carBmp.height)
+        assertEquals(4 * CarLaneBitmapRenderer.LANE_CELL_WIDTH_PX, carBmp!!.width)
+        assertEquals(CarLaneBitmapRenderer.LANE_CELL_HEIGHT_PX, carBmp.height)
         // Verify lane 2 (index 2) contains bright blue fill while lane 0 is neutral gray
-        val lane0Pixel = carBmp.getPixel(6 + 0 * 54 + 12, 16)
-        val lane2Pixel = carBmp.getPixel(6 + 2 * 54 + 12, 16)
+        val lane0Pixel = carBmp.getPixel(0 * CarLaneBitmapRenderer.LANE_CELL_WIDTH_PX + 6, 12)
+        val lane2Pixel = carBmp.getPixel(2 * CarLaneBitmapRenderer.LANE_CELL_WIDTH_PX + 6, 12)
         assertTrue(
             "Car lane 2 bitmap slot must be bright blue (B > R + 100), got R=${AndroidColor.red(lane2Pixel)} G=${AndroidColor.green(lane2Pixel)} B=${AndroidColor.blue(lane2Pixel)}",
             AndroidColor.blue(lane2Pixel) > AndroidColor.red(lane2Pixel) + 100
@@ -682,8 +682,8 @@ class LanePanelAndVoiceTimingAcceptanceTest {
             isCarHostColorControlled = false,
             language = AppLanguage.ENGLISH
         )
-        assertEquals("Keep right.", missingCue)
-        assertFalse(missingCue.orEmpty().contains("lane", ignoreCase = true))
+        // D5: Missing lane data -> silent on lane cue (turn instruction itself is enough)
+        org.junit.Assert.assertNull(missingCue)
 
         // 2. Two equally recommended lanes -> both highlighted + matching voice guidance
         val twoTargetManeuver = RouteManeuver(

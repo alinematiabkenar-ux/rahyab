@@ -119,22 +119,17 @@ object LaneWideningVoiceHelper {
         maneuverType: ManeuverType?,
         language: AppLanguage
     ): String? {
-        if (decision?.shouldSkipLaneChangeInstruction == true) return null
-        if (decision != null && decision.slots.size >= 2 && decision.confidence != LaneConfidence.LOW) {
-            val targets = LaneVoiceCueBuilder.resolveUsableTargetIndices(decision)
-            if (targets.isEmpty() || targets.size >= decision.slots.size) return null
-            val fromLeft = targets.first() == 0
-            val fromRight = targets.last() == decision.slots.lastIndex
-            val outerSide = when {
-                fromLeft && !fromRight -> LaneTargetSide.LEFT
-                fromRight && !fromLeft -> LaneTargetSide.RIGHT
-                else -> return null
-            }
-            return formatSideOnlySentence(outerSide, language)
+        if (!LaneVoiceCueBuilder.isUsefulLaneDecision(decision)) return null
+        val active = decision!!
+        val targets = LaneVoiceCueBuilder.resolveUsableTargetIndices(active)
+        val fromLeft = targets.first() == 0
+        val fromRight = targets.last() == active.slots.lastIndex
+        val outerSide = when {
+            fromLeft && !fromRight -> LaneTargetSide.LEFT
+            fromRight && !fromLeft -> LaneTargetSide.RIGHT
+            else -> return null
         }
-        val fallbackSide = LaneVoiceCueBuilder.resolveFallbackSide(maneuverType ?: decision?.maneuverType, null)
-            ?: return null
-        return formatSideOnlySentence(fallbackSide, language)
+        return formatSideOnlySentence(outerSide, language)
     }
 
     /**
@@ -160,17 +155,8 @@ object LaneWideningVoiceHelper {
         language: AppLanguage,
         speedMps: Float = 0f
     ): String? {
-        if (decision == null || decision.shouldSkipLaneChangeInstruction) return null
-        val totalLanes = decision.slots.size
-        val targets = LaneVoiceCueBuilder.resolveUsableTargetIndices(decision)
-        if (decision.confidence == LaneConfidence.LOW ||
-            !decision.hasActionableLaneGuidance ||
-            totalLanes < 2 ||
-            targets.isEmpty()
-        ) {
-            return buildPreWideningSideHintOnly(decision, maneuverType, language)
-        }
-        if (targets.size >= totalLanes) return null
+        if (!LaneVoiceCueBuilder.isUsefulLaneDecision(decision)) return null
+        val totalLanes = decision!!.slots.size
 
         val actionSentence = LaneVoiceCueBuilder.buildStandaloneCue(
             decision = decision,
@@ -238,28 +224,27 @@ object LaneWideningVoiceHelper {
         if (distanceMeters <= 20.0) return null
         return when (unit) {
             DistanceUnit.IMPERIAL -> {
-                val feet = distanceMeters * 3.28084
-                val rounded = if (feet >= 250.0) {
-                    ((feet / 100.0).roundToInt() * 100).coerceAtLeast(100)
+                val miles = distanceMeters / 1609.344
+                if (miles >= 0.85) {
+                    val t = (miles * 10.0).roundToInt() / 10.0
+                    val s = if (t % 1.0 == 0.0) t.toInt().toString() else String.format(java.util.Locale.US, "%.1f", t)
+                    if (language == AppLanguage.PERSIAN) "${toPersianDigits(s)} مایل" else if (s == "1") "1 mile" else "$s miles"
                 } else {
-                    ((feet / 50.0).roundToInt() * 50).coerceAtLeast(50)
-                }
-                if (language == AppLanguage.PERSIAN) {
-                    "${toPersianDigits(rounded.toString())} فوت"
-                } else {
-                    "$rounded feet"
+                    val feet = distanceMeters * 3.28084
+                    val rounded = if (feet >= 250.0) ((feet / 100.0).roundToInt() * 100).coerceAtLeast(100)
+                    else ((feet / 50.0).roundToInt() * 50).coerceAtLeast(50)
+                    if (language == AppLanguage.PERSIAN) "${toPersianDigits(rounded.toString())} فوت" else "$rounded feet"
                 }
             }
             DistanceUnit.METRIC -> {
-                val rounded = if (distanceMeters >= 75.0) {
-                    ((distanceMeters / 50.0).roundToInt() * 50).coerceAtLeast(50)
+                if (distanceMeters >= 1000.0) {
+                    val t = ((distanceMeters / 1000.0) * 10.0).roundToInt() / 10.0
+                    val s = if (t % 1.0 == 0.0) t.toInt().toString() else String.format(java.util.Locale.US, "%.1f", t)
+                    if (language == AppLanguage.PERSIAN) "${toPersianDigits(s)} کیلومتر" else if (s == "1") "1 kilometer" else "$s kilometers"
                 } else {
-                    ((distanceMeters / 10.0).roundToInt() * 10).coerceAtLeast(20)
-                }
-                if (language == AppLanguage.PERSIAN) {
-                    "${toPersianDigits(rounded.toString())} متر"
-                } else {
-                    "$rounded meters"
+                    val rounded = if (distanceMeters >= 75.0) ((distanceMeters / 50.0).roundToInt() * 50).coerceAtLeast(50)
+                    else ((distanceMeters / 10.0).roundToInt() * 10).coerceAtLeast(20)
+                    if (language == AppLanguage.PERSIAN) "${toPersianDigits(rounded.toString())} متر" else "$rounded meters"
                 }
             }
         }
@@ -339,6 +324,17 @@ object LaneWideningVoiceHelper {
         unit: DistanceUnit,
         language: AppLanguage
     ): TurnFocusPhraseResult {
+        if (!LaneVoiceCueBuilder.isUsefulLaneDecision(decision)) {
+            return TurnFocusPhraseResult(phrase = null, consumesMainCue = false, isWideningCue = false)
+        }
+        val prevDist = LaneVoiceCueScheduler.computeDistanceFromPreviousManeuverMeters(route, maneuver)
+        if (prevDist != null && prevDist < LaneVoiceCueScheduler.CLOSE_MANEUVER_DISTANCE_METERS) {
+            val targets = LaneVoiceCueBuilder.resolveUsableTargetIndices(decision)
+            val cross = LaneVoiceCueScheduler.computeLanesToCross(targets, decision.slots.size, assumedLane)
+            if (decision.confidence != LaneConfidence.HIGH || cross <= 0) {
+                return TurnFocusPhraseResult(phrase = null, consumesMainCue = false, isWideningCue = false)
+            }
+        }
         val sectionProfile = route?.laneSectionProfilesByManeuverIndex?.get(maneuver.index)
         if (isBeforeWideningCuePoint(sectionProfile, distanceToManeuverMeters, isHighway, speedMps)) {
             return TurnFocusPhraseResult(
