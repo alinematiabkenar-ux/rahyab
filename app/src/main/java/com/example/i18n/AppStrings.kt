@@ -794,6 +794,11 @@ interface AppStrings {
     val diagStatusFail: String
     val diagStatusNotTested: String; val diagLastCarSessionHeaderFormat: String; val diagSectionLastCarSessions: String; val diagNoLastCarSessions: String; val diagSectionBuiltInVoiceStatus: String; val diagRouteSourceLabel: String; val diagTraceResultLabel: String; val diagTraceFailuresLabel: String
     val resumeNavigationTitle: String; val resumeNavigationAction: String; val dismissResumeNavigationAction: String; val carActionResumeTrip: String
+    val diagSectionProcessExits: String; val diagNoProcessExits: String; val diagProcessExitTraceLabel: String
+    val diagSectionMemoryTrim: String; val diagNoMemoryTrims: String
+    val safeModeBannerTitle: String; val safeModeBannerMessageFormat: String; val safeModeRestoreSettingsButton: String
+    val safeModeDisabledMapMode: String; val safeModeDisabledBuiltInVoice: String; val safeModeDisabledTurnFocus3D: String; val safeModeDisabledCarRenderer: String; val safeModeDisabledRouteExtras: String
+    val diagSectionMainThreadStalls: String; val diagNoMainThreadStalls: String
 }
 
 val LocalAppStrings = compositionLocalOf<AppStrings> { EnglishStrings }

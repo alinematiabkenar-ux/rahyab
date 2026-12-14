@@ -407,6 +407,7 @@ class VoiceGuidanceManager(
 
     fun cancelTurnFocusBeeps() = turnFocusAudioPlayer.cancelPending()
     fun resetDeduplication() = stageTracker.reset()
+    fun trimMemory(critical: Boolean): List<String> = offlineCoordinator?.trimMemory(critical).orEmpty()
     fun shutdown() { stopSpeaking(reason = "shutdown"); offlineCoordinator?.shutdown(); engineSelector.shutdown() }
 
     companion object {

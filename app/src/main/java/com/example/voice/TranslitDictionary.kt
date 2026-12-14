@@ -186,6 +186,17 @@ object TranslitDictionaryHolder {
         }
     }
 
+    /** R2: Drops the in-memory dictionary under critical memory pressure; reloads lazily on next lookup. */
+    fun dropCachedDictionary(): Boolean {
+        synchronized(futureLock) { inFlightFuture = null }
+        synchronized(loadLock) {
+            val had = loaded != null
+            loaded = null
+            loadAttempted = false
+            return had
+        }
+    }
+
     fun setForTest(dict: TranslitDictionary?) { testOverride = dict }
     fun resetForTest() {
         synchronized(futureLock) { inFlightFuture = null }

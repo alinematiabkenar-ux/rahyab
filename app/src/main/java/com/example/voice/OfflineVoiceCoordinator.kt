@@ -216,11 +216,18 @@ class OfflineVoiceCoordinator(
     private fun synthesizeWithSpec(
         normalizedText: String, targetLanguage: AppLanguage, spec: VoicePackSpec,
         pack: InstalledVoicePack, englishPack: InstalledVoicePack?, speechRate: Float
-    ): SynthesizedPcm? = if (targetLanguage == AppLanguage.PERSIAN) {
-        MixedLanguagePcmStitcher.synthesizePersianOrMixed(normalizedText, spec, pack, englishPack, speechRate, backend) { latinSeg ->
-            if (configRef.get().englishVoiceSource == EnglishVoiceSource.SYSTEM_GOOGLE) systemEnglishSynth.synthesizeEnglishToPcm(latinSeg) else null
+    ): SynthesizedPcm? {
+        com.example.util.CrashLoopGuard.setActiveFeatureContext(appContext, com.example.util.CrashFeatureContext.BUILT_IN_VOICE)
+        return try {
+            if (targetLanguage == AppLanguage.PERSIAN) {
+                MixedLanguagePcmStitcher.synthesizePersianOrMixed(normalizedText, spec, pack, englishPack, speechRate, backend) { latinSeg ->
+                    if (configRef.get().englishVoiceSource == EnglishVoiceSource.SYSTEM_GOOGLE) systemEnglishSynth.synthesizeEnglishToPcm(latinSeg) else null
+                }
+            } else backend.synthesize(pack, normalizedText, speechRate)
+        } finally {
+            com.example.util.CrashLoopGuard.setActiveFeatureContext(appContext, com.example.util.CrashFeatureContext.NONE)
         }
-    } else backend.synthesize(pack, normalizedText, speechRate)
+    }
 
     private fun schedulePrerenderOfPlannedPhrases() {
         val (lang, phrases) = plannedNextRef.get()
@@ -233,6 +240,23 @@ class OfflineVoiceCoordinator(
         val hasBi = !useTranslit && (spec.isBilingual || enPack != null || cfg.englishVoiceSource == EnglishVoiceSource.SYSTEM_GOOGLE)
         val targets = phrases.mapNotNull { SpeechTextNormalizer.normalize(it, lang, hasBi, useTranslit, dict).takeIf { n -> n.isNotBlank() } }
         prerenderCache.prerenderPlannedAsync(targets, spec.id, cfg.speechRate, cfg.persianStreetNameMode.code, useTranslit) { synthesizeWithSpec(it, lang, spec, pack, enPack, cfg.speechRate) }
+    }
+
+    fun trimMemory(critical: Boolean): List<String> {
+        val released = mutableListOf<String>()
+        if (prerenderCache.size() > 0) {
+            prerenderCache.clear()
+            released.add("voice_prerender_cache")
+        }
+        val activeVoiceId = resolveBuiltInPack(resolveEffectiveLanguage(appLanguage))?.first?.id
+        val unloadedVoices = (backend as? SherpaOfflineTtsEngine)?.unloadSecondaryModels(activeVoiceId).orEmpty()
+        unloadedVoices.forEach { released.add("tts_model:$it") }
+        if (critical && !(isSpeakingOrQueued() && resolveEffectiveLanguage(appLanguage) == AppLanguage.PERSIAN)) {
+            if (TranslitDictionaryHolder.dropCachedDictionary()) {
+                released.add("translit_dictionary")
+            }
+        }
+        return released
     }
 
     fun stopAll(reason: String = "explicit_stop") = player.stopAll(reason)

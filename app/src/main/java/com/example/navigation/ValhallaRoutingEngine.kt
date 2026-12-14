@@ -89,6 +89,7 @@ class ValhallaRoutingEngine(
         preferredPackCode: String? = null,
         language: AppLanguage = AppLanguage.ENGLISH
     ): Result<List<OfflineRoute>> = withContext(Dispatchers.IO) {
+        com.example.util.CrashLoopGuard.setActiveFeatureContext(context, com.example.util.CrashFeatureContext.ROUTE_CALCULATION)
         val requestGen = routeRequestGeneration.incrementAndGet()
         val startNanos = System.nanoTime()
         val fastestRequestJson = ValhallaResponseParser.buildRouteRequestJson(
@@ -436,6 +437,9 @@ class ValhallaRoutingEngine(
             )
         }
     }
+
+    fun trimSecondaryEngines(activeStateCode: String? = null): List<String> =
+        if (!mutex.tryLock()) emptyList() else try { enginePool.evictExcept(activeStateCode) } finally { mutex.unlock() }
 
     fun close() { enginePool.closeAll() }
 

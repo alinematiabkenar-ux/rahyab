@@ -62,6 +62,14 @@ class RahYabCarSession : Session() {
         surfaceRenderer = renderer
         renderer.attachToHost()
         app.navigationHub.setCarSessionConnected(true)
+        com.example.util.ProcessExitRecorder.markCarSessionActive(app, true)
+        com.example.util.MainThreadStallWatchdog.setCarSessionConnected(true)
+        com.example.util.CrashLoopGuard.setActiveFeatureContext(app, com.example.util.CrashFeatureContext.CAR_RENDERER)
+        val safeState = com.example.util.CrashLoopGuard.safeModeState.value
+        if (safeState.active) {
+            val str = com.example.i18n.stringsFor(app.navigationHub.latestSettings.value.language)
+            runCatching { androidx.car.app.CarToast.makeText(carContext, com.example.util.CrashLoopGuard.describeDisabledSummary(safeState, str), androidx.car.app.CarToast.LENGTH_LONG).show() }
+        }
         CarScreenDiagnosticsStore.onSessionConnected(carContext.carAppApiLevel)
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate); sessionScope = scope
@@ -69,6 +77,9 @@ class RahYabCarSession : Session() {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onDestroy(owner: LifecycleOwner) {
                 com.example.diagnostics.CarSessionLifecycleBridge.onSessionEnded(app)
+                com.example.util.ProcessExitRecorder.markCarSessionActive(app, false)
+                com.example.util.MainThreadStallWatchdog.setCarSessionConnected(false)
+                com.example.util.CrashLoopGuard.setActiveFeatureContext(app, com.example.util.CrashFeatureContext.NONE)
                 sessionScope?.cancel(); sessionScope = null
                 app.navigationHub.setCarSessionConnected(false)
                 CarScreenDiagnosticsStore.onSessionDisconnected()

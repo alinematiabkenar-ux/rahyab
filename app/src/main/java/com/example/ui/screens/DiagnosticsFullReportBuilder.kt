@@ -84,7 +84,10 @@ object DiagnosticsFullReportBuilder {
         val routingSelfTests: Map<String, RoutingPackSelfTestResult> = emptyMap(),
         val distanceUnit: DistanceUnit = DistanceUnit.IMPERIAL,
         val laneVoiceLogs: List<LaneVoiceLogEntry> = emptyList(),
-        val mapDisplayDiag: MapDisplayDiagnosticsSnapshot = MapDisplayDiagnosticsSnapshot()
+        val mapDisplayDiag: MapDisplayDiagnosticsSnapshot = MapDisplayDiagnosticsSnapshot(),
+        val processExits: List<com.example.util.ProcessExitRecord> = com.example.util.ProcessExitRecorder.records.value,
+        val memoryTrimEvents: List<com.example.util.MemoryTrimEvent> = com.example.util.MemoryPressureManager.events.value,
+        val mainThreadStalls: List<com.example.util.MainThreadStallRecord> = com.example.util.MainThreadStallWatchdog.records.value
     )
 
     fun build(input: Input): String = buildString {
@@ -101,6 +104,10 @@ object DiagnosticsFullReportBuilder {
         appendLine("${s.appVersionLabel}: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         appendLine("${s.diagAndroidVersion}: Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
         appendLine("${s.diagPhoneModel}: ${Build.MANUFACTURER} ${Build.MODEL}".trim())
+        appendLine()
+
+        // 1a. Process exits (R1)
+        appendLine(com.example.util.ProcessExitRecorder.formatSectionForReport(input.processExits, s, lang))
         appendLine()
 
         // 2. Automotive readiness (with the last pre-drive self-test result and time)
@@ -256,7 +263,15 @@ object DiagnosticsFullReportBuilder {
         appendLine(formatExitReportsForCopyAll(input.wrongExitReports, s))
         appendLine()
 
-        // 17. App Error Log
+        // 17. Memory trim events (R2)
+        appendLine(com.example.util.MemoryPressureManager.formatSectionForReport(input.memoryTrimEvents, s, lang))
+        appendLine()
+
+        // 18. Main-thread stalls (R4)
+        appendLine(com.example.util.MainThreadStallWatchdog.formatSectionForReport(input.mainThreadStalls, s, lang))
+        appendLine()
+
+        // 19. App Error Log
         appendLine("[${s.diagSectionErrorLog}]")
         if (input.errorLines.isEmpty()) {
             appendLine(s.diagNoErrorsLogged)

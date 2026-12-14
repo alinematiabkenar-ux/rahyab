@@ -81,6 +81,26 @@ class ValhallaEnginePool<T : Any>(
         entries.remove(code)?.let { safeClose(it.engine) }
     }
 
+    /**
+     * R2: Closes every secondary engine in the pool while preserving [keepStateCode]
+     * (or the most recently used engine if [keepStateCode] is null/not open).
+     */
+    fun evictExcept(keepStateCode: String? = null): List<String> {
+        if (entries.size <= 1) return emptyList()
+        val normalizedKeep = keepStateCode?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && entries.containsKey(it) }
+            ?: entries.keys.lastOrNull()
+            ?: return emptyList()
+        val toEvict = entries.keys.filter { it != normalizedKeep }
+        val closed = mutableListOf<String>()
+        for (key in toEvict) {
+            entries.remove(key)?.let {
+                safeClose(it.engine)
+                closed.add(key)
+            }
+        }
+        return closed
+    }
+
     fun closeAll() {
         val snapshot = entries.values.toList()
         entries.clear()

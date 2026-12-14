@@ -60,6 +60,8 @@ class OfflinePlaceSearchEngine(
 ) {
     private val addressSearchEngine = OfflineAddressSearchEngine(sqliteDriver)
 
+    fun clearInMemoryCaches(): Int = addressSearchEngine.clearInMemoryCaches()
+
     suspend fun search(
         query: String,
         userLat: Double,

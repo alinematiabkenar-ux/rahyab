@@ -83,6 +83,8 @@ class RahYabApplication : Application() {
     val isVoiceGuidanceInitialized: Boolean get() = voiceGuidanceDelegate.isInitialized()
     val isRoutingEngineInitialized: Boolean get() = routingEngineDelegate.isInitialized()
     val isNetworkMonitorInitialized: Boolean get() = networkStatusDelegate.isInitialized()
+    val isOfflineSearchInitialized: Boolean get() = offlineSearchDelegate.isInitialized()
+    val isNavigationHubInitialized: Boolean get() = navigationHubDelegate.isInitialized()
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
@@ -97,6 +99,14 @@ class RahYabApplication : Application() {
         // All heavy subsystems (MapLibre, Room, PackManager, TTS, Compass, Valhalla) are
         // initialized lazily so that if a crash log is pending on next launch, MainActivity
         // can show the safe crash recovery screen without touching any of them.
+        if (!android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+            com.example.util.CrashLoopGuard.onAppStart(this)
+            com.example.util.MainThreadStallWatchdog.install(this)
+            com.example.util.ProcessExitRecorder.recordAsync(
+                context = this,
+                onCrashOrAnr = { rec -> com.example.util.CrashLoopGuard.recordCrashEvent(this, rec.reasonName, rec.timestampMs) }
+            )
+        }
         if (CrashLogManager.readPendingCrashLog(this) == null &&
             !android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
         ) {
@@ -117,6 +127,11 @@ class RahYabApplication : Application() {
                 CrashLogManager.logError(this, "MapLibre", "MapLibre initialization failed", err)
             }
         }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        com.example.util.MemoryPressureManager.onTrimMemory(this, level)
     }
 
     override fun onTerminate() {

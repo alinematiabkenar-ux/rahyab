@@ -126,6 +126,9 @@ fun DiagnosticsScreen(
     val mapDisplayDiag by com.example.map.MapDisplayDiagnosticsStore.state.collectAsStateWithLifecycle()
     val exitGoreCues by com.example.navigation.ExitGoreCueDiagnosticsStore.records.collectAsStateWithLifecycle()
     val laneVoiceLogs by com.example.navigation.LaneVoiceLogStore.entries.collectAsStateWithLifecycle()
+    val processExits by com.example.util.ProcessExitRecorder.records.collectAsStateWithLifecycle()
+    val memoryTrimEvents by com.example.util.MemoryPressureManager.events.collectAsStateWithLifecycle()
+    val mainThreadStalls by com.example.util.MainThreadStallWatchdog.records.collectAsStateWithLifecycle()
     val candidateRoutes by viewModel.candidateRoutes.collectAsStateWithLifecycle()
     val routeCoverage = remember(navState.route, candidateRoutes, lastRouteDiag) { viewModel.computeCurrentRouteCoverage() }
     val lastCarSession = carSessions.firstOrNull()
@@ -136,6 +139,8 @@ fun DiagnosticsScreen(
     LaunchedEffect(Unit) {
         com.example.diagnostics.CarSessionDiagnosticsRecorder.ensureLoaded(context)
         com.example.diagnostics.RouteDiagnosticsHistoryStore.ensureLoaded(context)
+        com.example.util.ProcessExitRecorder.ensureLoaded(context)
+        com.example.util.MainThreadStallWatchdog.ensureLoaded(context)
         viewModel.refreshTtsDiagnostics()
         errorLines = viewModel.readLastErrorLogLines(20)
         while (true) {
@@ -171,7 +176,7 @@ fun DiagnosticsScreen(
         effectiveLastRoute, persistedRoutes, ttsDiag, voiceDiag, voiceSelfTestResults, translitDiag,
         errorLines, language, settings, parkedCar, navState, wrongLaneReports, wrongExitReports,
         carScreenDiag, carSyncDiag, carSessions, preDriveSelfTest, mapDisplayDiag, exitGoreCues,
-        laneVoiceLogs, routingSelfTests, locationReadiness
+        laneVoiceLogs, routingSelfTests, locationReadiness, processExits, memoryTrimEvents, mainThreadStalls
     ) {
         DiagnosticsFullReportBuilder.build(
             DiagnosticsFullReportBuilder.Input(
@@ -192,7 +197,8 @@ fun DiagnosticsScreen(
                 carScreenDiag = carScreenDiag, carViewDiag = com.example.car.CarViewDiagnosticsStore.snapshot(),
                 carSyncDiag = carSyncDiag, carSessions = carSessions, preDriveSelfTest = preDriveSelfTest,
                 routingSelfTests = routingSelfTests, distanceUnit = settings.distanceUnit,
-                laneVoiceLogs = laneVoiceLogs, mapDisplayDiag = mapDisplayDiag
+                laneVoiceLogs = laneVoiceLogs, mapDisplayDiag = mapDisplayDiag,
+                processExits = processExits, memoryTrimEvents = memoryTrimEvents, mainThreadStalls = mainThreadStalls
             )
         )
     }
@@ -288,6 +294,11 @@ fun DiagnosticsScreen(
                     )
                 }
             }
+
+            // 1a. Process exits (R1), Memory trim events (R2) & Main-thread stalls (R4)
+            item { DiagnosticsProcessExitsCard(records = processExits, strings = strings, language = language) }
+            item { DiagnosticsMemoryTrimCard(events = memoryTrimEvents, strings = strings, language = language) }
+            item { DiagnosticsMainThreadStallsCard(records = mainThreadStalls, strings = strings, language = language) }
 
             // 1a. Consolidated Automotive Readiness Report & Offline Pre-Drive Self-Test (D15)
             item {

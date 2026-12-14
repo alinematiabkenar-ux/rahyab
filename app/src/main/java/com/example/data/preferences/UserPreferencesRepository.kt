@@ -82,8 +82,9 @@ class UserPreferencesRepository(private val context: Context) {
         val CAR_BT_DEVICE_NAME = stringPreferencesKey("car_bt_device_name")
     }
 
-    val settingsFlow: Flow<UserSettings> = context.rahYabDataStore.data.map { prefs ->
-        mapPreferencesToSettings(prefs)
+    val rawSettingsFlow: Flow<UserSettings> = context.rahYabDataStore.data.map { mapPreferencesToSettings(it) }
+    val settingsFlow: Flow<UserSettings> = kotlinx.coroutines.flow.combine(rawSettingsFlow, com.example.util.CrashLoopGuard.safeModeState) { s, safe ->
+        com.example.util.CrashLoopGuard.applySafeModeOverrides(s, safe)
     }
 
     companion object {

@@ -195,6 +195,7 @@ class CarPoseFollower(
         val tightening = focusCamera && !enteringFocus && lastFocusStage != TurnFocusStage.LANE_LEVEL &&
             nav.turnFocusStage == TurnFocusStage.LANE_LEVEL
         val exitingFocus = !focusCamera && wasFocusCameraActive
+        if (enteringFocus) com.example.util.CrashLoopGuard.setActiveFeatureContext(null, com.example.util.CrashFeatureContext.TURN_FOCUS_3D)
         wasFocusCameraActive = focusCamera
         lastFocusManeuverIndex = if (focusCamera) nav.turnFocusManeuverIndex else -1
         lastFocusStage = if (focusCamera) nav.turnFocusStage else TurnFocusStage.NONE

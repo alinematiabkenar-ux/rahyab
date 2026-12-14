@@ -21,6 +21,12 @@ class OfflineAddressSearchEngine(
 ) {
     private val tableExistsCache = ConcurrentHashMap<String, Boolean>()
 
+    fun clearInMemoryCaches(): Int {
+        val count = tableExistsCache.size
+        tableExistsCache.clear()
+        return count
+    }
+
     private val extrasDbReader = com.example.data.packs.ExtrasDbReader(sqliteDriver = sqliteDriver)
 
     fun searchAcrossDatabases(

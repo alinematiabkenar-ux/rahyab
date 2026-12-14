@@ -748,4 +748,9 @@ object EnglishStrings : AppStrings {
     override val diagStatusFail = "FAIL"
     override val diagStatusNotTested = "NOT TESTED"; override val diagLastCarSessionHeaderFormat = "Last car session (ended %s, %s)"; override val diagSectionLastCarSessions = "Last car sessions"; override val diagNoLastCarSessions = "No recorded car sessions yet."; override val diagSectionBuiltInVoiceStatus = "Built-in voice status"; override val diagRouteSourceLabel = "Route source"; override val diagTraceResultLabel = "Trace attributes method"; override val diagTraceFailuresLabel = "Trace failures"
     override val resumeNavigationTitle = "Resume navigation to %s?"; override val resumeNavigationAction = "Resume"; override val dismissResumeNavigationAction = "Dismiss"; override val carActionResumeTrip = "Resume"
+    override val diagSectionProcessExits = "Process exits"; override val diagNoProcessExits = "No previous process exits recorded yet."; override val diagProcessExitTraceLabel = "Trace"
+    override val diagSectionMemoryTrim = "Memory trim events"; override val diagNoMemoryTrims = "No memory pressure events recorded in this session."
+    override val safeModeBannerTitle = "Safe mode active"; override val safeModeBannerMessageFormat = "Temporary safe mode after recent crashes. Disabled: %s. Your saved settings were not changed."; override val safeModeRestoreSettingsButton = "Restore settings"
+    override val safeModeDisabledMapMode = "Satellite/Terrain map"; override val safeModeDisabledBuiltInVoice = "Built-in voice (using system voice)"; override val safeModeDisabledTurnFocus3D = "Turn Focus 3D"; override val safeModeDisabledCarRenderer = "Car 3D extras"; override val safeModeDisabledRouteExtras = "Map 3D & lane overlays"
+    override val diagSectionMainThreadStalls = "Main-thread stalls"; override val diagNoMainThreadStalls = "No main-thread stalls (>700 ms) recorded."
 }

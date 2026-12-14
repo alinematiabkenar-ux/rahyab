@@ -748,4 +748,9 @@ object PersianStrings : AppStrings {
     override val diagStatusFail = "ناموفق"
     override val diagStatusNotTested = "آزمون نشده"; override val diagLastCarSessionHeaderFormat = "آخرین جلسه خودرو (پایان %s، مدت %s)"; override val diagSectionLastCarSessions = "آخرین جلسات خودرو"; override val diagNoLastCarSessions = "هنوز هیچ جلسه خودرویی ثبت نشده است."; override val diagSectionBuiltInVoiceStatus = "وضعیت صدای داخلی"; override val diagRouteSourceLabel = "منبع مسیر"; override val diagTraceResultLabel = "روش trace_attributes"; override val diagTraceFailuresLabel = "خطاهای trace"
     override val resumeNavigationTitle = "ادامه مسیریابی به %s؟"; override val resumeNavigationAction = "ادامه"; override val dismissResumeNavigationAction = "بستن"; override val carActionResumeTrip = "ادامه مسیر"
+    override val diagSectionProcessExits = "خروج‌های قبلی برنامه"; override val diagNoProcessExits = "هنوز هیچ خروج قبلی از برنامه ثبت نشده است."; override val diagProcessExitTraceLabel = "ردپا"
+    override val diagSectionMemoryTrim = "رویدادهای فشار حافظه"; override val diagNoMemoryTrims = "هنوز هیچ رویداد فشار حافظه در این جلسه ثبت نشده است."
+    override val safeModeBannerTitle = "حالت امن فعال است"; override val safeModeBannerMessageFormat = "حالت امن موقت پس از خطاهای اخیر فعال شد. موارد غیرفعال‌شده: %s. تنظیمات ذخیره‌شده شما تغییر نکرده است."; override val safeModeRestoreSettingsButton = "بازگردانی تنظیمات"
+    override val safeModeDisabledMapMode = "نقشه ماهواره‌ای/ناهمواری"; override val safeModeDisabledBuiltInVoice = "صدای داخلی (استفاده از صدای سیستم)"; override val safeModeDisabledTurnFocus3D = "بزرگنمایی سه‌بعدی پیچ"; override val safeModeDisabledCarRenderer = "افزودنی‌های سه‌بعدی خودرو"; override val safeModeDisabledRouteExtras = "سه‌بعدی و لایه‌های خطوط نقشه"
+    override val diagSectionMainThreadStalls = "مکث‌های رشته اصلی"; override val diagNoMainThreadStalls = "هنوز هیچ مکث رشته اصلی (بیش از ۷۰۰ میلی‌ثانیه) ثبت نشده است."
 }

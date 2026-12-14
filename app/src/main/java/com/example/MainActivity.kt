@@ -475,8 +475,24 @@ fun RahYabAppRoot(viewModel: RahYabViewModel) {
                         }
                     }
 
+                    val safeModeState by com.example.util.CrashLoopGuard.safeModeState.collectAsStateWithLifecycle()
+                    val safeModeCtx = androidx.compose.ui.platform.LocalContext.current
+                    LaunchedEffect(settings.mapDisplayMode) {
+                        val ctxTag = if (settings.mapDisplayMode.requiresImageryPack) com.example.util.CrashFeatureContext.MAP_MODE_IMAGERY else com.example.util.CrashFeatureContext.NONE
+                        com.example.util.CrashLoopGuard.setActiveFeatureContext(safeModeCtx, ctxTag)
+                    }
+
                     Scaffold(
                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                        topBar = {
+                            if (safeModeState.active) {
+                                com.example.ui.screens.SafeModeBanner(
+                                    state = safeModeState,
+                                    strings = strings,
+                                    onRestoreSettings = { com.example.util.CrashLoopGuard.restoreNormalSettings(safeModeCtx) }
+                                )
+                            }
+                        },
                         snackbarHost = {
                             SnackbarHost(
                                 hostState = snackbarHostState,

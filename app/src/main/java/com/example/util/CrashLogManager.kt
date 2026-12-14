@@ -33,6 +33,7 @@ object CrashLogManager {
             Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
                 runCatching {
                     writeCrashLog(appContext, thread.name, throwable)
+                    CrashLoopGuard.recordJavaCrash(appContext, throwable)
                     logError(
                         context = appContext,
                         tag = "Uncaught/${thread.name}",

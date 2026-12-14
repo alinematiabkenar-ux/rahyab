@@ -163,6 +163,17 @@ class SherpaOfflineTtsEngine(
         loadedModels.clear()
     }
 
+    fun loadedVoiceIds(): List<String> = synchronized(engineLock) { loadedModels.keys.toList() }
+
+    /** R2: Unloads every secondary model while keeping [keepVoiceId] (or MRU model) loaded. */
+    fun unloadSecondaryModels(keepVoiceId: String? = null): List<String> = synchronized(engineLock) {
+        if (loadedModels.size <= 1) return emptyList()
+        val keep = keepVoiceId?.takeIf { loadedModels.containsKey(it) } ?: loadedModels.keys.lastOrNull() ?: return emptyList()
+        val toUnload = loadedModels.keys.filter { it != keep }
+        toUnload.forEach { id -> loadedModels.remove(id)?.let { runCatching { it.tts.release() } } }
+        toUnload
+    }
+
     override fun releaseAll() {
         synchronized(engineLock) {
             idleUnloadFuture?.cancel(false)
