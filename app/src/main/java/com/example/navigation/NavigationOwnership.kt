@@ -81,18 +81,20 @@ class HandoffGraceGuard {
         consecutiveStrongOffRouteFixes = 0
     }
 
-    fun onFixProcessed(fix: GpsFix, offRouteMeters: Double, nowElapsedMs: Long) = synchronized(lock) {
-        if (graceStartedElapsedMs < 0L) return
-        fixesSinceHandoff += 1
-        val accurate = fix.accuracyMeters > 0f && fix.accuracyMeters <= EMERGENCY_ACCURACY_MAX_M
-        if (accurate && offRouteMeters > EMERGENCY_OFF_ROUTE_MIN_M) {
-            consecutiveStrongOffRouteFixes += 1
-        } else {
-            consecutiveStrongOffRouteFixes = 0
-        }
-        if ((nowElapsedMs - graceStartedElapsedMs) >= GRACE_DURATION_MS && fixesSinceHandoff >= GRACE_FIX_COUNT) {
-            graceStartedElapsedMs = -1L
-            consecutiveStrongOffRouteFixes = 0
+    fun onFixProcessed(fix: GpsFix, offRouteMeters: Double, nowElapsedMs: Long) {
+        synchronized(lock) {
+            if (graceStartedElapsedMs < 0L) return
+            fixesSinceHandoff += 1
+            val accurate = fix.accuracyMeters > 0f && fix.accuracyMeters <= EMERGENCY_ACCURACY_MAX_M
+            if (accurate && offRouteMeters > EMERGENCY_OFF_ROUTE_MIN_M) {
+                consecutiveStrongOffRouteFixes += 1
+            } else {
+                consecutiveStrongOffRouteFixes = 0
+            }
+            if ((nowElapsedMs - graceStartedElapsedMs) >= GRACE_DURATION_MS && fixesSinceHandoff >= GRACE_FIX_COUNT) {
+                graceStartedElapsedMs = -1L
+                consecutiveStrongOffRouteFixes = 0
+            }
         }
     }
 
