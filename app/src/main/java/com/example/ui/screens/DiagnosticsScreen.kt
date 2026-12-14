@@ -116,20 +116,26 @@ fun DiagnosticsScreen(
     val wrongExitReports by viewModel.wrongExitReports.collectAsStateWithLifecycle()
     val carScreenDiag by com.example.car.CarScreenDiagnosticsStore.state.collectAsStateWithLifecycle()
     val carSyncDiag by com.example.navigation.CarSyncDiagnosticsStore.snapshot.collectAsStateWithLifecycle()
+    val carSessions by com.example.diagnostics.CarSessionDiagnosticsRecorder.sessions.collectAsStateWithLifecycle()
+    val persistedRoutes by com.example.diagnostics.RouteDiagnosticsHistoryStore.routes.collectAsStateWithLifecycle()
+    val preDriveSelfTest by com.example.diagnostics.PreDriveSelfTestHistoryStore.lastReport.collectAsStateWithLifecycle()
     val voiceDiag by com.example.voice.VoiceDiagnosticsStore.snapshot.collectAsStateWithLifecycle()
+    val voiceSelfTestResults by com.example.ui.voiceSelfTestResultsFlow(viewModel).collectAsStateWithLifecycle()
+    val translitDiag by com.example.voice.VoiceTranslitDiagnosticsStore.snapshot.collectAsStateWithLifecycle()
     val locationReadiness by viewModel.locationReadiness.collectAsStateWithLifecycle()
     val mapDisplayDiag by com.example.map.MapDisplayDiagnosticsStore.state.collectAsStateWithLifecycle()
     val exitGoreCues by com.example.navigation.ExitGoreCueDiagnosticsStore.records.collectAsStateWithLifecycle()
     val laneVoiceLogs by com.example.navigation.LaneVoiceLogStore.entries.collectAsStateWithLifecycle()
     val candidateRoutes by viewModel.candidateRoutes.collectAsStateWithLifecycle()
-    val routeCoverage = remember(navState.route, candidateRoutes, lastRouteDiag) {
-        viewModel.computeCurrentRouteCoverage()
-    }
-
+    val routeCoverage = remember(navState.route, candidateRoutes, lastRouteDiag) { viewModel.computeCurrentRouteCoverage() }
+    val lastCarSession = carSessions.firstOrNull()
+    val effectiveLastRoute = lastRouteDiag ?: persistedRoutes.firstOrNull()?.toLastRouteDiagnostics()
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var errorLines by remember { mutableStateOf(viewModel.readLastErrorLogLines(20)) }
 
     LaunchedEffect(Unit) {
+        com.example.diagnostics.CarSessionDiagnosticsRecorder.ensureLoaded(context)
+        com.example.diagnostics.RouteDiagnosticsHistoryStore.ensureLoaded(context)
         viewModel.refreshTtsDiagnostics()
         errorLines = viewModel.readLastErrorLogLines(20)
         while (true) {
@@ -161,62 +167,33 @@ fun DiagnosticsScreen(
     }
 
     val fullReportText = remember(
-        installedPacks,
-        gpsFix,
-        nowMs,
-        hasFineLocationPermission,
-        compassHeading,
-        compassAccuracy,
-        lastRouteDiag,
-        ttsDiag,
-        errorLines,
-        language,
-        settings.lastManifestCheckEpochMs,
-        settings.lastMapUpdateCheckResult,
-        parkedCar,
-        navState.speedLimitSource,
-        navState.currentManeuver?.laneSource,
-        navState.currentManeuver?.exitInfoSource,
-        wrongLaneReports,
-        wrongExitReports,
-        carScreenDiag,
-        mapDisplayDiag,
-        settings.mapDisplayMode,
-        settings.carMapDisplayMode,
-        settings.carFollowsPhoneMapDisplayMode,
-        exitGoreCues,
-        laneVoiceLogs,
-        routingSelfTests,
-        settings.distanceUnit
+        installedPacks, gpsFix, nowMs, hasFineLocationPermission, compassHeading, compassAccuracy,
+        effectiveLastRoute, persistedRoutes, ttsDiag, voiceDiag, voiceSelfTestResults, translitDiag,
+        errorLines, language, settings, parkedCar, navState, wrongLaneReports, wrongExitReports,
+        carScreenDiag, carSyncDiag, carSessions, preDriveSelfTest, mapDisplayDiag, exitGoreCues,
+        laneVoiceLogs, routingSelfTests, locationReadiness
     ) {
-        formatDiagnosticsReport(
-            strings = strings,
-            language = language,
-            installedPacks = installedPacks,
-            gpsFix = gpsFix,
-            nowMs = nowMs,
-            hasFineLocationPermission = hasFineLocationPermission,
-            compassHeadingDegrees = compassHeading,
-            compassSensorAccuracy = compassAccuracy,
-            lastRoute = lastRouteDiag,
-            ttsInfo = ttsDiag,
-            errorLines = errorLines,
-            lastMapUpdateCheckEpochMs = settings.lastManifestCheckEpochMs,
-            lastMapUpdateCheckResult = settings.lastMapUpdateCheckResult,
-            parkedCarTimeEpochMs = parkedCar?.parkedAtEpochMs,
-            parkedCarAccuracyMeters = parkedCar?.accuracyMeters,
-            speedLimitSource = navState.speedLimitSource,
-            currentManeuverLaneSource = navState.currentManeuver?.laneSource?.name ?: "NONE",
-            currentManeuverExitInfoSource = navState.currentManeuver?.exitInfoSource?.name ?: "NONE",
-            exitGoreCues = exitGoreCues,
-            wrongLaneReports = wrongLaneReports,
-            wrongExitReports = wrongExitReports,
-            carScreenDiag = carScreenDiag,
-            routingSelfTests = routingSelfTests,
-            distanceUnit = settings.distanceUnit,
-            laneVoiceLogs = laneVoiceLogs,
-            mapDisplaySettings = settings,
-            mapDisplayDiag = mapDisplayDiag
+        DiagnosticsFullReportBuilder.build(
+            DiagnosticsFullReportBuilder.Input(
+                strings = strings, language = language, settings = settings, installedPacks = installedPacks,
+                gpsFix = gpsFix, nowMs = nowMs, hasFineLocationPermission = hasFineLocationPermission,
+                locationReadiness = locationReadiness, compassHeadingDegrees = compassHeading,
+                compassSensorAccuracy = compassAccuracy, navState = navState, lastRoute = effectiveLastRoute,
+                persistedRoutes = persistedRoutes, ttsInfo = ttsDiag, voiceDiag = voiceDiag,
+                voiceSelfTestResult = voiceSelfTestResults[settings.voiceConfig.selectedPersianVoiceId],
+                unknownStreetWordsCount = translitDiag.unknownWords.size, errorLines = errorLines,
+                lastMapUpdateCheckEpochMs = settings.lastManifestCheckEpochMs,
+                lastMapUpdateCheckResult = settings.lastMapUpdateCheckResult,
+                parkedCarTimeEpochMs = parkedCar?.parkedAtEpochMs, parkedCarAccuracyMeters = parkedCar?.accuracyMeters,
+                speedLimitSource = navState.speedLimitSource,
+                currentManeuverLaneSource = navState.currentManeuver?.laneSource?.name ?: "NONE",
+                currentManeuverExitInfoSource = navState.currentManeuver?.exitInfoSource?.name ?: "NONE",
+                exitGoreCues = exitGoreCues, wrongLaneReports = wrongLaneReports, wrongExitReports = wrongExitReports,
+                carScreenDiag = carScreenDiag, carViewDiag = com.example.car.CarViewDiagnosticsStore.snapshot(),
+                carSyncDiag = carSyncDiag, carSessions = carSessions, preDriveSelfTest = preDriveSelfTest,
+                routingSelfTests = routingSelfTests, distanceUnit = settings.distanceUnit,
+                laneVoiceLogs = laneVoiceLogs, mapDisplayDiag = mapDisplayDiag
+            )
         )
     }
 
@@ -338,10 +315,10 @@ fun DiagnosticsScreen(
                 )
             }
 
-            // 1b. Android Auto Car Screen, Car View & Car Sync Diagnostics (A4 / S1 / V8)
-            item { DiagnosticsCarScreenCard(diag = carScreenDiag, strings = strings) }
-            item { DiagnosticsCarViewCard(strings = strings, onCopied = { viewModel.showSnackbar(it) }) }
-            item { DiagnosticsCarSyncCard(strings = strings, onCopied = { viewModel.showSnackbar(it) }) }
+            // 1b. Android Auto Car Screen, Car View & Car Sync Diagnostics (A4 / S1 / V8 / K1)
+            item { DiagnosticsCarScreenCard(diag = carScreenDiag, strings = strings, lastSession = lastCarSession, language = language) }
+            item { DiagnosticsCarViewCard(strings = strings, onCopied = { viewModel.showSnackbar(it) }, lastSession = lastCarSession, language = language) }
+            item { DiagnosticsCarSyncCard(strings = strings, onCopied = { viewModel.showSnackbar(it) }, lastSession = lastCarSession, language = language) }
             // 1c. Map Display Diagnostics (T5)
             item { DiagnosticsMapDisplayCard(settings = settings, diag = mapDisplayDiag, strings = strings, language = language) }
 
@@ -479,7 +456,7 @@ fun DiagnosticsScreen(
             // 4. Last Calculated Route
             item {
                 DiagCard(title = strings.diagSectionLastRoute, icon = Icons.Filled.Route) {
-                    val routeDiag = lastRouteDiag
+                    val routeDiag = effectiveLastRoute
                     if (routeDiag == null) {
                         Text(
                             text = strings.diagNoRouteYet,
@@ -487,14 +464,13 @@ fun DiagnosticsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
+                        DiagKeyValueRow(strings.diagRouteSourceLabel, routeDiag.routeSource)
                         DiagKeyValueRow(
                             label = strings.diagRoutingPackLabel,
                             value = (routeDiag.routingPackCode ?: navState.route?.routingPackCode)?.uppercase(Locale.US) ?: "—"
                         )
-                        DiagKeyValueRow(
-                            label = strings.diagManeuversCount,
-                            value = BilingualFormatter.formatNumber(routeDiag.maneuverCount, language)
-                        )
+                        DiagKeyValueRow(strings.diagTraceResultLabel, "${routeDiag.traceMethod} (${strings.diagTraceFailuresLabel}=${routeDiag.traceFailureCount})")
+                        DiagKeyValueRow(strings.diagManeuversCount, BilingualFormatter.formatNumber(routeDiag.maneuverCount, language))
                         DiagKeyValueRow(
                             label = strings.diagManeuversWithLanes,
                             value = "${BilingualFormatter.formatNumber(routeDiag.maneuversWithLaneDataCount, language)} / ${BilingualFormatter.formatNumber(routeDiag.maneuverCount, language)}"
@@ -503,20 +479,14 @@ fun DiagnosticsScreen(
                             label = strings.diagShapeSpeedLimits,
                             value = "${BilingualFormatter.formatNumber(routeDiag.shapePointsWithSpeedLimitCount, language)} / ${BilingualFormatter.formatNumber(routeDiag.totalShapePoints, language)}"
                         )
-                        DiagKeyValueRow(
-                            label = strings.diagRoutingTimeMs,
-                            value = "${BilingualFormatter.formatNumber(routeDiag.routingTimeMs.toInt(), language)} ms"
-                        )
+                        DiagKeyValueRow(strings.diagRoutingTimeMs, "${BilingualFormatter.formatNumber(routeDiag.routingTimeMs.toInt(), language)} ms")
                         if (!routeDiag.sanityWarning.isNullOrBlank()) {
-                            DiagKeyValueRow(
-                                label = strings.diagRoutingSanityWarningLabel,
-                                value = routeDiag.sanityWarning
-                            )
+                            DiagKeyValueRow(strings.diagRoutingSanityWarningLabel, routeDiag.sanityWarning)
                         }
                     }
                     DiagKeyValueRow(
                         label = strings.diagSpeedLimitSourceLabel,
-                        value = navState.speedLimitSource
+                        value = if (navState.speedLimitSource != "none") navState.speedLimitSource else (effectiveLastRoute?.speedLimitSource ?: "none")
                     )
                     DiagKeyValueRow(
                         label = strings.diagLaneSourceLabel,
@@ -937,94 +907,34 @@ fun formatDiagnosticsReport(
     laneVoiceLogs: List<com.example.navigation.LaneVoiceLogEntry> = emptyList(),
     mapDisplaySettings: com.example.data.preferences.UserSettings = com.example.data.preferences.UserSettings(),
     mapDisplayDiag: com.example.map.MapDisplayDiagnosticsSnapshot = com.example.map.MapDisplayDiagnosticsSnapshot()
-): String = buildString {
-    appendLine("=== ${strings.appName} — ${strings.diagnosticsTitle} ===")
-    appendLine()
-    appendLine("[${strings.diagSectionAppDevice}]")
-    appendLine("${strings.appVersionLabel}: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-    appendLine("${strings.diagAndroidVersion}: Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
-    appendLine("${strings.diagPhoneModel}: ${Build.MANUFACTURER} ${Build.MODEL}".trim())
-    appendLine()
-    appendLine(formatCarScreenDiagnosticsSection(carScreenDiag, strings))
-    appendLine()
-    appendLine(formatCarViewDiagnosticsSection(com.example.car.CarViewDiagnosticsStore.snapshot(), strings))
-    appendLine()
-    appendLine(formatMapDisplayDiagnosticsSection(mapDisplaySettings, mapDisplayDiag, strings, language))
-    appendLine()
-    appendLine("[${strings.diagSectionPacks}]")
-    if (installedPacks.isEmpty()) {
-        appendLine(strings.diagNoPacksInstalled)
-    } else {
-        installedPacks.forEach { p ->
-            appendLine("- ${p.name} (${p.stateCode.uppercase()}): ${strings.diagBuildVersion}=${p.buildVersion}, ${strings.diagPlacesSource}=${p.placesSource}")
-            appendLine("  PMTiles=${BilingualFormatter.formatBytes(p.fileSizes.pmtilesBytes, language)}, Valhalla=${BilingualFormatter.formatBytes(p.fileSizes.valhallaBytes, language)}, PlacesDB=${BilingualFormatter.formatBytes(p.fileSizes.placesDbBytes, language)}")
-        }
-    }
-    appendLine("${strings.diagLastUpdateCheckTime}: ${formatCheckTimestamp(lastMapUpdateCheckEpochMs, strings, language)}")
-    appendLine("${strings.diagLastUpdateCheckResult}: ${lastMapUpdateCheckResult.ifBlank { strings.diagNeverChecked }}")
-    appendLine()
-    appendLine(formatRoutingSectionForReport(installedPacks, routingSelfTests, distanceUnit, strings, language))
-    appendLine()
-    appendLine("[${strings.diagSectionGpsCompass}]")
-    if (gpsFix == null) {
-        appendLine(strings.diagNoGpsFix)
-    } else {
-        val ageSec = (nowMs - gpsFix.timestampMs).coerceAtLeast(0L) / 1000L
-        appendLine("${strings.diagGpsAccuracy}: ${String.format(Locale.US, "%.1f m", gpsFix.accuracyMeters)}")
-        appendLine("${strings.diagGpsProvider}: ${gpsFix.provider.ifBlank { "unknown" }}")
-        appendLine("${strings.diagGpsFixAge}: ${ageSec} s")
-    }
-    appendLine("${strings.diagPreciseLocation}: ${if (hasFineLocationPermission) strings.diagGranted else strings.diagNotGranted}")
-    appendLine("${strings.diagCompassHeading}: ${compassHeadingDegrees?.let { "${it.toInt()}°" } ?: "—"}")
-    appendLine("${strings.diagCompassAccuracy}: ${sensorAccuracyLabel(compassSensorAccuracy, strings)}")
-    appendLine()
-    appendLine("[${strings.diagSectionParkedCar}]")
-    if (parkedCarTimeEpochMs == null || parkedCarAccuracyMeters == null) {
-        appendLine(strings.diagNoParkedCar)
-    } else {
-        appendLine("${strings.diagParkedTime}: ${formatCheckTimestamp(parkedCarTimeEpochMs, strings, language)}")
-        appendLine("${strings.diagParkedAccuracy}: ${String.format(Locale.US, "%.1f m", parkedCarAccuracyMeters)}")
-    }
-    appendLine()
-    appendLine("[${strings.diagSectionLastRoute}]")
-    if (lastRoute == null) {
-        appendLine(strings.diagNoRouteYet)
-    } else {
-        appendLine("${strings.diagRoutingPackLabel}: ${lastRoute.routingPackCode?.uppercase(Locale.US) ?: "—"}")
-        appendLine("${strings.diagManeuversCount}: ${lastRoute.maneuverCount}")
-        appendLine("${strings.diagManeuversWithLanes}: ${lastRoute.maneuversWithLaneDataCount}/${lastRoute.maneuverCount}")
-        appendLine("${strings.diagShapeSpeedLimits}: ${lastRoute.shapePointsWithSpeedLimitCount}/${lastRoute.totalShapePoints}")
-        appendLine("${strings.diagRoutingTimeMs}: ${lastRoute.routingTimeMs} ms")
-        if (!lastRoute.sanityWarning.isNullOrBlank()) {
-            appendLine("${strings.diagRoutingSanityWarningLabel}: ${lastRoute.sanityWarning}")
-        }
-    }
-    appendLine("${strings.diagSpeedLimitSourceLabel}: $speedLimitSource")
-    appendLine("${strings.diagLaneSourceLabel}: $currentManeuverLaneSource")
-    appendLine("${strings.diagExitInfoSourceLabel}: $currentManeuverExitInfoSource")
-    appendLine(
-        "${strings.diagExitGoreCueDistancesLabel}: " +
-            if (exitGoreCues.isEmpty()) strings.diagNoExitGoreCues
-            else exitGoreCues.joinToString("; ") { it.formatCompact() }
+): String = DiagnosticsFullReportBuilder.build(
+    DiagnosticsFullReportBuilder.Input(
+        strings = strings,
+        language = language,
+        settings = mapDisplaySettings,
+        installedPacks = installedPacks,
+        gpsFix = gpsFix,
+        nowMs = nowMs,
+        hasFineLocationPermission = hasFineLocationPermission,
+        compassHeadingDegrees = compassHeadingDegrees,
+        compassSensorAccuracy = compassSensorAccuracy,
+        lastRoute = lastRoute,
+        ttsInfo = ttsInfo,
+        errorLines = errorLines,
+        lastMapUpdateCheckEpochMs = lastMapUpdateCheckEpochMs,
+        lastMapUpdateCheckResult = lastMapUpdateCheckResult,
+        parkedCarTimeEpochMs = parkedCarTimeEpochMs,
+        parkedCarAccuracyMeters = parkedCarAccuracyMeters,
+        speedLimitSource = speedLimitSource,
+        currentManeuverLaneSource = currentManeuverLaneSource,
+        currentManeuverExitInfoSource = currentManeuverExitInfoSource,
+        exitGoreCues = exitGoreCues,
+        wrongLaneReports = wrongLaneReports,
+        wrongExitReports = wrongExitReports,
+        carScreenDiag = carScreenDiag,
+        routingSelfTests = routingSelfTests,
+        distanceUnit = distanceUnit,
+        laneVoiceLogs = laneVoiceLogs,
+        mapDisplayDiag = mapDisplayDiag
     )
-    appendLine()
-    appendLine("[${strings.diagSectionTts}]")
-    appendLine("${strings.diagPersianTtsEngine}: ${ttsInfo.persianEngineLabel.ifBlank { ttsInfo.persianEnginePackage.ifBlank { ttsInfo.engineLabel.ifBlank { ttsInfo.enginePackage.ifBlank { "—" } } } }}")
-    appendLine("${strings.diagEnglishTtsEngine}: ${ttsInfo.englishEngineLabel.ifBlank { ttsInfo.englishEnginePackage.ifBlank { ttsInfo.engineLabel.ifBlank { ttsInfo.enginePackage.ifBlank { "—" } } } }}")
-    appendLine("${strings.diagPersianVoiceStatus}: ${strings.diagAvailableLabel}=${yesNo(ttsInfo.isPersianAvailable, strings)}, ${strings.diagInstalledLabel}=${yesNo(ttsInfo.isPersianInstalled, strings)}")
-    appendLine("${strings.diagEnglishVoiceStatus}: ${strings.diagAvailableLabel}=${yesNo(ttsInfo.isEnglishUsAvailable, strings)}, ${strings.diagInstalledLabel}=${yesNo(ttsInfo.isEnglishUsInstalled, strings)}")
-    appendLine()
-    appendLine(formatLaneReportsForCopyAll(wrongLaneReports, strings))
-    appendLine()
-    appendLine("[${strings.diagSectionLaneVoiceLog}]")
-    appendLine(com.example.navigation.LaneVoiceLogStore.formatLogText(laneVoiceLogs))
-    appendLine()
-    appendLine(formatExitReportsForCopyAll(wrongExitReports, strings))
-    appendLine()
-    appendLine("[${strings.diagSectionErrorLog}]")
-    if (errorLines.isEmpty()) {
-        appendLine(strings.diagNoErrorsLogged)
-    } else {
-        errorLines.forEach { appendLine(it) }
-    }
-}.trimEnd()
+)

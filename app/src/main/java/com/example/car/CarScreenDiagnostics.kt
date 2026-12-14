@@ -78,12 +78,8 @@ object CarScreenDiagnosticsStore {
     }
 
     fun onTemplateBuilt(templateType: String, routingInfoHadStep: Boolean? = null) {
-        _state.update {
-            it.copy(
-                lastTemplateType = templateType,
-                lastRoutingInfoHadStep = routingInfoHadStep
-            )
-        }
+        if (templateType.contains("fallback", ignoreCase = true)) com.example.diagnostics.CarSessionDiagnosticsRecorder.recordTemplateFallback()
+        _state.update { it.copy(lastTemplateType = templateType, lastRoutingInfoHadStep = routingInfoHadStep) }
     }
 
     fun onTemplateError(errorSummary: String) {

@@ -40,9 +40,7 @@ class PhotonSearchClient(private val context: Context) {
         limit: Int = 10
     ): Result<List<PlaceSearchResult>> = withContext(Dispatchers.IO) {
         val cleaned = query.trim()
-        if (cleaned.length < 2) return@withContext Result.success(emptyList())
-
-        // Enforce strict rate limit: at most 1 request per second
+        if (cleaned.length < 2 || !ValidatedInternetGate.hasValidatedInternet(context)) return@withContext Result.success(emptyList())
         val nowElapsed = SystemClock.elapsedRealtime()
         val elapsedSinceLast = nowElapsed - lastRequestElapsedMs
         if (elapsedSinceLast in 0 until MIN_REQUEST_INTERVAL_MS) {

@@ -40,7 +40,7 @@ import androidx.compose.ui.unit.dp
 import com.example.RahYabApplication
 import com.example.diagnostics.AutomotiveDiagnosticsReport
 import com.example.diagnostics.PreDriveCheckStatus
-import com.example.diagnostics.PreDriveSelfTestReport
+import com.example.diagnostics.PreDriveSelfTestHistoryStore
 import com.example.diagnostics.PreDriveSelfTestRunner
 import com.example.i18n.AppLanguage
 import com.example.i18n.AppStrings
@@ -61,7 +61,7 @@ fun DiagnosticsAutomotiveCard(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var isRunning by remember { mutableStateOf(false) }
-    var selfTestReport by remember { mutableStateOf<PreDriveSelfTestReport?>(null) }
+    var selfTestReport by remember { mutableStateOf(PreDriveSelfTestHistoryStore.lastReport.value) }
 
     DiagCard(
         title = strings.diagSectionAutomotiveReadiness,
@@ -102,7 +102,7 @@ fun DiagnosticsAutomotiveCard(
                     val app = context.applicationContext as? RahYabApplication ?: return@OutlinedButton
                     isRunning = true
                     scope.launch {
-                        selfTestReport = runCatching { PreDriveSelfTestRunner.run(app) }.getOrNull()
+                        selfTestReport = runCatching { PreDriveSelfTestRunner.run(app) }.getOrNull()?.also { PreDriveSelfTestHistoryStore.record(it) }
                         isRunning = false
                     }
                 },

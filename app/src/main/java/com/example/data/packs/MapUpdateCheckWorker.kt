@@ -48,12 +48,9 @@ class MapUpdateCheckWorker(
 
     override suspend fun doWork(): Result {
         val app = applicationContext as? RahYabApplication ?: return Result.success()
-        val settings = runCatching { app.preferencesRepository.settingsFlow.first() }.getOrNull()
-            ?: return Result.success()
-
-        if (!settings.onlineFeaturesEnabled || !settings.autoCheckMapUpdatesEnabled) {
-            return Result.success()
-        }
+        if (!com.example.data.online.ValidatedInternetGate.allowFetchOrDefer(applicationContext, com.example.data.online.ValidatedInternetGate.KEY_MAP_UPDATES)) return Result.success()
+        val settings = runCatching { app.preferencesRepository.settingsFlow.first() }.getOrNull() ?: return Result.success()
+        if (!settings.onlineFeaturesEnabled || !settings.autoCheckMapUpdatesEnabled) return Result.success()
         val baseUrl = settings.effectivePackBaseUrl
         if (baseUrl.isBlank()) return Result.success()
 
@@ -225,11 +222,9 @@ class MapUpdateAutoDownloadWorker(
 
     override suspend fun doWork(): Result {
         val app = applicationContext as? RahYabApplication ?: return Result.success()
-        val settings = runCatching { app.preferencesRepository.settingsFlow.first() }.getOrNull()
-            ?: return Result.success()
-        if (!settings.onlineFeaturesEnabled || !settings.autoUpdateMapsOnWifi) {
-            return Result.success()
-        }
+        if (!com.example.data.online.ValidatedInternetGate.allowFetchOrDefer(applicationContext, com.example.data.online.ValidatedInternetGate.KEY_MAP_UPDATES)) return Result.success()
+        val settings = runCatching { app.preferencesRepository.settingsFlow.first() }.getOrNull() ?: return Result.success()
+        if (!settings.onlineFeaturesEnabled || !settings.autoUpdateMapsOnWifi) return Result.success()
         val baseUrl = settings.effectivePackBaseUrl
         if (baseUrl.isBlank()) return Result.success()
 

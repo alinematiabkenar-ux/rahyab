@@ -27,23 +27,17 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 
-/**
- * Coordinates offline US state & regional map packs on device storage.
- * Delegates archive extraction/validation to [PackArchiveAndValidation], HTTP transfers to
- * [PackHttpDownloader], retry/smart-diff execution to [PackDownloadExecutor], and startup audit/import
- * to [PackAuditAndImportHelper].
- */
+/** Coordinates offline US state & regional map packs on device storage. */
 class StatePackManager(
     private val context: Context,
-    private val installedPackDao: InstalledPackDao
+    private val installedPackDao: InstalledPackDao,
+    private val manifestHttpClient: okhttp3.OkHttpClient = OnlineHttpConfig.createShortTimeoutClient(timeoutSeconds = 5L)
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queueMutex = Mutex()
     private val downloadQueue = ConcurrentLinkedQueue<Pair<String, String>>()
     private var queueWorkerJob: Job? = null
-
     private val httpDownloader = PackHttpDownloader()
-    private val manifestHttpClient = OnlineHttpConfig.createShortTimeoutClient(timeoutSeconds = 5L)
 
     private val moshi = Moshi.Builder()
         .addLast(KotlinJsonAdapterFactory())
@@ -216,20 +210,19 @@ class StatePackManager(
     }
 
     suspend fun fetchManifest(baseUrl: String): Result<PackManifest> = withContext(Dispatchers.IO) {
+        if (!com.example.data.online.ValidatedInternetGate.allowFetchOrDefer(context, com.example.data.online.ValidatedInternetGate.KEY_MAP_UPDATES)) {
+            _manifestError.value = null
+            return@withContext Result.success(_manifest.value ?: PackManifest())
+        }
         val cleaned = baseUrl.trim().trimEnd('/')
         if (cleaned.isEmpty()) {
             _manifestError.value = null
             return@withContext Result.failure(IllegalStateException("Base URL not configured"))
         }
-        _isFetchingManifest.value = true
-        _manifestError.value = null
+        _isFetchingManifest.value = true; _manifestError.value = null
         try {
             val manifestUrl = if (cleaned.endsWith("manifest.json")) cleaned else "$cleaned/manifest.json"
-            val request = Request.Builder()
-                .url(manifestUrl)
-                .header("User-Agent", OnlineHttpConfig.userAgent())
-                .get()
-                .build()
+            val request = Request.Builder().url(manifestUrl).header("User-Agent", OnlineHttpConfig.userAgent()).get().build()
             manifestHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     val msg = "HTTP ${response.code} fetching manifest"

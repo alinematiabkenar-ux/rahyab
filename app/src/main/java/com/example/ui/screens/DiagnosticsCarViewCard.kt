@@ -43,11 +43,12 @@ import java.util.Locale
 fun DiagnosticsCarViewCard(
     strings: AppStrings,
     onCopied: (String) -> Unit,
-    snapshot: CarViewDiagnosticsSnapshot = CarViewDiagnosticsStore.snapshot()
+    snapshot: CarViewDiagnosticsSnapshot = CarViewDiagnosticsStore.snapshot(),
+    lastSession: com.example.diagnostics.CarSessionRecord? = null,
+    language: com.example.i18n.AppLanguage = com.example.i18n.AppLanguage.ENGLISH
 ) {
     val clipboard = LocalClipboardManager.current
-    val report = formatCarViewDiagnosticsSection(snapshot, strings)
-
+    val report = DiagnosticsCarLastSessionHelper.formatCarViewWithFallback(snapshot, lastSession, strings, language)
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -55,51 +56,42 @@ fun DiagnosticsCarViewCard(
         modifier = Modifier.fillMaxWidth().testTag("diag_car_view_card")
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
                     Icon(Icons.Filled.DirectionsCar, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Text(strings.diagSectionCarView, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(report))
-                        onCopied(strings.diagCarViewCopied)
-                    },
+                    onClick = { clipboard.setText(AnnotatedString(report)); onCopied(strings.diagCarViewCopied) },
                     modifier = Modifier.height(48.dp).testTag("diag_copy_car_view_button")
                 ) {
                     Icon(Icons.Filled.ContentCopy, contentDescription = strings.diagCopyCarViewButton)
-                    Spacer(Modifier.width(6.dp))
-                    Text(strings.diagCopyCarViewButton)
+                    Spacer(Modifier.width(6.dp)); Text(strings.diagCopyCarViewButton)
                 }
             }
-
-            CarViewKvRow("Measurement source", snapshot.measurementSource.code)
-            CarViewKvRow("Car map view", "${snapshot.selectedCarMapView.code} (MATCH_PHONE=${snapshot.matchPhoneActive})")
-            CarViewKvRow("Phone viewport source", formatPhoneSource(snapshot))
-            CarViewKvRow("Phone map / usable", formatDisplayDims(snapshot.phone))
-            CarViewKvRow("Car surface / usable", if (snapshot.carConnected) formatDisplayDims(snapshot.car) else strings.diagCarNotConnected)
-            CarViewKvRow("Car stable / visible", "${snapshot.stableArea.formatCompact()} | ${snapshot.visibleArea.formatCompact()}")
-            CarViewKvRow("Viewport source", snapshot.viewportFallbackSource.code)
-            CarViewKvRow("Phone cam (z/t/b)", formatCam(snapshot.phone))
-            CarViewKvRow("Car cam (z/t/b)", formatCam(snapshot.car))
-            CarViewKvRow("Forward route dist", formatForwardDist(snapshot))
-            CarViewKvRow("Turn Focus stage", snapshot.turnFocusStage)
-            CarViewKvRow("Marker pos (phone/car)", "${formatMarkerPos(snapshot.phone)} | ${formatMarkerPos(snapshot.car)}")
-            CarViewKvRow("Min clearance phone", snapshot.phone.minClearance.formatCompact())
-            CarViewKvRow("Min clearance car", snapshot.car.minClearance.formatCompact())
-            CarViewKvRow("Phone visibility", formatVisStats(snapshot.phone.visibility))
-            CarViewKvRow("Car visibility", formatVisStats(snapshot.car.visibility))
-            CarViewKvRow("Projection err (avg/max)", formatProjErr(snapshot))
-            CarViewKvRow("Lane overlay (phone/car)", formatLaneStatus(snapshot))
-            CarViewKvRow("Frame ms (phone/car)", formatFrameStats(snapshot))
+            if (!snapshot.carConnected && lastSession != null) {
+                Text(com.example.diagnostics.CarSessionDiagnosticsRecorder.formatHeader(lastSession, strings, language), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                DiagnosticsCarLastSessionHelper.carViewRowsForLastSession(lastSession).forEach { (k, v) -> CarViewKvRow(k, v) }
+                CarViewKvRow("Phone map / usable", formatDisplayDims(snapshot.phone))
+            } else {
+                CarViewKvRow("Measurement source", snapshot.measurementSource.code)
+                CarViewKvRow("Car map view", "${snapshot.selectedCarMapView.code} (MATCH_PHONE=${snapshot.matchPhoneActive})")
+                CarViewKvRow("Phone viewport source", formatPhoneSource(snapshot))
+                CarViewKvRow("Phone map / usable", formatDisplayDims(snapshot.phone))
+                CarViewKvRow("Car surface / usable", if (snapshot.carConnected) formatDisplayDims(snapshot.car) else strings.diagCarNotConnected)
+                CarViewKvRow("Car stable / visible", "${snapshot.stableArea.formatCompact()} | ${snapshot.visibleArea.formatCompact()}")
+                CarViewKvRow("Viewport source", snapshot.viewportFallbackSource.code)
+                CarViewKvRow("Phone cam (z/t/b)", formatCam(snapshot.phone)); CarViewKvRow("Car cam (z/t/b)", formatCam(snapshot.car))
+                CarViewKvRow("Forward route dist", formatForwardDist(snapshot)); CarViewKvRow("Turn Focus stage", snapshot.turnFocusStage)
+                CarViewKvRow("Marker pos (phone/car)", "${formatMarkerPos(snapshot.phone)} | ${formatMarkerPos(snapshot.car)}")
+                CarViewKvRow("Min clearance phone", snapshot.phone.minClearance.formatCompact())
+                CarViewKvRow("Min clearance car", snapshot.car.minClearance.formatCompact())
+                CarViewKvRow("Phone visibility", formatVisStats(snapshot.phone.visibility))
+                CarViewKvRow("Car visibility", formatVisStats(snapshot.car.visibility))
+                CarViewKvRow("Projection err (avg/max)", formatProjErr(snapshot))
+                CarViewKvRow("Lane overlay (phone/car)", formatLaneStatus(snapshot))
+                CarViewKvRow("Frame ms (phone/car)", formatFrameStats(snapshot))
+            }
         }
     }
 }

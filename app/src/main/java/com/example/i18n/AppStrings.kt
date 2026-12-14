@@ -792,7 +792,7 @@ interface AppStrings {
     val diagStatusPass: String
     val diagStatusWarning: String
     val diagStatusFail: String
-    val diagStatusNotTested: String
+    val diagStatusNotTested: String; val diagLastCarSessionHeaderFormat: String; val diagSectionLastCarSessions: String; val diagNoLastCarSessions: String; val diagSectionBuiltInVoiceStatus: String; val diagRouteSourceLabel: String; val diagTraceResultLabel: String; val diagTraceFailuresLabel: String
 }
 
 val LocalAppStrings = compositionLocalOf<AppStrings> { EnglishStrings }

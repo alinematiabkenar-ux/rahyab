@@ -11,6 +11,7 @@ import kotlin.math.sqrt
 import com.example.util.CrashLogManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -26,14 +27,11 @@ data class WeatherAlertItem(
     val isAlongRoute: Boolean = false
 )
 
-/**
- * Fetches severe driving weather alerts from the US National Weather Service (api.weather.gov)
- * with no API key, a 5-second timeout, and the standard RahYab User-Agent.
- * Failures are logged silently and never interrupt offline navigation.
- */
-class WeatherAlertsClient(private val context: Context) {
-
-    private val client = OnlineHttpConfig.createShortTimeoutClient(timeoutSeconds = 5L)
+/** Fetches NWS severe driving weather alerts (api.weather.gov); skips silently without validated internet. */
+class WeatherAlertsClient(
+    private val context: Context,
+    private val client: OkHttpClient = OnlineHttpConfig.createShortTimeoutClient(timeoutSeconds = 5L)
+) {
 
     companion object {
         private const val ROUTE_SAMPLE_INTERVAL_METERS = 48_280.0 // ~30 miles
@@ -146,6 +144,9 @@ class WeatherAlertsClient(private val context: Context) {
         userLon: Double,
         activeRoute: OfflineRoute?
     ): Result<List<WeatherAlertItem>> = withContext(Dispatchers.IO) {
+        if (!ValidatedInternetGate.allowFetchOrDefer(context, ValidatedInternetGate.KEY_WEATHER)) {
+            return@withContext Result.success(emptyList())
+        }
         val merged = LinkedHashMap<String, WeatherAlertItem>()
         var anySucceeded = false
         var lastError: Throwable? = null

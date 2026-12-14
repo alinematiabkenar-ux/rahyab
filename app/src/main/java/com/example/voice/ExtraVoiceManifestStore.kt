@@ -204,12 +204,11 @@ class ExtraVoiceManifestRepository(
         val cachedSpecs = cached?.let { ExtraVoiceManifestParser.toVoicePackSpecs(it) }.orEmpty()
 
         if (!isOnWifiProvider()) {
+            com.example.data.online.ValidatedInternetGate.markDeferred(com.example.data.online.ValidatedInternetGate.KEY_EXTRA_VOICES)
             val offlineState = if (cached != null && cachedSpecs.isNotEmpty()) {
                 ExtraVoiceManifestRegistry.update(cachedSpecs)
                 ExtraVoiceManifestState.Loaded(cached.version, cachedSpecs, fromCache = true)
-            } else {
-                ExtraVoiceManifestState.EmptyNotPublished
-            }
+            } else ExtraVoiceManifestState.EmptyNotPublished
             _state.value = offlineState
             return offlineState
         }

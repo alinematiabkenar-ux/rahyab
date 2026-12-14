@@ -39,44 +39,37 @@ import java.util.Locale
 @Composable
 fun DiagnosticsCarSyncCard(
     strings: AppStrings,
-    onCopied: (String) -> Unit
+    onCopied: (String) -> Unit,
+    lastSession: com.example.diagnostics.CarSessionRecord? = null,
+    language: com.example.i18n.AppLanguage = com.example.i18n.AppLanguage.ENGLISH
 ) {
     val context = LocalContext.current
     val snap by CarSyncDiagnosticsStore.snapshot.collectAsStateWithLifecycle()
-
+    val exportText = if (!snap.carSessionConnected && lastSession != null) {
+        DiagnosticsCarLastSessionHelper.formatCarSyncWithFallback(snap, lastSession, strings, language)
+    } else CarSyncDiagnosticsStore.formatExportText()
     DiagCard(title = strings.diagSectionCarSync, icon = Icons.Filled.DirectionsCar) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("diag_car_sync_section"),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            CarSyncRow(strings.diagCarSyncOwnerLabel, "${snap.currentOwner} (#${snap.ownerGeneration})")
-            CarSyncRow(strings.diagCarSyncHandoffsLabel, "${snap.handoffCount}")
-            CarSyncRow(
-                strings.diagCarSyncReroutesLabel,
-                "Phone ${snap.reroutesByPhone} • Auto ${snap.reroutesByHeadless} • Blocked ${snap.reroutesBlocked}"
-            )
-            CarSyncRow(strings.diagCarSyncAnimRestartsLabel, "${snap.carAnimRestartsPerMin}")
-            CarSyncRow(strings.diagCarSyncDupSeqLabel, "${snap.carDupSeqDropped}")
-            CarSyncRow(strings.diagCarSyncHeadingPosesLabel, "${snap.headingOnlyPoses}")
-            CarSyncRow(strings.diagCarSyncApplyLagLabel, "${snap.avgCarApplyLagMs} ms / ${snap.maxCarApplyLagMs} ms")
-            CarSyncRow(strings.diagCarSyncDivergenceLabel, String.format(Locale.US, "%.1f m / %.1f m", snap.avgDivergenceMeters, snap.maxDivergenceMeters))
-            CarSyncRow(strings.diagCarSyncGpsProfileLabel, snap.activeGpsProfile)
-
+        Column(modifier = Modifier.fillMaxWidth().testTag("diag_car_sync_section"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!snap.carSessionConnected && lastSession != null) {
+                Text(com.example.diagnostics.CarSessionDiagnosticsRecorder.formatHeader(lastSession, strings, language), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                DiagnosticsCarLastSessionHelper.carSyncRowsForLastSession(lastSession, strings).forEach { (k, v) -> CarSyncRow(k, v) }
+            } else {
+                CarSyncRow(strings.diagCarSyncOwnerLabel, "${snap.currentOwner} (#${snap.ownerGeneration})")
+                CarSyncRow(strings.diagCarSyncHandoffsLabel, "${snap.handoffCount}")
+                CarSyncRow(strings.diagCarSyncReroutesLabel, "Phone ${snap.reroutesByPhone} • Auto ${snap.reroutesByHeadless} • Blocked ${snap.reroutesBlocked}")
+                CarSyncRow(strings.diagCarSyncAnimRestartsLabel, "${snap.carAnimRestartsPerMin}")
+                CarSyncRow(strings.diagCarSyncDupSeqLabel, "${snap.carDupSeqDropped}")
+                CarSyncRow(strings.diagCarSyncHeadingPosesLabel, "${snap.headingOnlyPoses}")
+                CarSyncRow(strings.diagCarSyncApplyLagLabel, "${snap.avgCarApplyLagMs} ms / ${snap.maxCarApplyLagMs} ms")
+                CarSyncRow(strings.diagCarSyncDivergenceLabel, String.format(Locale.US, "%.1f m / %.1f m", snap.avgDivergenceMeters, snap.maxDivergenceMeters))
+                CarSyncRow(strings.diagCarSyncGpsProfileLabel, snap.activeGpsProfile)
+            }
             OutlinedButton(
-                onClick = {
-                    copyTextToClipboard(context, "RahYab Car Sync", CarSyncDiagnosticsStore.formatExportText())
-                    onCopied(strings.diagCarSyncCopiedToast)
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("diag_car_sync_copy_button")
+                onClick = { copyTextToClipboard(context, "RahYab Car Sync", exportText); onCopied(strings.diagCarSyncCopiedToast) },
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("diag_car_sync_copy_button")
             ) {
                 Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(strings.diagCarSyncCopyButton)
+                Spacer(Modifier.width(6.dp)); Text(strings.diagCarSyncCopyButton)
             }
 
             if (snap.recentEvents.isNotEmpty()) {

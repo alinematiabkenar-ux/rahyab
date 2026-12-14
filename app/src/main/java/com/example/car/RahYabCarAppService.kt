@@ -64,17 +64,15 @@ class RahYabCarSession : Session() {
         app.navigationHub.setCarSessionConnected(true)
         CarScreenDiagnosticsStore.onSessionConnected(carContext.carAppApiLevel)
 
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        sessionScope = scope
-
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate); sessionScope = scope
+        com.example.diagnostics.CarSessionLifecycleBridge.startSessionAndPeriodicSave(app, scope)
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onDestroy(owner: LifecycleOwner) {
-                sessionScope?.cancel()
-                sessionScope = null
+                com.example.diagnostics.CarSessionLifecycleBridge.onSessionEnded(app)
+                sessionScope?.cancel(); sessionScope = null
                 app.navigationHub.setCarSessionConnected(false)
                 CarScreenDiagnosticsStore.onSessionDisconnected()
-                surfaceRenderer?.release()
-                surfaceRenderer = null
+                surfaceRenderer?.release(); surfaceRenderer = null
             }
         })
 

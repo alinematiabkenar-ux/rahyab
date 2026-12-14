@@ -156,16 +156,15 @@ class ImageryPackManager(context: Context) {
     }
 
     suspend fun refreshImageryManifest(owner: String, repo: String): Result<Int> = withContext(Dispatchers.IO) {
-        val cleanOwner = owner.trim().ifBlank { DEFAULT_OWNER }
-        val cleanRepo = repo.trim().ifBlank { DEFAULT_REPO }
-        _isFetchingManifest.value = true
-        _manifestError.value = null
+        if (!com.example.data.online.ValidatedInternetGate.allowFetchOrDefer(appContext, com.example.data.online.ValidatedInternetGate.KEY_IMAGERY_MANIFEST)) {
+            _manifestError.value = null; return@withContext Result.success(_manifestEntries.value.size)
+        }
+        val cleanOwner = owner.trim().ifBlank { DEFAULT_OWNER }; val cleanRepo = repo.trim().ifBlank { DEFAULT_REPO }
+        _isFetchingManifest.value = true; _manifestError.value = null
         try {
             val url = ImageryBuiltInCatalog.buildDefaultUrl(cleanOwner, cleanRepo, "imagery_manifest.json")
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15_000
-                readTimeout = 20_000
-                instanceFollowRedirects = true
+                connectTimeout = 15_000; readTimeout = 20_000; instanceFollowRedirects = true
                 setRequestProperty("User-Agent", USER_AGENT)
             }
             val code = conn.responseCode

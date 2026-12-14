@@ -180,10 +180,10 @@ object CarViewDiagnosticsStore {
         turnFocusStage: String, laneOverlayVisible: Boolean, laneEffectiveMinZoom: Float,
         parityRelaxationReason: String? = null, phoneFreshnessRejectReason: String? = null
     ) = synchronized(lock) {
+        com.example.diagnostics.CarSessionDiagnosticsRecorder.onTurnFocusStageObserved(turnFocusStage)
         snapshot = snapshot.copy(
-            selectedCarMapView = selectedCarMapView, matchPhoneActive = matchPhoneActive,
-            phoneViewportSource = phoneViewportSource, turnFocusStage = turnFocusStage,
-            parityRelaxationReason = parityRelaxationReason,
+            selectedCarMapView = selectedCarMapView, matchPhoneActive = matchPhoneActive, phoneViewportSource = phoneViewportSource,
+            turnFocusStage = turnFocusStage, parityRelaxationReason = parityRelaxationReason,
             phoneFreshnessRejectReason = phoneFreshnessRejectReason ?: snapshot.phoneFreshnessRejectReason,
             car = snapshot.car.copy(
                 zoom = zoom, tilt = tilt, bearing = bearing, visibleForwardMeters = visibleForwardMeters,

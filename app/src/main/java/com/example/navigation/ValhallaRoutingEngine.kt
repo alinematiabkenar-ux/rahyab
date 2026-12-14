@@ -32,14 +32,16 @@ data class LastRouteDiagnostics(
     val traceAttributesEnriched: Boolean,
     val timestampMs: Long = System.currentTimeMillis(),
     val routingPackCode: String? = null,
-    val sanityWarning: String? = null
+    val sanityWarning: String? = null,
+    val routeSource: String = "offline",
+    val speedLimitSource: String = "none",
+    val laneSource: String = "NONE",
+    val exitInfoSource: String = "NONE",
+    val traceMethod: String = "none",
+    val traceFailureCount: Int = 0
 )
 
-/**
- * Offline turn-by-turn routing engine backed by native `valhalla-mobile` (`Valhalla`).
- * Opens each installed state pack in isolation (tar extract or per-state folder) via an LRU pool
- * and enriches routes with offline `trace_attributes` and OSM extras.
- */
+/** Offline turn-by-turn routing engine backed by native `valhalla-mobile` (`Valhalla`). */
 class ValhallaRoutingEngine(
     private val context: Context,
     private val packManager: StatePackManager,
@@ -48,18 +50,12 @@ class ValhallaRoutingEngine(
     private val hazardQueryForRoutes: ((List<OfflineRoute>) -> List<com.example.data.search.RoadHazardPoint>)? = null
 ) {
     private val mutex = Mutex()
-    private val enginePool = ValhallaEnginePool<Valhalla>(
-        maxOpenEngines = ValhallaEnginePool.DEFAULT_MAX_OPEN,
-        closeEngine = { it.close() }
+    private val enginePool = ValhallaEnginePool<Valhalla>(ValhallaEnginePool.DEFAULT_MAX_OPEN) { it.close() }
+    private val _lastRouteDiagnostics = MutableStateFlow<LastRouteDiagnostics?>(
+        com.example.diagnostics.RouteDiagnosticsHistoryStore.ensureLoaded(context).firstOrNull()?.toLastRouteDiagnostics()
     )
-
-    private val _lastRouteDiagnostics = MutableStateFlow<LastRouteDiagnostics?>(null)
     val lastRouteDiagnostics: StateFlow<LastRouteDiagnostics?> = _lastRouteDiagnostics.asStateFlow()
-
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build()
+    private val httpClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build()
 
     /**
      * Checks whether all US states/regions along the corridor between [origin] and [destination]
@@ -155,30 +151,33 @@ class ValhallaRoutingEngine(
                             fastestRoutes = fastestParsed, shortestRoute = shortestParsed, preferShortest = options.preferShortest
                         ).map { it.copy(travelMode = options.travelMode, routingPackCode = selectedCode) }
                         if (merged.isEmpty()) throw IllegalStateException("No offline route found between these locations.")
-                        var anyTraceSucceeded = false
-                        val enriched = merged.map { route ->
-                            val traced = enrichRouteOffline(engine, route, options.travelMode).copy(routingPackCode = selectedCode)
-                            if (traced.speedLimitsByShapeIndex.size > route.speedLimitsByShapeIndex.size) anyTraceSucceeded = true
-                            traced
+                        val outcomes = merged.map { route ->
+                            enrichRouteOfflineWithOutcome(engine, route, options.travelMode).let {
+                                it.copy(route = it.route.copy(routingPackCode = selectedCode))
+                            }
                         }
+                        val enriched = outcomes.map { it.route }
                         val scored = ValhallaRoutePreferenceHelper.scoreAndMaybeRetryOffline(
                             engine, origin, destination, options, headingDegrees, selectedCode, enriched,
-                            enrichRoute = { r -> enrichRouteOffline(engine, r, options.travelMode) },
+                            enrichRoute = { r -> enrichRouteOfflineWithOutcome(engine, r, options.travelMode).route },
                             queryHazardsForRoutes = hazardQueryForRoutes
                         )
                         val elapsedMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(1L)
                         val sanityWarning = evaluateAndLogDriveSanity(origin, destination, scored.first(), selectedCode, packVersion)
-                        recordRouteDiagnostics(scored.first(), elapsedMs, anyTraceSucceeded, selectedCode, sanityWarning)
+                        val primaryOutcome = outcomes.firstOrNull { it.route.id == scored.first().id } ?: outcomes.first()
+                        recordRouteDiagnostics(
+                            scored.first(), elapsedMs, primaryOutcome.method != TraceMatchMethod.NONE, selectedCode,
+                            sanityWarning, primaryOutcome.method.code, primaryOutcome.failureCount
+                        )
                         Result.success(scored)
                     }
                 } catch (ule: UnsatisfiedLinkError) {
                     CrashLogManager.logError(context, "Valhalla", "Native Valhalla library load failed", ule)
-                val errMsg = "Native Valhalla routing library failed to load on this device architecture (${ule.message.orEmpty()})."
-                Result.failure(IllegalStateException(errMsg))
-            } catch (t: Throwable) {
-                CrashLogManager.logError(context, "Valhalla", "Offline route calculation failed ($selectedCode)", t)
-                Result.failure(IllegalStateException(t.message ?: "Offline Valhalla routing failed."))
-            }
+                    Result.failure(IllegalStateException("Native Valhalla routing library failed to load on this device architecture (${ule.message.orEmpty()})."))
+                } catch (t: Throwable) {
+                    CrashLogManager.logError(context, "Valhalla", "Offline route calculation failed ($selectedCode)", t)
+                    Result.failure(IllegalStateException(t.message ?: "Offline Valhalla routing failed."))
+                }
                 if (localResult.isSuccess || !allowDevOnlineFallback) {
                     return@withContext localResult
                 }
@@ -188,58 +187,44 @@ class ValhallaRoutingEngine(
         // 2. Temporary Developer Option: Public Valhalla server (FOSSGIS / openstreetmap.de)
         if (allowDevOnlineFallback) {
             return@withContext runCatching {
-                val fastestParsed = executeOnlineValhallaRequest(fastestRequestJson)
-                    .map { it.copy(travelMode = options.travelMode, routingPackCode = "online") }
+                val fastestParsed = executeOnlineValhallaRequest(fastestRequestJson).map { it.copy(travelMode = options.travelMode, routingPackCode = "online") }
                 val shortestParsed = if (options.travelMode != TravelMode.DRIVE) null else runCatching {
-                    executeOnlineValhallaRequest(shortestRequestJson)
-                        .firstOrNull()?.copy(travelMode = options.travelMode, routingPackCode = "online")
+                    executeOnlineValhallaRequest(shortestRequestJson).firstOrNull()?.copy(travelMode = options.travelMode, routingPackCode = "online")
                 }.getOrNull()
                 val merged = ValhallaResponseParser.mergeFastestAndShortestRoutes(
-                    fastestRoutes = fastestParsed,
-                    shortestRoute = shortestParsed,
-                    preferShortest = options.preferShortest
+                    fastestRoutes = fastestParsed, shortestRoute = shortestParsed, preferShortest = options.preferShortest
                 ).map { it.copy(travelMode = options.travelMode, routingPackCode = "online") }
-                if (merged.isEmpty()) {
-                    throw IllegalStateException("No route returned from public Valhalla test server.")
+                if (merged.isEmpty()) throw IllegalStateException("No route returned from public Valhalla test server.")
+                val outcomes = merged.map { route ->
+                    enrichRouteOnlineWithOutcome(route, options.travelMode).let { it.copy(route = it.route.copy(routingPackCode = "online")) }
                 }
-                var anyTraceSucceeded = false
-                val enriched = merged.map { route ->
-                    val traced = enrichRouteOnline(route, options.travelMode)
-                        .copy(routingPackCode = "online")
-                    if (traced.speedLimitsByShapeIndex.size > route.speedLimitsByShapeIndex.size) {
-                        anyTraceSucceeded = true
-                    }
-                    traced
-                }
+                val enriched = outcomes.map { it.route }
+                val primaryOutcome = outcomes.first()
                 val elapsedMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(1L)
-                recordRouteDiagnostics(enriched.first(), elapsedMs, anyTraceSucceeded, "online")
+                recordRouteDiagnostics(
+                    enriched.first(), elapsedMs, primaryOutcome.method != TraceMatchMethod.NONE, "online",
+                    null, primaryOutcome.method.code, primaryOutcome.failureCount
+                )
                 enriched
-            }.onFailure { err ->
-                CrashLogManager.logError(context, "ValhallaOnline", "Online dev route failed", err)
-            }
+            }.onFailure { err -> CrashLogManager.logError(context, "ValhallaOnline", "Online dev route failed", err) }
         }
 
-        Result.failure(
-            IllegalStateException(
-                "Offline routing tiles are not installed for this area. Download or import a state pack in Download Maps."
-            )
-        )
+        Result.failure(IllegalStateException("Offline routing tiles are not installed for this area. Download or import a state pack in Download Maps."))
     }
 
-    private fun enrichRouteOffline(
+    private fun enrichRouteOfflineWithOutcome(
         engine: Valhalla,
         route: OfflineRoute,
         travelMode: TravelMode = TravelMode.DRIVE
-    ): OfflineRoute {
-        if (route.shape.size < 2) return route
-        val traced = runCatching {
-            val encoded = ValhallaResponseParser.encodePolyline6(route.shape)
-            val traceRaw = ValhallaRoutePreferenceHelper.traceAttributesSafely(engine, encoded, travelMode)
-            ValhallaResponseParser.enrichRouteWithTraceAttributes(route, traceRaw)
-        }.onFailure { err ->
-            CrashLogManager.logError(context, "ValhallaTrace", "Offline trace_attributes skipped", err)
-        }.getOrDefault(route)
-        return enrichRouteWithOsmExtras(traced)
+    ): TraceEnrichmentOutcome {
+        if (route.shape.size < 2) return TraceEnrichmentOutcome(route, TraceMatchMethod.NONE, 0)
+        val outcome = ValhallaTraceFallbackHelper.executeWithFallback(route, travelMode) { reqJson ->
+            engine.traceAttributesRaw(reqJson)
+        }
+        if (outcome.method == TraceMatchMethod.NONE && outcome.lastError != null) {
+            CrashLogManager.logError(context, "ValhallaTrace", "Offline trace_attributes failed (edge_walk+map_snap)", outcome.lastError)
+        }
+        return outcome.copy(route = enrichRouteWithOsmExtras(outcome.route))
     }
 
     private fun enrichRouteWithOsmExtras(route: OfflineRoute): OfflineRoute = runCatching {
@@ -252,29 +237,26 @@ class ValhallaRoutingEngine(
         OsmLaneTagParser.enrichRouteWithOsmData(route, repo.loadForRoute(route), hpmsLookup)
     }.getOrDefault(route)
 
-    private fun enrichRouteOnline(
+    private fun enrichRouteOnlineWithOutcome(
         route: OfflineRoute,
         travelMode: TravelMode = TravelMode.DRIVE
-    ): OfflineRoute {
-        if (route.shape.size < 2) return route
-        val traced = runCatching {
-            val encoded = ValhallaResponseParser.encodePolyline6(route.shape)
-            val traceReq = ValhallaResponseParser.buildTraceAttributesRequestJson(encoded, travelMode)
-            val mediaType = "application/json; charset=utf-8".toMediaType()
-            val req = Request.Builder()
-                .url(DEV_PUBLIC_VALHALLA_TRACE_URL)
+    ): TraceEnrichmentOutcome {
+        if (route.shape.size < 2) return TraceEnrichmentOutcome(route, TraceMatchMethod.NONE, 0)
+        val mediaType = "application/json; charset=utf-8".toMediaType()
+        val outcome = ValhallaTraceFallbackHelper.executeWithFallback(route, travelMode) { reqJson ->
+            val req = Request.Builder().url(DEV_PUBLIC_VALHALLA_TRACE_URL)
                 .header("User-Agent", OnlineHttpConfig.userAgent())
-                .post(traceReq.toRequestBody(mediaType))
-                .build()
+                .post(reqJson.toRequestBody(mediaType)).build()
             httpClient.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful || body.isBlank()) return@use route
-                ValhallaResponseParser.enrichRouteWithTraceAttributes(route, body)
+                if (!resp.isSuccessful || body.isBlank()) throw IllegalStateException("HTTP ${resp.code}")
+                body
             }
-        }.onFailure { err ->
-            CrashLogManager.logError(context, "ValhallaTraceOnline", "Online trace_attributes skipped", err)
-        }.getOrDefault(route)
-        return enrichRouteWithOsmExtras(traced)
+        }
+        if (outcome.method == TraceMatchMethod.NONE && outcome.lastError != null) {
+            CrashLogManager.logError(context, "ValhallaTraceOnline", "Online trace_attributes failed (edge_walk+map_snap)", outcome.lastError)
+        }
+        return outcome.copy(route = enrichRouteWithOsmExtras(outcome.route))
     }
 
     private fun evaluateAndLogDriveSanity(
@@ -316,9 +298,12 @@ class ValhallaRoutingEngine(
         routingTimeMs: Long,
         traceEnriched: Boolean,
         routingPackCode: String?,
-        sanityWarning: String? = null
+        sanityWarning: String? = null,
+        traceMethod: String = if (traceEnriched) TraceMatchMethod.EDGE_WALK.code else TraceMatchMethod.NONE.code,
+        traceFailureCount: Int = 0
     ) {
-        _lastRouteDiagnostics.value = LastRouteDiagnostics(
+        val src = ValhallaTraceFallbackHelper.summarizeRouteSources(primaryRoute, routingPackCode)
+        val diag = LastRouteDiagnostics(
             maneuverCount = primaryRoute.maneuvers.size,
             maneuversWithLaneDataCount = primaryRoute.maneuvers.count { it.lanes.isNotEmpty() },
             shapePointsWithSpeedLimitCount = primaryRoute.speedLimitsByShapeIndex.size,
@@ -326,8 +311,16 @@ class ValhallaRoutingEngine(
             routingTimeMs = routingTimeMs,
             traceAttributesEnriched = traceEnriched,
             routingPackCode = routingPackCode,
-            sanityWarning = sanityWarning
+            sanityWarning = sanityWarning,
+            routeSource = src.routeSource,
+            speedLimitSource = src.speedLimitSource,
+            laneSource = src.laneSource,
+            exitInfoSource = src.exitInfoSource,
+            traceMethod = traceMethod,
+            traceFailureCount = traceFailureCount
         )
+        _lastRouteDiagnostics.value = diag
+        com.example.diagnostics.RouteDiagnosticsHistoryStore.record(context, diag)
     }
 
     private fun executeOnlineValhallaRequest(requestJson: String): List<OfflineRoute> {
@@ -421,7 +414,7 @@ class ValhallaRoutingEngine(
                 val first = ValhallaResponseParser.parseRoutes(engine.routeRaw(reqJson)).firstOrNull()
                     ?.copy(travelMode = TravelMode.DRIVE, routingPackCode = code)
                     ?: throw IllegalStateException("No route returned")
-                RoutingPackSelfTest.analyzeRoute(code, enrichRouteOffline(engine, first, TravelMode.DRIVE))
+                RoutingPackSelfTest.analyzeRoute(code, enrichRouteOfflineWithOutcome(engine, first, TravelMode.DRIVE).route)
             }
         }.getOrElse { err ->
             RoutingPackSelfTestResult(

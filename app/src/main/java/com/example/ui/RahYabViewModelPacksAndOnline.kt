@@ -157,7 +157,7 @@ internal fun RahYabViewModel.refreshManifestImpl() {
 internal fun RahYabViewModel.checkDailyMapUpdatesIfDueImpl() {
     val s = settings.value
     val net = networkState.value
-    if (!s.onlineFeaturesEnabled || !s.autoCheckMapUpdatesEnabled || !net.isOnline) return
+    if (!s.onlineFeaturesEnabled || !s.autoCheckMapUpdatesEnabled || !net.isValidated) return
     val baseUrl = s.effectivePackBaseUrl
     if (baseUrl.isBlank()) return
     val now = System.currentTimeMillis()
@@ -270,7 +270,7 @@ internal fun RahYabViewModel.importLocalPackFileImpl(stateCode: String, uri: Uri
 internal fun RahYabViewModel.refreshWeatherAlertsIfEligibleImpl(explicitRoute: OfflineRoute? = null) {
     val s = settings.value
     if (!s.onlineFeaturesEnabled || !s.onlineWeatherAlertsEnabled) return
-    if (!networkState.value.isOnline) return
+    if (!networkState.value.isValidated) return
     weatherCheckJob?.cancel()
     weatherCheckJob = viewModelScope.launch {
         val pos = _navigationState.value.snappedLocation ?: getEffectiveReferenceLocation()

@@ -106,15 +106,12 @@ internal object ValhallaRequestBuilder {
         }
     }
 
-    /**
-     * Builds a Valhalla `trace_attributes` JSON request using `shape_match: "edge_walk"`.
-     * - For DRIVE: requests speed limits, lane counts, shape spans, and elevation grades.
-     * - For WALK and BIKE: requests ONLY shape spans and elevation grades (never speed limits).
-     */
+    /** Builds a Valhalla `trace_attributes` JSON request (`edge_walk` or `map_snap` fallback). */
     fun buildTraceAttributesRequestJson(
         encodedPolyline6: String,
         travelMode: TravelMode = TravelMode.DRIVE,
-        includeExtendedAttributes: Boolean = true
+        includeExtendedAttributes: Boolean = true,
+        shapeMatch: String = "edge_walk"
     ): String {
         val costing = when (travelMode) {
             TravelMode.DRIVE -> "auto"
@@ -155,7 +152,7 @@ internal object ValhallaRequestBuilder {
         return buildString {
             append('{')
             append("\"encoded_polyline\":\"").append(escapedPolyline).append('"')
-            append(",\"shape_match\":\"edge_walk\"")
+            append(",\"shape_match\":\"").append(shapeMatch).append('"')
             append(",\"costing\":\"").append(costing).append('"')
             append(",\"units\":\"kilometers\"")
             append(",\"filters\":{\"attributes\":[").append(attrsJson).append("],\"action\":\"include\"}")

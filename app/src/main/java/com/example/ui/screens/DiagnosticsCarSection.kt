@@ -35,38 +35,32 @@ import java.util.Locale
 fun DiagnosticsCarScreenCard(
     diag: CarScreenDiagnosticsSnapshot,
     strings: AppStrings,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    lastSession: com.example.diagnostics.CarSessionRecord? = null,
+    language: com.example.i18n.AppLanguage = com.example.i18n.AppLanguage.ENGLISH
 ) {
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("diag_car_screen_card")
+        modifier = modifier.fillMaxWidth().testTag("diag_car_screen_card")
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Filled.DirectionsCar, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Text(strings.diagSectionCarScreen, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
             if (!diag.isConnected && diag.surfaceWidth == 0 && diag.lastTemplateError == null) {
-                Text(
-                    text = strings.diagCarNotConnected,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (lastSession != null) {
+                    Text(com.example.diagnostics.CarSessionDiagnosticsRecorder.formatHeader(lastSession, strings, language), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    DiagnosticsCarLastSessionHelper.screenRowsForLastSession(lastSession).forEach { (k, v) -> CarDiagRow(k, v) }
+                } else {
+                    Text(strings.diagCarNotConnected, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             } else {
                 CarDiagRow("Surface", "${diag.surfaceWidth}x${diag.surfaceHeight} @ ${diag.dpi} dpi (ratio ${String.format(Locale.US, "%.2f", diag.pixelRatio)})")
                 CarDiagRow("Car zoom / tilt", "${diag.currentZoom?.let { String.format(Locale.US, "%.2f", it) } ?: "—"} / ${diag.currentTilt?.let { String.format(Locale.US, "%.0f°", it) } ?: "—"}")
-                CarDiagRow("Visible area", diag.visibleArea)
-                CarDiagRow("Stable area", diag.stableArea)
+                CarDiagRow("Visible area", diag.visibleArea); CarDiagRow("Stable area", diag.stableArea)
                 CarDiagRow("Car API level", if (diag.carApiLevel > 0) diag.carApiLevel.toString() else "—")
                 CarDiagRow("Top screen", diag.topScreenClass)
                 val stepFlag = diag.lastRoutingInfoHadStep?.let { if (it) "step=yes" else "step=no" } ?: "step=—"

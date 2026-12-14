@@ -746,5 +746,5 @@ object EnglishStrings : AppStrings {
     override val diagStatusPass = "PASS"
     override val diagStatusWarning = "WARNING"
     override val diagStatusFail = "FAIL"
-    override val diagStatusNotTested = "NOT TESTED"
+    override val diagStatusNotTested = "NOT TESTED"; override val diagLastCarSessionHeaderFormat = "Last car session (ended %s, %s)"; override val diagSectionLastCarSessions = "Last car sessions"; override val diagNoLastCarSessions = "No recorded car sessions yet."; override val diagSectionBuiltInVoiceStatus = "Built-in voice status"; override val diagRouteSourceLabel = "Route source"; override val diagTraceResultLabel = "Trace attributes method"; override val diagTraceFailuresLabel = "Trace failures"
 }

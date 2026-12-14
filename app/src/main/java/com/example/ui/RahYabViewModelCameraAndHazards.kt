@@ -54,18 +54,17 @@ internal fun RahYabViewModel.initializeViewModel() {
         }
     }
 
-    // Poll NWS severe driving weather alerts every 15 minutes when online and enabled
-    viewModelScope.launch {
-        while (true) {
-            refreshWeatherAlertsIfEligibleImpl()
-            delay(15 * 60_000L)
-        }
-    }
+    // Poll NWS severe driving weather alerts every 15 minutes when validated online and enabled
+    viewModelScope.launch { while (true) { refreshWeatherAlertsIfEligibleImpl(); delay(15 * 60_000L) } }
     viewModelScope.launch {
         networkState.collect { net ->
-            if (net.isOnline) {
-                refreshWeatherAlertsIfEligibleImpl()
-                checkDailyMapUpdatesIfDueImpl()
+            if (net.isValidated) {
+                val g = com.example.data.online.ValidatedInternetGate
+                val due = g.consumeDueRetriesOnValidated(setOf(g.KEY_WEATHER, g.KEY_MAP_UPDATES))
+                if (g.KEY_WEATHER in due) refreshWeatherAlertsIfEligibleImpl()
+                if (g.KEY_MAP_UPDATES in due) checkDailyMapUpdatesIfDueImpl()
+                if (g.KEY_IMAGERY_MANIFEST in due) refreshImageryManifestImpl()
+                if (g.KEY_EXTRA_VOICES in due && net.isWifi) voicePackManager.extraManifestRepo.refreshAsync()
             }
         }
     }

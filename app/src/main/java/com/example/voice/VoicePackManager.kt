@@ -80,12 +80,7 @@ class VoicePackManager(
     fun hasAnyInstalledPersianVoice(): Boolean = VoicePackCatalog.allPersianVoices().any { _installedVoices.value.containsKey(it.id) }
     fun firstInstalledPersianVoiceId(): String? = VoicePackCatalog.allPersianVoices().firstOrNull { _installedVoices.value.containsKey(it.id) }?.id
 
-    fun isOnWifi(): Boolean {
-        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
-        val net = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(net) ?: return false
-        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-    }
+    fun isOnWifi(): Boolean = com.example.data.online.ValidatedInternetGate.hasValidatedWifi(appContext)
 
     fun downloadVoice(voiceId: String, wifiOnly: Boolean = true) {
         val spec = VoicePackCatalog.findById(voiceId) ?: return
