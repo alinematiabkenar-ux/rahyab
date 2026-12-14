@@ -208,6 +208,7 @@ internal fun RahYabViewModel.startNavigationImpl(forceSimulate: Boolean? = null)
             initialDist <= NavigationSessionController.laneStripWindowMeters(s.distanceUnit)
     )
     navigationHub.stateStore.publishDisplayPose(_navigationState.value, currentGpsFix.value, initialBearing)
+    navigationHub.tripRecoveryCoordinator.onNavigationStarted(dest, route)
     _freeDriveAheadAlert.value = null
 
     // Pre-fetch road hazards (cameras, railroad crossings, school zones, stop signs, traffic signals) along route
@@ -336,6 +337,7 @@ internal fun RahYabViewModel.stopNavigationImpl(preserveArrivalParkingCard: Bool
     currentAssumedLane = com.example.navigation.AssumedLane.UNKNOWN
     laneVoiceCueScheduler.reset()
     _navigationState.value = ActiveNavigationState()
+    navigationHub.tripRecoveryCoordinator.onNavigationStoppedIntentionally()
     navigationHub.rerouteCoordinator.reset()
     navController.reset()
     hpmsFallbackCache.reset()

@@ -377,10 +377,15 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
         override fun onCancelPendingRouteCalculation() { multiModePreviewJob?.cancel(); _isWaitingForGpsForRoute.value = false; _isCalculatingRoute.value = false }
     }
 
+    val pendingRecoverableTrip: StateFlow<com.example.navigation.RecoverableTripSnapshot?> = navigationHub.pendingRecoverableTrip
+    fun resumePendingRecoveredTrip(): Boolean = navigationHub.resumePendingRecoveredTrip()
+    fun dismissPendingRecoveredTrip() = navigationHub.dismissPendingRecoveredTrip()
+
     init {
         navigationHub.attachPhoneDelegate(hubDelegate)
         initializeViewModel()
         startEffectiveMapModeObserverImpl()
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { navigationHub.evaluateStartupRecovery() }
     }
 
     // --- LOCATION, CAMERA & PACK INFO ---

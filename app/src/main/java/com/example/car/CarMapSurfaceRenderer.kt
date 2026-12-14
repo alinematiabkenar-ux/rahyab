@@ -391,11 +391,11 @@ class CarMapSurfaceRenderer(
         val pmtiles = cachedPacks.installedPmtiles
         val imagery = app.imageryPackManager.installedImageryPacks.value
         val resolved = carModeHelper.evaluate(currentSettings, center.lat, center.lon, imagery)
-        lastCarEffectiveMode = resolved.effectiveMode
-        carModeHelper.maybeShowToast(carContext, resolved, currentSettings.language)
-        if (!carModeHelper.shouldReloadStyle(resolved.effectiveMode, isDarkMode, currentSettings.language.code, pmtiles, imagery, currentSettings.devOnlineOregonMode, force)) return
+        lastCarEffectiveMode = resolved.effectiveMode; carModeHelper.maybeShowToast(carContext, resolved, currentSettings.language)
+        val useOnlineBasemap = currentSettings.devOnlineOregonMode && com.example.data.online.ValidatedInternetGate.hasValidatedInternet(app)
+        if (!carModeHelper.shouldReloadStyle(resolved.effectiveMode, isDarkMode, currentSettings.language.code, pmtiles, imagery, useOnlineBasemap, force)) return
         val styleJson = MapStyleBuilder.buildOfflineStyleJson(
-            installedPmtiles = pmtiles, isNightMode = isDarkMode, useDevOnlineBasemap = currentSettings.devOnlineOregonMode,
+            installedPmtiles = pmtiles, isNightMode = isDarkMode, useDevOnlineBasemap = useOnlineBasemap,
             language = currentSettings.language, styleProfile = MapStyleBuilder.StyleProfile.CAR, displayMode = resolved.effectiveMode, installedImageryPacks = imagery
         )
         loadedStyle = null; laneLayersReady = false

@@ -61,114 +61,21 @@ object PreDriveSelfTestRunner {
         val checks = mutableListOf<PreDriveCheckItem>()
         val settings = app.navigationHub.latestSettings.value
 
-        // 1. Offline Map Packs & Integrity
-        val installedPmtiles = runCatching { app.packManager.getInstalledPmtilesFiles() }.getOrDefault(emptyList())
-        val installedPlaces = runCatching { app.packManager.getInstalledPlacesDatabases() }.getOrDefault(emptyList())
-        val installedRouting = runCatching { app.packManager.getInstalledRoutingPackCodes() }.getOrDefault(emptySet())
-        val installedExtras = runCatching { app.packManager.getInstalledExtrasDatabases() }.getOrDefault(emptyList())
-        val readableRouting = installedRouting.filter { code ->
-            val tar = app.packManager.valhallaTarFile(code)
-            ValhallaPerStateStorage.isReadableValhallaTar(tar) || app.packManager.hasExtractedValhallaTilesForState(code)
-        }
-
-        checks += when {
-            installedPmtiles.isEmpty() || installedPlaces.isEmpty() || readableRouting.isEmpty() -> PreDriveCheckItem(
-                id = "offline_packs",
-                titleEn = "Offline Map Packs",
-                titleFa = "بسته‌های نقشه آفلاین",
-                status = PreDriveCheckStatus.FAIL,
-                detailEn = "Missing core pack files (maps=${installedPmtiles.size}, places=${installedPlaces.size}, routing=${readableRouting.size}).",
-                detailFa = "فایل‌های اصلی نقشه ناقص است (نقشه=${installedPmtiles.size}، مکان‌ها=${installedPlaces.size}، مسیریابی=${readableRouting.size})."
-            )
-            installedExtras.isEmpty() -> PreDriveCheckItem(
-                id = "offline_packs",
-                titleEn = "Offline Map Packs",
-                titleFa = "بسته‌های نقشه آفلاین",
-                status = PreDriveCheckStatus.WARNING,
-                detailEn = "Core packs ready (${readableRouting.joinToString(",") { it.uppercase() }}); optional Extras DB not installed.",
-                detailFa = "بسته‌های اصلی آماده است (${readableRouting.joinToString(",") { it.uppercase() }})؛ پایگاه داده Extras نصب نشده است."
-            )
-            else -> PreDriveCheckItem(
-                id = "offline_packs",
-                titleEn = "Offline Map Packs",
-                titleFa = "بسته‌های نقشه آفلاین",
-                status = PreDriveCheckStatus.PASS,
-                detailEn = "Verified ${readableRouting.size} state pack(s): ${readableRouting.joinToString(", ") { it.uppercase() }}.",
-                detailFa = "${readableRouting.size} بسته ایالتی بررسی شد: ${readableRouting.joinToString("، ") { it.uppercase() }}."
-            )
-        }
-
-        // 2. Offline Search Engine
-        checks += if (installedPlaces.isEmpty()) {
-            PreDriveCheckItem(
-                id = "offline_search",
-                titleEn = "Offline Place Search",
-                titleFa = "جستجوی آفلاین مکان‌ها",
-                status = PreDriveCheckStatus.NOT_TESTED,
-                detailEn = "No offline Places DB installed to test.",
-                detailFa = "پایگاه داده مکان‌های آفلاین برای آزمون نصب نشده است."
-            )
-        } else {
-            val ref = app.navigationHub.getCurrentReferenceLocation()
-            val searchRes = runCatching {
-                app.offlineSearchEngine.search(query = "park", userLat = ref.lat, userLon = ref.lon, limit = 3)
-            }
-            if (searchRes.isSuccess) {
-                PreDriveCheckItem(
-                    id = "offline_search",
-                    titleEn = "Offline Place Search",
-                    titleFa = "جستجوی آفلاین مکان‌ها",
-                    status = PreDriveCheckStatus.PASS,
-                    detailEn = "Local FTS search responded (${searchRes.getOrNull()?.size ?: 0} sample hit(s)).",
-                    detailFa = "جستجوی آفلاین پاسخ داد (${searchRes.getOrNull()?.size ?: 0} نتیجه نمونه)."
-                )
-            } else {
-                PreDriveCheckItem(
-                    id = "offline_search",
-                    titleEn = "Offline Place Search",
-                    titleFa = "جستجوی آفلاین مکان‌ها",
-                    status = PreDriveCheckStatus.FAIL,
-                    detailEn = "Search error: ${searchRes.exceptionOrNull()?.message ?: "unknown"}",
-                    detailFa = "خطای جستجو: ${searchRes.exceptionOrNull()?.message ?: "نامشخص"}"
-                )
-            }
-        }
-
-        // 3. Offline Routing Sanity Check
-        val firstPack = readableRouting.sorted().firstOrNull()
-        checks += if (firstPack == null) {
-            PreDriveCheckItem(
-                id = "offline_routing",
-                titleEn = "Offline Routing Engine",
-                titleFa = "موتور مسیریابی آفلاین",
-                status = PreDriveCheckStatus.NOT_TESTED,
-                detailEn = "No readable Valhalla routing pack available.",
-                detailFa = "هیچ بسته مسیریابی قابل خواندن موجود نیست."
-            )
-        } else {
-            val res = runCatching { app.routingEngine.runPackSelfTest(firstPack) }.getOrNull()
-            if (res?.routeSucceeded == true) {
-                val distKm = ((res.distanceMeters ?: 0.0) / 1000.0)
-                val distFmt = String.format(java.util.Locale.US, "%.1f km", distKm)
-                PreDriveCheckItem(
-                    id = "offline_routing",
-                    titleEn = "Offline Routing Engine",
-                    titleFa = "موتور مسیریابی آفلاین",
-                    status = PreDriveCheckStatus.PASS,
-                    detailEn = "${firstPack.uppercase()} route computed ($distFmt).",
-                    detailFa = "مسیر ${firstPack.uppercase()} محاسبه شد ($distFmt)."
-                )
-            } else {
-                PreDriveCheckItem(
-                    id = "offline_routing",
-                    titleEn = "Offline Routing Engine",
-                    titleFa = "موتور مسیریابی آفلاین",
-                    status = PreDriveCheckStatus.FAIL,
-                    detailEn = "${firstPack.uppercase()} routing failed: ${res?.routeError ?: res?.openError ?: "unavailable"}",
-                    detailFa = "مسیریابی ${firstPack.uppercase()} ناموفق بود: ${res?.routeError ?: res?.openError ?: "در دسترس نیست"}"
-                )
-            }
-        }
+        // 1–3. Independent per-state Offline Map Packs, Search, and Routing validation (A5)
+        val navState = app.navigationHub.navigationState.value
+        val activeDest = navState.route?.shape?.lastOrNull()
+        val packAudit = PerStatePackHealthValidator.auditAllPacks(
+            context = app,
+            packManager = app.packManager,
+            referenceLocation = app.navigationHub.getCurrentReferenceLocation(),
+            activeDestination = activeDest,
+            isNavigationActive = navState.isNavigating,
+            runRoutingSelfTest = { code -> app.routingEngine.runPackSelfTest(code) }
+        )
+        checks += packAudit.overallCheck
+        packAudit.perState.forEach { checks += it.toCheckItem() }
+        checks += packAudit.searchSummaryCheck
+        checks += packAudit.routingSummaryCheck
 
         // 4. Voice Engine & Language Readiness
         val ttsDiag = runCatching { app.voiceGuidanceManager.refreshTtsDiagnostics() }.getOrNull()

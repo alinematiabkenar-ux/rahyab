@@ -112,10 +112,11 @@ object CarSyncDiagnosticsStore {
     fun recordGpsProfile(profileLabel: String, intervalMs: Long, holds: Set<GpsForegroundHold>, nowElapsedMs: Long = monotonicMs()) {
         synchronized(lock) {
             val holdsStr = if (holds.isEmpty()) "none" else holds.joinToString("+") { it.name }
-            activeGpsProfile = "$profileLabel [$holdsStr]"; com.example.diagnostics.CarSessionDiagnosticsRecorder.recordGpsProfileChange()
+            activeGpsProfile = "$profileLabel [$holdsStr]"
             appendEventLocked(nowElapsedMs, "GPS_PROFILE", "$profileLabel interval=${intervalMs}ms holds=$holdsStr")
             publishLocked(nowElapsedMs)
         }
+        com.example.diagnostics.CarSessionDiagnosticsRecorder.recordGpsProfileChange()
     }
     fun recordLocationTrackingError(reason: String, nowElapsedMs: Long = monotonicMs()) = synchronized(lock) { appendEventLocked(nowElapsedMs, "GPS_ERROR", reason); publishLocked(nowElapsedMs) }
 

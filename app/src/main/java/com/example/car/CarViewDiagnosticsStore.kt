@@ -179,17 +179,20 @@ object CarViewDiagnosticsStore {
         zoom: Double, tilt: Double, bearing: Double, visibleForwardMeters: Double,
         turnFocusStage: String, laneOverlayVisible: Boolean, laneEffectiveMinZoom: Float,
         parityRelaxationReason: String? = null, phoneFreshnessRejectReason: String? = null
-    ) = synchronized(lock) {
-        com.example.diagnostics.CarSessionDiagnosticsRecorder.onTurnFocusStageObserved(turnFocusStage)
-        snapshot = snapshot.copy(
-            selectedCarMapView = selectedCarMapView, matchPhoneActive = matchPhoneActive, phoneViewportSource = phoneViewportSource,
-            turnFocusStage = turnFocusStage, parityRelaxationReason = parityRelaxationReason,
-            phoneFreshnessRejectReason = phoneFreshnessRejectReason ?: snapshot.phoneFreshnessRejectReason,
-            car = snapshot.car.copy(
-                zoom = zoom, tilt = tilt, bearing = bearing, visibleForwardMeters = visibleForwardMeters,
-                laneOverlayVisible = laneOverlayVisible, laneEffectiveMinZoom = laneEffectiveMinZoom
+    ) {
+        synchronized(lock) {
+            snapshot = snapshot.copy(
+                selectedCarMapView = selectedCarMapView, matchPhoneActive = matchPhoneActive, phoneViewportSource = phoneViewportSource,
+                turnFocusStage = turnFocusStage, parityRelaxationReason = parityRelaxationReason,
+                phoneFreshnessRejectReason = phoneFreshnessRejectReason ?: snapshot.phoneFreshnessRejectReason,
+                car = snapshot.car.copy(
+                    zoom = zoom, tilt = tilt, bearing = bearing, visibleForwardMeters = visibleForwardMeters,
+                    laneOverlayVisible = laneOverlayVisible, laneEffectiveMinZoom = laneEffectiveMinZoom
+                )
             )
-        )
+        }
+        // A1: Always invoke cross-store observer outside CarViewDiagnosticsStore.lock (zero lock nesting)
+        com.example.diagnostics.CarSessionDiagnosticsRecorder.onTurnFocusStageObserved(turnFocusStage)
     }
 
     /** Records predicted pre-frame check (never mixed into actual clipping counters). */

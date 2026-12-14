@@ -12,5 +12,6 @@
     <exclude domain="file" path="valhalla_tiles" />
     <exclude domain="file" path="voices" />
     <exclude domain="file" path="imagery" />
+    <exclude domain="sharedpref" path="rahyab_active_trip_recovery.xml" />
 </full-backup-content>
 

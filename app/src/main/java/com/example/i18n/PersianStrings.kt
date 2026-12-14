@@ -747,4 +747,5 @@ object PersianStrings : AppStrings {
     override val diagStatusWarning = "هشدار"
     override val diagStatusFail = "ناموفق"
     override val diagStatusNotTested = "آزمون نشده"; override val diagLastCarSessionHeaderFormat = "آخرین جلسه خودرو (پایان %s، مدت %s)"; override val diagSectionLastCarSessions = "آخرین جلسات خودرو"; override val diagNoLastCarSessions = "هنوز هیچ جلسه خودرویی ثبت نشده است."; override val diagSectionBuiltInVoiceStatus = "وضعیت صدای داخلی"; override val diagRouteSourceLabel = "منبع مسیر"; override val diagTraceResultLabel = "روش trace_attributes"; override val diagTraceFailuresLabel = "خطاهای trace"
+    override val resumeNavigationTitle = "ادامه مسیریابی به %s؟"; override val resumeNavigationAction = "ادامه"; override val dismissResumeNavigationAction = "بستن"; override val carActionResumeTrip = "ادامه مسیر"
 }

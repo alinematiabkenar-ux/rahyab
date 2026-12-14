@@ -1,11 +1,14 @@
 package com.example.diagnostics
 
 import android.content.Context
+import com.example.car.CarScreenDiagnosticsSnapshot
 import com.example.car.CarScreenDiagnosticsStore
+import com.example.car.CarViewDiagnosticsSnapshot
 import com.example.car.CarViewDiagnosticsStore
 import com.example.i18n.AppLanguage
 import com.example.i18n.AppStrings
 import com.example.i18n.BilingualFormatter
+import com.example.navigation.CarSyncDiagnosticsSnapshot
 import com.example.navigation.CarSyncDiagnosticsStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,8 +20,8 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * K1: Privacy-safe persisted snapshot of one Android Auto session.
- * Never stores raw GPS coordinates (lat/lon), saved addresses, or secrets.
+ * K1/A1/A2: Privacy-safe immutable persisted snapshot of one Android Auto session.
+ * Never stores raw GPS coordinates (lat/lon), saved addresses, destinations, or secrets.
  */
 data class CarSessionRecord(
     val sessionId: String,
@@ -70,8 +73,14 @@ data class CarSessionRecord(
 )
 
 /**
- * K1: Persists Android Auto session diagnostics every 60 s while connected and on disconnect
- * to `filesDir/diagnostics/last_car_session.json`, rotating to keep the last 5 sessions.
+ * A1/A2/K1: Deadlock-free, non-blocking Android Auto session diagnostics recorder.
+ *
+ * Locking discipline (A1):
+ * - NEVER acquires another store's lock while holding [lock]. External snapshots
+ *   ([CarScreenDiagnosticsStore], [CarViewDiagnosticsStore], [CarSyncDiagnosticsStore]) are
+ *   always captured BEFORE acquiring [lock].
+ * - NEVER performs JSON serialization or disk I/O while holding [lock].
+ * - All async disk reads/writes execute on [CarSessionPersistenceWriter]'s single writer thread.
  */
 object CarSessionDiagnosticsRecorder {
     const val MAX_SESSIONS = 5
@@ -84,46 +93,74 @@ object CarSessionDiagnosticsRecorder {
     val sessions: StateFlow<List<CarSessionRecord>> = _sessions.asStateFlow()
 
     @Volatile private var loadedFromDisk = false
-    @Volatile private var activeSessionId: String? = null
-    @Volatile private var activeStartMs: Long = 0L
-    @Volatile private var sessionTurnFocusEntries: Int = 0
-    @Volatile private var sessionTemplateFallbacks: Int = 0
-    @Volatile private var sessionGpsProfileChanges: Int = 0
-    @Volatile private var lastTurnFocusStage: String = "NONE"
+    private var activeSessionGeneration: Long = 0L
+    private var activeSessionId: String? = null
+    private var activeStartMs: Long = 0L
+    private var sessionTurnFocusEntries: Int = 0
+    private var sessionTemplateFallbacks: Int = 0
+    private var sessionGpsProfileChanges: Int = 0
+    private var lastTurnFocusStage: String = "NONE"
 
     fun storageFile(filesDir: File): File = File(File(filesDir, DIR_NAME), FILE_NAME)
 
     fun latestSession(): CarSessionRecord? = _sessions.value.firstOrNull()
+
+    fun currentGeneration(): Long = synchronized(lock) { activeSessionGeneration }
 
     fun ensureLoaded(context: Context) {
         if (loadedFromDisk) return
         loadFromFile(storageFile(context.applicationContext.filesDir))
     }
 
-    fun loadFromFile(file: File): List<CarSessionRecord> = synchronized(lock) {
-        loadedFromDisk = true
-        if (!file.isFile) {
-            _sessions.value = emptyList()
-            return emptyList()
+    /** Non-blocking load on background writer thread; merges disk records under existing newer sessions. */
+    fun ensureLoadedAsync(context: Context) {
+        if (loadedFromDisk) return
+        val file = storageFile(context.applicationContext.filesDir)
+        CarSessionPersistenceWriter.enqueueLoad(file) { raw ->
+            mergeParsedDiskSessions(raw)
         }
-        val parsed = runCatching { parseJsonArray(file.readText(Charsets.UTF_8)) }.getOrDefault(emptyList())
-        val trimmed = parsed.sortedByDescending { it.endTimeMs }.take(MAX_SESSIONS)
-        _sessions.value = trimmed
-        trimmed
     }
 
-    fun onSessionStarted(context: Context, nowMs: Long = System.currentTimeMillis()) {
+    fun loadFromFile(file: File): List<CarSessionRecord> {
+        val raw = CarSessionPersistenceWriter.readSafelySync(file)
+        return mergeParsedDiskSessions(raw)
+    }
+
+    private fun mergeParsedDiskSessions(raw: String?): List<CarSessionRecord> {
+        val parsed = if (raw.isNullOrBlank()) emptyList() else CarSessionJsonCodec.parseJsonArray(raw)
+        return synchronized(lock) {
+            loadedFromDisk = true
+            val existingIds = _sessions.value.mapTo(HashSet()) { it.sessionId }
+            val merged = buildList {
+                addAll(_sessions.value)
+                parsed.filter { it.sessionId !in existingIds }.forEach { add(it) }
+            }.sortedByDescending { it.endTimeMs }.take(MAX_SESSIONS)
+            _sessions.value = merged
+            merged
+        }
+    }
+
+    /** Non-blocking session start safe for Android main thread (zero disk I/O on caller thread). */
+    fun startSessionNonBlocking(context: Context, nowMs: Long = System.currentTimeMillis()): Long {
+        val gen = startSessionCounters(nowMs)
+        ensureLoadedAsync(context)
+        return gen
+    }
+
+    fun onSessionStarted(context: Context, nowMs: Long = System.currentTimeMillis()): Long {
         ensureLoaded(context)
-        startSessionCounters(nowMs)
+        return startSessionCounters(nowMs)
     }
 
-    fun startSessionCounters(nowMs: Long = System.currentTimeMillis()) = synchronized(lock) {
-        activeSessionId = "car_${nowMs}_${UUID.randomUUID().toString().take(8)}"
+    fun startSessionCounters(nowMs: Long = System.currentTimeMillis()): Long = synchronized(lock) {
+        activeSessionGeneration++
+        activeSessionId = "car_${nowMs}_${activeSessionGeneration}_${UUID.randomUUID().toString().take(6)}"
         activeStartMs = nowMs
         sessionTurnFocusEntries = 0
         sessionTemplateFallbacks = 0
         sessionGpsProfileChanges = 0
         lastTurnFocusStage = "NONE"
+        activeSessionGeneration
     }
 
     fun onTurnFocusStageObserved(stage: String) = synchronized(lock) {
@@ -133,6 +170,58 @@ object CarSessionDiagnosticsRecorder {
 
     fun recordTemplateFallback() = synchronized(lock) { sessionTemplateFallbacks++ }
     fun recordGpsProfileChange() = synchronized(lock) { sessionGpsProfileChanges++ }
+
+    /**
+     * A2: Non-blocking periodic save gated by [expectedGeneration].
+     * If the session has already ended or a newer session has started, returns null without writing.
+     */
+    fun enqueuePeriodicSave(
+        context: Context,
+        expectedGeneration: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): CarSessionRecord? {
+        val file = storageFile(context.applicationContext.filesDir)
+        return enqueueSaveToFile(file, isFinal = false, expectedGeneration = expectedGeneration, nowMs = nowMs)
+    }
+
+    /**
+     * A2: Idempotent, non-blocking final session capture. Captures immutable external snapshots
+     * synchronously before renderer/screen teardown, marks the session ended in memory, and
+     * enqueues atomic disk persistence on [CarSessionPersistenceWriter].
+     */
+    fun endSessionNonBlocking(
+        context: Context,
+        expectedGeneration: Long? = null,
+        nowMs: Long = System.currentTimeMillis()
+    ): CarSessionRecord? {
+        val file = storageFile(context.applicationContext.filesDir)
+        return enqueueSaveToFile(file, isFinal = true, expectedGeneration = expectedGeneration, nowMs = nowMs)
+    }
+
+    fun enqueueSaveToFile(
+        file: File,
+        isFinal: Boolean,
+        expectedGeneration: Long? = null,
+        nowMs: Long = System.currentTimeMillis()
+    ): CarSessionRecord? {
+        // 1. Capture immutable snapshots from other stores FIRST (zero nested locks!)
+        val screen = CarScreenDiagnosticsStore.state.value
+        val view = CarViewDiagnosticsStore.snapshot()
+        val sync = CarSyncDiagnosticsStore.snapshot.value
+
+        // 2. Build immutable record + update in-memory list under micro-lock (zero disk I/O!)
+        val (record, updatedList) = commitSnapshotLocked(
+            screen = screen, view = view, sync = sync,
+            isFinal = isFinal, expectedGeneration = expectedGeneration,
+            requireActiveSession = true, nowMs = nowMs
+        ) ?: return null
+
+        // 3. Serialize & enqueue atomic write outside lock on single background writer
+        val seq = CarSessionPersistenceWriter.nextSequenceFor(file)
+        val json = CarSessionJsonCodec.serializeJsonArray(updatedList)
+        CarSessionPersistenceWriter.enqueueWrite(file, json, seq)
+        return record
+    }
 
     fun persistCurrentSession(
         context: Context,
@@ -147,15 +236,49 @@ object CarSessionDiagnosticsRecorder {
         file: File,
         isFinal: Boolean,
         nowMs: Long = System.currentTimeMillis()
-    ): CarSessionRecord = synchronized(lock) {
-        val sid = activeSessionId ?: "car_${nowMs}_${UUID.randomUUID().toString().take(8)}".also {
-            activeSessionId = it
-            activeStartMs = nowMs
-        }
-        val startMs = if (activeStartMs > 0L) activeStartMs else nowMs
+    ): CarSessionRecord {
+        // 1. Capture immutable snapshots from other stores BEFORE acquiring our lock (A1)
         val screen = CarScreenDiagnosticsStore.state.value
         val view = CarViewDiagnosticsStore.snapshot()
         val sync = CarSyncDiagnosticsStore.snapshot.value
+
+        // 2. Commit in memory under micro-lock (zero I/O inside lock)
+        val (record, updatedList) = commitSnapshotLocked(
+            screen = screen, view = view, sync = sync,
+            isFinal = isFinal, expectedGeneration = null,
+            requireActiveSession = false, nowMs = nowMs
+        )!!
+
+        // 3. Serialize & write atomically outside lock
+        CarSessionPersistenceWriter.nextSequenceFor(file)
+        CarSessionPersistenceWriter.writeAtomicallySync(file, CarSessionJsonCodec.serializeJsonArray(updatedList))
+        return record
+    }
+
+    private fun commitSnapshotLocked(
+        screen: CarScreenDiagnosticsSnapshot,
+        view: CarViewDiagnosticsSnapshot,
+        sync: CarSyncDiagnosticsSnapshot,
+        isFinal: Boolean,
+        expectedGeneration: Long?,
+        requireActiveSession: Boolean,
+        nowMs: Long
+    ): Pair<CarSessionRecord, List<CarSessionRecord>>? = synchronized(lock) {
+        if (expectedGeneration != null && expectedGeneration != activeSessionGeneration) {
+            return@synchronized null
+        }
+        val currentSid = activeSessionId
+        if (requireActiveSession && currentSid == null) {
+            return@synchronized null
+        }
+        val sid = currentSid ?: run {
+            activeSessionGeneration++
+            val generated = "car_${nowMs}_${activeSessionGeneration}_${UUID.randomUUID().toString().take(6)}"
+            activeSessionId = generated
+            activeStartMs = nowMs
+            generated
+        }
+        val startMs = if (activeStartMs > 0L) activeStartMs else nowMs
         val carVis = view.car.visibility
         val cleanErr = screen.lastTemplateError?.let { AutomotiveDiagnosticsReport.sanitizeLine(it) }
 
@@ -218,8 +341,7 @@ object CarSessionDiagnosticsRecorder {
             activeSessionId = null
             activeStartMs = 0L
         }
-        writeAtomically(file, serializeJsonArray(updated))
-        record
+        record to updated
     }
 
     fun formatHeader(record: CarSessionRecord, strings: AppStrings, language: AppLanguage): String {
@@ -244,6 +366,7 @@ object CarSessionDiagnosticsRecorder {
 
     fun clearForTest() = synchronized(lock) {
         loadedFromDisk = false
+        activeSessionGeneration = 0L
         activeSessionId = null
         activeStartMs = 0L
         sessionTurnFocusEntries = 0
@@ -253,130 +376,6 @@ object CarSessionDiagnosticsRecorder {
         _sessions.value = emptyList()
     }
 
-    private fun writeAtomically(file: File, content: String) {
-        runCatching {
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, "${file.name}.tmp")
-            tmp.writeText(content, Charsets.UTF_8)
-            if (!tmp.renameTo(file)) {
-                file.writeText(content, Charsets.UTF_8)
-                tmp.delete()
-            }
-        }
-    }
-
-    internal fun serializeJsonArray(list: List<CarSessionRecord>): String = buildString {
-        append("[\n")
-        list.forEachIndexed { idx, r ->
-            if (idx > 0) append(",\n")
-            append("  {")
-            append("\"sessionId\":").append(q(r.sessionId))
-            append(",\"startTimeMs\":").append(r.startTimeMs)
-            append(",\"endTimeMs\":").append(r.endTimeMs)
-            append(",\"durationMs\":").append(r.durationMs)
-            append(",\"carApiLevel\":").append(r.carApiLevel)
-            append(",\"topScreenClass\":").append(q(r.topScreenClass))
-            append(",\"lastTemplateType\":").append(q(r.lastTemplateType))
-            append(",\"lastTemplateError\":").append(r.lastTemplateError?.let { q(it) } ?: "null")
-            append(",\"surfaceWidthPx\":").append(r.surfaceWidthPx)
-            append(",\"surfaceHeightPx\":").append(r.surfaceHeightPx)
-            append(",\"dpi\":").append(r.dpi)
-            append(",\"pixelRatio\":").append(fmtNum(r.pixelRatio.toDouble()))
-            append(",\"usableWidthPx\":").append(r.usableWidthPx)
-            append(",\"usableHeightPx\":").append(r.usableHeightPx)
-            append(",\"stableArea\":").append(q(r.stableArea))
-            append(",\"visibleArea\":").append(q(r.visibleArea))
-            append(",\"viewportFallbackSource\":").append(q(r.viewportFallbackSource))
-            append(",\"selectedCarMapView\":").append(q(r.selectedCarMapView))
-            append(",\"matchPhoneActive\":").append(r.matchPhoneActive)
-            append(",\"carZoom\":").append(r.carZoom?.takeIf { it.isFinite() }?.let { fmtNum(it) } ?: "null")
-            append(",\"carTilt\":").append(r.carTilt?.takeIf { it.isFinite() }?.let { fmtNum(it) } ?: "null")
-            append(",\"avgDivergenceMeters\":").append(fmtNum(r.avgDivergenceMeters))
-            append(",\"maxDivergenceMeters\":").append(fmtNum(r.maxDivergenceMeters))
-            append(",\"avgCarApplyLagMs\":").append(r.avgCarApplyLagMs)
-            append(",\"maxCarApplyLagMs\":").append(r.maxCarApplyLagMs)
-            append(",\"animRestarts\":").append(r.animRestarts)
-            append(",\"dupSeqDropped\":").append(r.dupSeqDropped)
-            append(",\"headingOnlyPoses\":").append(r.headingOnlyPoses)
-            append(",\"guardCorrections\":").append(r.guardCorrections)
-            append(",\"actualClips\":").append(r.actualClips)
-            append(",\"marginViolations\":").append(r.marginViolations)
-            append(",\"emergencyReframes\":").append(r.emergencyReframes)
-            append(",\"maxCorrectionDurationMs\":").append(r.maxCorrectionDurationMs)
-            append(",\"ownerChanges\":").append(r.ownerChanges)
-            append(",\"currentOwner\":").append(q(r.currentOwner))
-            append(",\"ownerGeneration\":").append(r.ownerGeneration)
-            append(",\"reroutesByPhone\":").append(r.reroutesByPhone)
-            append(",\"reroutesByHeadless\":").append(r.reroutesByHeadless)
-            append(",\"reroutesBlocked\":").append(r.reroutesBlocked)
-            append(",\"gpsProfileChanges\":").append(r.gpsProfileChanges)
-            append(",\"lastGpsProfile\":").append(q(r.lastGpsProfile))
-            append(",\"droppedFrames\":").append(r.droppedFrames)
-            append(",\"worstFrameMs\":").append(fmtNum(r.worstFrameMs.toDouble()))
-            append(",\"avgFrameMs\":").append(fmtNum(r.avgFrameMs.toDouble()))
-            append(",\"turnFocusEntries\":").append(r.turnFocusEntries)
-            append(",\"templateFallbackCount\":").append(r.templateFallbackCount)
-            append("}")
-        }
-        append("\n]")
-    }
-
-    internal fun parseJsonArray(raw: String): List<CarSessionRecord> {
-        val objects = SimpleFlatJson.splitObjects(raw)
-        return objects.mapNotNull { obj ->
-            val fields = SimpleFlatJson.parseObject(obj)
-            val sid = fields["sessionId"] ?: return@mapNotNull null
-            CarSessionRecord(
-                sessionId = sid,
-                startTimeMs = fields["startTimeMs"]?.toLongOrNull() ?: 0L,
-                endTimeMs = fields["endTimeMs"]?.toLongOrNull() ?: 0L,
-                durationMs = fields["durationMs"]?.toLongOrNull() ?: 0L,
-                carApiLevel = fields["carApiLevel"]?.toIntOrNull() ?: 0,
-                topScreenClass = fields["topScreenClass"] ?: "—",
-                lastTemplateType = fields["lastTemplateType"] ?: "—",
-                lastTemplateError = fields["lastTemplateError"],
-                surfaceWidthPx = fields["surfaceWidthPx"]?.toIntOrNull() ?: 0,
-                surfaceHeightPx = fields["surfaceHeightPx"]?.toIntOrNull() ?: 0,
-                dpi = fields["dpi"]?.toIntOrNull() ?: 0,
-                pixelRatio = fields["pixelRatio"]?.toFloatOrNull() ?: 0f,
-                usableWidthPx = fields["usableWidthPx"]?.toIntOrNull() ?: 0,
-                usableHeightPx = fields["usableHeightPx"]?.toIntOrNull() ?: 0,
-                stableArea = fields["stableArea"] ?: "none",
-                visibleArea = fields["visibleArea"] ?: "none",
-                viewportFallbackSource = fields["viewportFallbackSource"] ?: "CONSERVATIVE_FALLBACK",
-                selectedCarMapView = fields["selectedCarMapView"] ?: "NORMAL",
-                matchPhoneActive = fields["matchPhoneActive"] == "true",
-                carZoom = fields["carZoom"]?.toDoubleOrNull(),
-                carTilt = fields["carTilt"]?.toDoubleOrNull(),
-                avgDivergenceMeters = fields["avgDivergenceMeters"]?.toDoubleOrNull() ?: 0.0,
-                maxDivergenceMeters = fields["maxDivergenceMeters"]?.toDoubleOrNull() ?: 0.0,
-                avgCarApplyLagMs = fields["avgCarApplyLagMs"]?.toLongOrNull() ?: 0L,
-                maxCarApplyLagMs = fields["maxCarApplyLagMs"]?.toLongOrNull() ?: 0L,
-                animRestarts = fields["animRestarts"]?.toIntOrNull() ?: 0,
-                dupSeqDropped = fields["dupSeqDropped"]?.toIntOrNull() ?: 0,
-                headingOnlyPoses = fields["headingOnlyPoses"]?.toIntOrNull() ?: 0,
-                guardCorrections = fields["guardCorrections"]?.toLongOrNull() ?: 0L,
-                actualClips = fields["actualClips"]?.toLongOrNull() ?: 0L,
-                marginViolations = fields["marginViolations"]?.toLongOrNull() ?: 0L,
-                emergencyReframes = fields["emergencyReframes"]?.toLongOrNull() ?: 0L,
-                maxCorrectionDurationMs = fields["maxCorrectionDurationMs"]?.toLongOrNull() ?: 0L,
-                ownerChanges = fields["ownerChanges"]?.toIntOrNull() ?: 0,
-                currentOwner = fields["currentOwner"] ?: "NONE",
-                ownerGeneration = fields["ownerGeneration"]?.toLongOrNull() ?: 0L,
-                reroutesByPhone = fields["reroutesByPhone"]?.toIntOrNull() ?: 0,
-                reroutesByHeadless = fields["reroutesByHeadless"]?.toIntOrNull() ?: 0,
-                reroutesBlocked = fields["reroutesBlocked"]?.toIntOrNull() ?: 0,
-                gpsProfileChanges = fields["gpsProfileChanges"]?.toIntOrNull() ?: 0,
-                lastGpsProfile = fields["lastGpsProfile"] ?: "—",
-                droppedFrames = fields["droppedFrames"]?.toLongOrNull() ?: 0L,
-                worstFrameMs = fields["worstFrameMs"]?.toFloatOrNull() ?: 0f,
-                avgFrameMs = fields["avgFrameMs"]?.toFloatOrNull() ?: 0f,
-                turnFocusEntries = fields["turnFocusEntries"]?.toIntOrNull() ?: 0,
-                templateFallbackCount = fields["templateFallbackCount"]?.toIntOrNull() ?: 0
-            )
-        }
-    }
-
-    private fun q(s: String): String = SimpleFlatJson.quote(s)
-    private fun fmtNum(v: Double): String = if (v.isFinite()) String.format(Locale.US, "%.3f", v) else "0.0"
+    internal fun serializeJsonArray(list: List<CarSessionRecord>): String = CarSessionJsonCodec.serializeJsonArray(list)
+    internal fun parseJsonArray(raw: String): List<CarSessionRecord> = CarSessionJsonCodec.parseJsonArray(raw)
 }

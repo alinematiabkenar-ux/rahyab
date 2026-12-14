@@ -35,6 +35,7 @@ class CarHomeScreen(
     private var scope: CoroutineScope? = null
     private var settings: UserSettings = UserSettings()
     private var isInPanMode: Boolean = false
+    private var hasRecoverableTrip: Boolean = false
 
     init {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
@@ -46,6 +47,15 @@ class CarHomeScreen(
                     app.preferencesRepository.settingsFlow.collectLatest {
                         settings = it
                         invalidate()
+                    }
+                }
+                s.launch {
+                    app.navigationHub.pendingRecoverableTrip.collectLatest { trip ->
+                        val available = trip != null && !app.navigationHub.navigationState.value.isNavigating
+                        if (available != hasRecoverableTrip) {
+                            hasRecoverableTrip = available
+                            invalidate()
+                        }
                     }
                 }
                 s.launch {
@@ -66,7 +76,7 @@ class CarHomeScreen(
         CarScreenDiagnosticsStore.onTopScreenChanged("CarHomeScreen")
         val str = stringsFor(settings.language)
         return CarRoutePreviewTemplatePolicy.guardTemplateBuild(app, "CarHomeScreen", str.appName, str.carTemplateFallbackError, includeBackHeader = false) {
-            val actionStrip = ActionStrip.Builder()
+            val stripBuilder = ActionStrip.Builder()
                 .addAction(
                     Action.Builder().setIcon(CarMapActionsHelper.icon(carContext, R.drawable.ic_car_search))
                         .setTitle(str.carActionSearch)
@@ -82,9 +92,24 @@ class CarHomeScreen(
                         .setTitle(str.carActionRecent)
                         .setOnClickListener { screenManager.push(CarPlacesListScreen(carContext, app, renderer, showRecents = true)) }.build()
                 )
-                .addAction(CarMapTypeCycler.buildMapTypeAction(carContext, app, settings, scope))
-                .build()
-            val builder = NavigationTemplate.Builder().setActionStrip(actionStrip)
+            if (hasRecoverableTrip) {
+                stripBuilder.addAction(
+                    Action.Builder()
+                        .setTitle(str.carActionResumeTrip)
+                        .setOnClickListener {
+                            val place = app.navigationHub.pendingRecoverableTrip.value
+                                ?.toPlaceSearchResult(app.navigationHub.getValidRouteOrigin())
+                            if (place != null && app.navigationHub.resumePendingRecoveredTrip()) {
+                                CarScreenStackGuard.pushRoutePreviewIfNeeded(
+                                    screenManager, carContext, app, renderer, place
+                                )
+                            }
+                        }.build()
+                )
+            } else {
+                stripBuilder.addAction(CarMapTypeCycler.buildMapTypeAction(carContext, app, settings, scope))
+            }
+            val builder = NavigationTemplate.Builder().setActionStrip(stripBuilder.build())
             if (carContext.carAppApiLevel >= 2) {
                 builder.setMapActionStrip(CarMapActionsHelper.buildMapActionStrip(carContext, renderer))
                     .setPanModeListener { enabled -> isInPanMode = enabled; if (!enabled) renderer.recenter() }

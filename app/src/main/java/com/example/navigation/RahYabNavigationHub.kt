@@ -61,6 +61,8 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
     private var headlessCachedFraCrossings: List<com.example.data.packs.FraCrossingRecord> = emptyList()
     private val headlessHpmsFallbackCache = HpmsSpeedFallbackCache()
     val tripRecoveryStore = ActiveSessionRecoveryStore(app)
+    val tripRecoveryCoordinator = ActiveTripRecoveryCoordinator(tripRecoveryStore)
+    val pendingRecoverableTrip: StateFlow<RecoverableTripSnapshot?> get() = tripRecoveryCoordinator.pendingRecoverableTrip
     val latestSettings: StateFlow<UserSettings> = app.preferencesRepository.settingsFlow
         .stateIn(hubScope, SharingStarted.Eagerly, UserSettings())
     val voiceSettingsBinder = com.example.voice.AppVoiceSettingsBinder(
@@ -109,7 +111,7 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
         app.compassTracker.setCarSessionActive(connected)
         if (connected) {
             headlessAutoNavigator.triggerLocalPackBootstrapAsync()
-            hubScope.launch(Dispatchers.IO) { voiceSettingsBinder.preloadForCarSession() }
+            hubScope.launch(Dispatchers.IO) { voiceSettingsBinder.preloadForCarSession(); evaluateStartupRecovery() }
             app.locationTracker.startTracking()
             if (phoneDelegate == null) {
                 ownerTracker.transitionTo(NavigationOwner.HEADLESS, "car_connected_headless", activateGrace = navigationState.value.isNavigating)
@@ -120,6 +122,22 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
             stopHeadlessLoops(); ownerTracker.transitionTo(NavigationOwner.NONE, "car_disconnected")
         }
     }
+
+    fun evaluateStartupRecovery(nowMs: Long = System.currentTimeMillis()): RecoverableTripSnapshot? =
+        tripRecoveryCoordinator.evaluatePendingRecoveryOnStartup(
+            currentLoc = app.locationTracker.currentFix.value?.let { LatLon(it.lat, it.lon) },
+            installedRoutingPackCodes = runCatching { app.packManager.getInstalledRoutingPackCodes() }.getOrDefault(emptySet()),
+            isCurrentlyNavigating = navigationState.value.isNavigating,
+            nowMs = nowMs
+        )
+
+    fun resumePendingRecoveredTrip(): Boolean {
+        val snap = tripRecoveryCoordinator.consumeForResume() ?: return false
+        calculateRoutesForPlace(snap.toPlaceSearchResult(getValidRouteOrigin()))
+        return true
+    }
+
+    fun dismissPendingRecoveredTrip() = tripRecoveryCoordinator.dismissRecovery()
 
     suspend fun ensureLocalPacksReadyOffline() {
         headlessAutoNavigator.ensureLocalPacksReadyOffline()
@@ -227,14 +245,7 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
             headlessAutoNavigator.refreshRouteHazardsOffline(route) { hazards, fra ->
                 headlessCachedHazards = hazards; headlessCachedFraCrossings = fra
             }
-            val nowWall = System.currentTimeMillis()
-            tripRecoveryStore.saveActiveTrip(
-                RecoverableTripSnapshot(
-                    destinationId = dest.id, destinationName = dest.name, destinationAddress = dest.formattedAddress,
-                    destLat = dest.lat, destLon = dest.lon, travelMode = route.travelMode,
-                    routingPackCode = route.routingPackCode, startedAtMs = nowWall, lastActiveAtMs = nowWall
-                )
-            )
+            tripRecoveryCoordinator.onNavigationStarted(dest, route)
             val etaText = BilingualFormatter.formatDuration(route.durationSeconds, s.language)
             NavigationForegroundService.startOrUpdate(
                 context = app, title = "${dest.name} • $etaText", body = firstManeuver?.instructionEn ?: dest.name
@@ -258,7 +269,7 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
             return
         }
         app.locationTracker.setNavigationMode(false); app.voiceGuidanceManager.setNavigating(false)
-        sessionController.reset(); headlessLaneVoice.reset(); tripRecoveryStore.clearActiveTrip()
+        sessionController.reset(); headlessLaneVoice.reset(); tripRecoveryCoordinator.onNavigationStoppedIntentionally()
         stateStore.clearSession()
         NavigationForegroundService.stop(app)
         hubScope.launch { app.packManager.applyPendingSwapsIfIdle() }
@@ -399,12 +410,13 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
         }
         if (chime) app.voiceGuidanceManager.playOverspeedChime()
         if (enriched.hasArrived && !wasArrived) {
-            tripRecoveryStore.clearActiveTrip()
+            tripRecoveryCoordinator.onNavigationArrived()
             val arrivalType = enriched.route?.maneuvers?.lastOrNull()?.type ?: ManeuverType.ARRIVE
             app.voiceGuidanceManager.speakArrival(arrivalType, enriched.destinationName, s.language)
             headlessArrivalJob?.cancel()
             headlessArrivalJob = hubScope.launch { kotlinx.coroutines.delay(6000L); if (navigationState.value.hasArrived) stopNavigation() }
         } else {
+            tripRecoveryCoordinator.onNavigationProgress()
             val etaStr = BilingualFormatter.formatDuration(enriched.remainingTimeSeconds, s.language)
             val stepBody = enriched.displayedManeuver?.let { m -> m.streetNames.firstOrNull()?.takeIf { it.isNotBlank() } ?: m.instructionEn } ?: enriched.destinationName
             NavigationForegroundService.updateNotification(app, "${enriched.destinationName} • $etaStr", stepBody)

@@ -242,14 +242,15 @@ fun MapLibreMapContainer(
         mapDetails.copy(buildings3d = mapDetails.buildings3d && show3DBuildings)
     }
     val styleReloadTracker = remember { com.example.map.MapStyleReloadTracker() }
-    val styleReloadKey = remember(installedPmtiles, installedImageryPacks, isNightMode, displayMode, useDevOnlineBasemap, packsChangedTick, language) {
+    val effectiveOnlineBasemap = useDevOnlineBasemap && com.example.data.online.ValidatedInternetGate.hasValidatedInternet(context)
+    val styleReloadKey = remember(installedPmtiles, installedImageryPacks, isNightMode, displayMode, effectiveOnlineBasemap, packsChangedTick, language) {
         styleReloadTracker.buildKey(
             effectiveMode = displayMode,
             isNightMode = isNightMode,
             languageCode = language.code,
             installedPmtiles = installedPmtiles,
             installedImageryPacks = installedImageryPacks,
-            useDevOnlineBasemap = useDevOnlineBasemap,
+            useDevOnlineBasemap = effectiveOnlineBasemap,
             extraTick = packsChangedTick
         )
     }
@@ -257,7 +258,7 @@ fun MapLibreMapContainer(
         MapStyleBuilder.buildOfflineStyleJson(
             installedPmtiles = installedPmtiles,
             isNightMode = isNightMode,
-            useDevOnlineBasemap = useDevOnlineBasemap,
+            useDevOnlineBasemap = effectiveOnlineBasemap,
             language = language,
             displayMode = displayMode,
             installedImageryPacks = installedImageryPacks

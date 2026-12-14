@@ -156,6 +156,7 @@ internal fun RahYabViewModel.applyNavigationStepResultImpl(
     // Overspeed & road alerts are gated via MinimalAlertsPolicy & AlertQuietWindowPolicy below.
 
     if (state.hasArrived && !wasArrived) {
+        navigationHub.tripRecoveryCoordinator.onNavigationArrived()
         onNavigationArrivedForParkingImpl(isWalkingMode = !isDriveMode)
         val spoken = if (mode == TravelMode.WALK) {
             triggerWalkingArrivalVibrationImpl()
@@ -184,6 +185,7 @@ internal fun RahYabViewModel.applyNavigationStepResultImpl(
             }
         }
     } else {
+        navigationHub.tripRecoveryCoordinator.onNavigationProgress()
         val mergedWithLaneCue = if (isDriveMode) {
             evaluateLaneChangeCueImpl(effectiveState, speedMps, maneuverToSpeak)
         } else {

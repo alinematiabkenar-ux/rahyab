@@ -120,6 +120,7 @@ internal object ValhallaRequestBuilder {
         }
         val attrs = when (travelMode) {
             TravelMode.DRIVE -> buildList {
+                add("shape")
                 add("edge.speed")
                 add("edge.speed_limit")
                 add("edge.begin_shape_index")
@@ -140,6 +141,7 @@ internal object ValhallaRequestBuilder {
                 }
             }
             TravelMode.WALK, TravelMode.BIKE -> listOf(
+                "shape",
                 "edge.begin_shape_index",
                 "edge.end_shape_index",
                 "edge.max_upward_grade",

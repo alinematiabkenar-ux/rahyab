@@ -89,24 +89,27 @@ object RouteDiagnosticsHistoryStore {
         return loadFromFile(storageFile(context.applicationContext.filesDir))
     }
 
-    fun loadFromFile(file: File): List<PersistedRouteDiagnosticsRecord> = synchronized(lock) {
-        loadedFromDisk = true
-        if (!file.isFile) {
-            _routes.value = emptyList()
-            return emptyList()
+    fun loadFromFile(file: File): List<PersistedRouteDiagnosticsRecord> {
+        val raw = CarSessionPersistenceWriter.readSafelySync(file)
+        val parsed = if (raw.isNullOrBlank()) emptyList() else runCatching { parseJsonArray(raw) }.getOrDefault(emptyList())
+        return synchronized(lock) {
+            loadedFromDisk = true
+            val merged = (_routes.value + parsed)
+                .distinctBy { it.timestampMs to it.routingTimeMs }
+                .sortedByDescending { it.timestampMs }
+                .take(MAX_ROUTES)
+            _routes.value = merged
+            merged
         }
-        val parsed = runCatching { parseJsonArray(file.readText(Charsets.UTF_8)) }.getOrDefault(emptyList())
-        val trimmed = parsed.sortedByDescending { it.timestampMs }.take(MAX_ROUTES)
-        _routes.value = trimmed
-        trimmed
     }
 
     fun record(context: Context, diag: LastRouteDiagnostics) {
-        ensureLoaded(context)
-        recordToFile(storageFile(context.applicationContext.filesDir), diag)
+        val file = storageFile(context.applicationContext.filesDir)
+        if (!loadedFromDisk) loadFromFile(file)
+        recordToFile(file, diag)
     }
 
-    fun recordToFile(file: File, diag: LastRouteDiagnostics): PersistedRouteDiagnosticsRecord = synchronized(lock) {
+    fun recordToFile(file: File, diag: LastRouteDiagnostics): PersistedRouteDiagnosticsRecord {
         val cleanWarn = diag.sanityWarning?.let { AutomotiveDiagnosticsReport.sanitizeLine(it) }
         val rec = PersistedRouteDiagnosticsRecord(
             timestampMs = diag.timestampMs,
@@ -125,27 +128,18 @@ object RouteDiagnosticsHistoryStore {
             traceAttributesEnriched = diag.traceAttributesEnriched,
             sanityWarning = cleanWarn
         )
-        val updated = (listOf(rec) + _routes.value).sortedByDescending { it.timestampMs }.take(MAX_ROUTES)
-        _routes.value = updated
-        writeAtomically(file, serializeJsonArray(updated))
-        rec
+        val updated = synchronized(lock) {
+            val next = (listOf(rec) + _routes.value).sortedByDescending { it.timestampMs }.take(MAX_ROUTES)
+            _routes.value = next
+            next
+        }
+        CarSessionPersistenceWriter.writeAtomicallySync(file, serializeJsonArray(updated))
+        return rec
     }
 
     fun clearForTest() = synchronized(lock) {
         loadedFromDisk = false
         _routes.value = emptyList()
-    }
-
-    private fun writeAtomically(file: File, content: String) {
-        runCatching {
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, "${file.name}.tmp")
-            tmp.writeText(content, Charsets.UTF_8)
-            if (!tmp.renameTo(file)) {
-                file.writeText(content, Charsets.UTF_8)
-                tmp.delete()
-            }
-        }
     }
 
     internal fun serializeJsonArray(list: List<PersistedRouteDiagnosticsRecord>): String = buildString {

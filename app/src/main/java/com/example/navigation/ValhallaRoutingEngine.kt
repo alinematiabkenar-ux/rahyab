@@ -10,7 +10,10 @@ import com.example.i18n.stringsFor
 import com.example.util.CrashLogManager
 import com.valhalla.valhalla.Valhalla
 import com.valhalla.valhalla.config.ValhallaConfigFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,6 +25,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 data class LastRouteDiagnostics(
     val maneuverCount: Int,
@@ -38,7 +42,9 @@ data class LastRouteDiagnostics(
     val laneSource: String = "NONE",
     val exitInfoSource: String = "NONE",
     val traceMethod: String = "none",
-    val traceFailureCount: Int = 0
+    val traceFailureCount: Int = 0,
+    val traceStatus: String = if (traceAttributesEnriched) TraceEnrichmentStatus.ENRICHED_OK.name else TraceEnrichmentStatus.FAILED.name,
+    val traceFailureReason: String? = null
 )
 
 /** Offline turn-by-turn routing engine backed by native `valhalla-mobile` (`Valhalla`). */
@@ -50,6 +56,7 @@ class ValhallaRoutingEngine(
     private val hazardQueryForRoutes: ((List<OfflineRoute>) -> List<com.example.data.search.RoadHazardPoint>)? = null
 ) {
     private val mutex = Mutex()
+    private val routeRequestGeneration = AtomicLong(0L)
     private val enginePool = ValhallaEnginePool<Valhalla>(ValhallaEnginePool.DEFAULT_MAX_OPEN) { it.close() }
     private val _lastRouteDiagnostics = MutableStateFlow<LastRouteDiagnostics?>(
         com.example.diagnostics.RouteDiagnosticsHistoryStore.ensureLoaded(context).firstOrNull()?.toLastRouteDiagnostics()
@@ -82,6 +89,7 @@ class ValhallaRoutingEngine(
         preferredPackCode: String? = null,
         language: AppLanguage = AppLanguage.ENGLISH
     ): Result<List<OfflineRoute>> = withContext(Dispatchers.IO) {
+        val requestGen = routeRequestGeneration.incrementAndGet()
         val startNanos = System.nanoTime()
         val fastestRequestJson = ValhallaResponseParser.buildRouteRequestJson(
             origin = origin,
@@ -162,15 +170,17 @@ class ValhallaRoutingEngine(
                             enrichRoute = { r -> enrichRouteOfflineWithOutcome(engine, r, options.travelMode).route },
                             queryHazardsForRoutes = hazardQueryForRoutes
                         )
+                        currentCoroutineContext().ensureActive()
                         val elapsedMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(1L)
                         val sanityWarning = evaluateAndLogDriveSanity(origin, destination, scored.first(), selectedCode, packVersion)
                         val primaryOutcome = outcomes.firstOrNull { it.route.id == scored.first().id } ?: outcomes.first()
-                        recordRouteDiagnostics(
-                            scored.first(), elapsedMs, primaryOutcome.method != TraceMatchMethod.NONE, selectedCode,
-                            sanityWarning, primaryOutcome.method.code, primaryOutcome.failureCount
-                        )
+                        if (requestGen == routeRequestGeneration.get()) {
+                            recordRouteDiagnostics(scored.first(), elapsedMs, primaryOutcome, selectedCode, sanityWarning)
+                        }
                         Result.success(scored)
                     }
+                } catch (ce: CancellationException) {
+                    throw ce
                 } catch (ule: UnsatisfiedLinkError) {
                     CrashLogManager.logError(context, "Valhalla", "Native Valhalla library load failed", ule)
                     Result.failure(IllegalStateException("Native Valhalla routing library failed to load on this device architecture (${ule.message.orEmpty()})."))
@@ -200,13 +210,16 @@ class ValhallaRoutingEngine(
                 }
                 val enriched = outcomes.map { it.route }
                 val primaryOutcome = outcomes.first()
+                currentCoroutineContext().ensureActive()
                 val elapsedMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(1L)
-                recordRouteDiagnostics(
-                    enriched.first(), elapsedMs, primaryOutcome.method != TraceMatchMethod.NONE, "online",
-                    null, primaryOutcome.method.code, primaryOutcome.failureCount
-                )
+                if (requestGen == routeRequestGeneration.get()) {
+                    recordRouteDiagnostics(enriched.first(), elapsedMs, primaryOutcome, "online", null)
+                }
                 enriched
-            }.onFailure { err -> CrashLogManager.logError(context, "ValhallaOnline", "Online dev route failed", err) }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                CrashLogManager.logError(context, "ValhallaOnline", "Online dev route failed", err)
+            }
         }
 
         Result.failure(IllegalStateException("Offline routing tiles are not installed for this area. Download or import a state pack in Download Maps."))
@@ -296,11 +309,9 @@ class ValhallaRoutingEngine(
     private fun recordRouteDiagnostics(
         primaryRoute: OfflineRoute,
         routingTimeMs: Long,
-        traceEnriched: Boolean,
+        outcome: TraceEnrichmentOutcome,
         routingPackCode: String?,
-        sanityWarning: String? = null,
-        traceMethod: String = if (traceEnriched) TraceMatchMethod.EDGE_WALK.code else TraceMatchMethod.NONE.code,
-        traceFailureCount: Int = 0
+        sanityWarning: String? = null
     ) {
         val src = ValhallaTraceFallbackHelper.summarizeRouteSources(primaryRoute, routingPackCode)
         val diag = LastRouteDiagnostics(
@@ -309,15 +320,17 @@ class ValhallaRoutingEngine(
             shapePointsWithSpeedLimitCount = primaryRoute.speedLimitsByShapeIndex.size,
             totalShapePoints = primaryRoute.shape.size,
             routingTimeMs = routingTimeMs,
-            traceAttributesEnriched = traceEnriched,
+            traceAttributesEnriched = outcome.status == TraceEnrichmentStatus.ENRICHED_OK,
             routingPackCode = routingPackCode,
             sanityWarning = sanityWarning,
             routeSource = src.routeSource,
             speedLimitSource = src.speedLimitSource,
             laneSource = src.laneSource,
             exitInfoSource = src.exitInfoSource,
-            traceMethod = traceMethod,
-            traceFailureCount = traceFailureCount
+            traceMethod = outcome.method.code,
+            traceFailureCount = outcome.failureCount,
+            traceStatus = outcome.status.name,
+            traceFailureReason = outcome.failureReason
         )
         _lastRouteDiagnostics.value = diag
         com.example.diagnostics.RouteDiagnosticsHistoryStore.record(context, diag)

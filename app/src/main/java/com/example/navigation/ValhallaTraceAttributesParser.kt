@@ -8,10 +8,92 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Parses Valhalla `trace_attributes` payloads and enriches [OfflineRoute] instances with real OSM
- * speed limits, edge lane counts (DRIVE only), and elevation steep-grade warnings (X5: DRIVE/BIKE/WALK).
+ * Parses and validates Valhalla `trace_attributes` payloads and enriches [OfflineRoute] instances
+ * with real OSM speed limits, edge lane counts (DRIVE only), and elevation steep-grade warnings.
  */
 internal object ValhallaTraceAttributesParser {
+
+    sealed class ParsedTracePayload {
+        object EmptyResponse : ParsedTracePayload()
+        data class MalformedJson(val reason: String) : ParsedTracePayload()
+        data class ValhallaError(
+            val reason: String,
+            val isUnsupportedExtendedAttribute: Boolean
+        ) : ParsedTracePayload()
+
+        data class ValidEdges(
+            val edges: List<TraceGeometryAligner.ParsedTraceEdge>,
+            val matchedPolyline6: String?,
+            val maxEndShapeIndex: Int
+        ) : ParsedTracePayload()
+    }
+
+    fun parseStructuredTraceResponse(traceJson: String): ParsedTracePayload {
+        if (traceJson.isBlank()) return ParsedTracePayload.EmptyResponse
+        val root = runCatching { JSONObject(traceJson) }.getOrElse { err ->
+            if (traceJson.contains("Failed to parse", ignoreCase = true)) {
+                return ParsedTracePayload.ValhallaError(
+                    reason = traceJson.take(220),
+                    isUnsupportedExtendedAttribute = looksLikeExtendedAttributeError(traceJson)
+                )
+            }
+            return ParsedTracePayload.MalformedJson(err.message ?: "Invalid JSON")
+        }
+        if (root.has("error_code") || root.has("error")) {
+            val errMsg = buildString {
+                if (root.has("error_code")) append("code=").append(root.opt("error_code")).append(' ')
+                append(root.optString("error", root.optString("status", "Valhalla error")))
+            }.trim().take(220)
+            return ParsedTracePayload.ValhallaError(
+                reason = errMsg,
+                isUnsupportedExtendedAttribute = looksLikeExtendedAttributeError(errMsg)
+            )
+        }
+        val edgesArr = root.optJSONArray("edges")
+            ?: return ParsedTracePayload.MalformedJson("Missing edges array in trace_attributes response")
+        if (edgesArr.length() == 0) {
+            return ParsedTracePayload.MalformedJson("Empty edges array in trace_attributes response")
+        }
+
+        val parsed = ArrayList<TraceGeometryAligner.ParsedTraceEdge>(edgesArr.length())
+        var maxEnd = -1
+        var invalidCount = 0
+
+        for (i in 0 until edgesArr.length()) {
+            val edge = edgesArr.optJSONObject(i)
+            if (edge == null) {
+                invalidCount++
+                continue
+            }
+            if (!edge.has("begin_shape_index") || !edge.has("end_shape_index") ||
+                edge.isNull("begin_shape_index") || edge.isNull("end_shape_index")
+            ) {
+                invalidCount++
+                continue
+            }
+            val beginRaw = edge.optInt("begin_shape_index", -1)
+            val endRaw = edge.optInt("end_shape_index", -1)
+            if (beginRaw < 0 || endRaw < beginRaw) {
+                invalidCount++
+                continue
+            }
+            if (endRaw > maxEnd) maxEnd = endRaw
+            parsed.add(parseEdgeObject(edge, beginRaw, endRaw))
+        }
+
+        if (parsed.isEmpty() || invalidCount > 0) {
+            return ParsedTracePayload.MalformedJson(
+                "Malformed edge shape indices (valid=${parsed.size}, invalid=$invalidCount)"
+            )
+        }
+
+        val matchedShape = root.optString("shape", "").trim().takeIf { it.isNotEmpty() }
+        return ParsedTracePayload.ValidEdges(
+            edges = parsed,
+            matchedPolyline6 = matchedShape,
+            maxEndShapeIndex = maxEnd
+        )
+    }
 
     fun parseTraceAttributes(
         traceJson: String,
@@ -24,166 +106,100 @@ internal object ValhallaTraceAttributesParser {
         if (root.has("error_code") || root.has("error")) {
             return ValhallaResponseParser.TraceAttributesData(emptyMap(), emptyMap(), emptyList())
         }
-        val edges = root.optJSONArray("edges")
+        val edgesArr = root.optJSONArray("edges")
             ?: return ValhallaResponseParser.TraceAttributesData(emptyMap(), emptyMap(), emptyList())
-        val speedLimits = mutableMapOf<Int, Int>()
-        val laneCounts = mutableMapOf<Int, Int>()
-        val wayIds = mutableMapOf<Int, Long>()
-        val oneWayMap = mutableMapOf<Int, Boolean>()
-        val rampStarts = mutableSetOf<Int>()
-        val roadClasses = mutableMapOf<Int, String>()
-        val edgeSpeedsMps = mutableMapOf<Int, Double>()
-        val unpavedMap = mutableMapOf<Int, Boolean>()
-        val surfaceMap = mutableMapOf<Int, String>()
-        val signalNodes = mutableSetOf<Int>()
-        val junctionNodes = mutableSetOf<Int>()
-        val edgeUses = mutableMapOf<Int, String>()
-        val gradeSpans = mutableListOf<EdgeGradeSpan>()
         val lastIdx = shapeSize - 1
-
-        for (i in 0 until edges.length()) {
-            val edge = edges.optJSONObject(i) ?: continue
+        val parsedEdges = ArrayList<TraceGeometryAligner.ParsedTraceEdge>(edgesArr.length())
+        for (i in 0 until edgesArr.length()) {
+            val edge = edgesArr.optJSONObject(i) ?: continue
             val beginRaw = edge.optInt("begin_shape_index", -1)
             val endRaw = edge.optInt("end_shape_index", -1)
             if (beginRaw < 0 || endRaw < beginRaw) continue
             val beginIdx = beginRaw.coerceIn(0, lastIdx)
             val endIdx = endRaw.coerceIn(beginIdx, lastIdx)
+            parsedEdges.add(parseEdgeObject(edge, beginIdx, endIdx))
+        }
+        val identityGroups = List(shapeSize) { intArrayOf(it) }
+        return TraceGeometryAligner.buildAlignedTraceData(parsedEdges, identityGroups, shapeSize)
+    }
 
-            val ownedEndIdx = when {
-                beginIdx == endIdx -> endIdx
-                endIdx == lastIdx -> endIdx
-                else -> endIdx - 1
-            }
+    private fun parseEdgeObject(
+        edge: JSONObject,
+        beginIdx: Int,
+        endIdx: Int
+    ): TraceGeometryAligner.ParsedTraceEdge {
+        val speedKph = if (edge.has("speed_limit") && !edge.isNull("speed_limit")) {
+            edge.optDouble("speed_limit", 0.0)
+        } else 0.0
+        val speedMph = if (speedKph > 0.0 && speedKph < 250.0) {
+            (speedKph * 0.621371).roundToInt().coerceIn(5, 85)
+        } else null
 
-            // Valhalla returns edge.speed_limit in km/h (0 or omitted or 255 = unlimited/unknown)
-            val speedKph = if (edge.has("speed_limit") && !edge.isNull("speed_limit")) {
-                edge.optDouble("speed_limit", 0.0)
-            } else {
-                0.0
-            }
-            if (speedKph > 0.0 && speedKph < 250.0) {
-                val speedMph = (speedKph * 0.621371).roundToInt().coerceIn(5, 85)
-                for (idx in beginIdx..ownedEndIdx) {
-                    speedLimits[idx] = speedMph
-                }
-            }
-            val expectedKph = optFiniteDouble(edge, "speed")
-            if (expectedKph != null && expectedKph > 1.0 && expectedKph < 250.0) {
-                val mps = expectedKph / 3.6
-                for (idx in beginIdx..ownedEndIdx) {
-                    edgeSpeedsMps[idx] = mps
-                }
-            }
+        val expectedKph = optFiniteDouble(edge, "speed")
+        val edgeSpeedMps = if (expectedKph != null && expectedKph > 1.0 && expectedKph < 250.0) {
+            expectedKph / 3.6
+        } else null
 
-            val laneCount = if (edge.has("lane_count") && !edge.isNull("lane_count")) {
-                edge.optInt("lane_count", 0)
-            } else {
-                0
-            }
-            if (laneCount > 0) {
-                for (idx in beginIdx..ownedEndIdx) {
-                    laneCounts[idx] = laneCount
-                }
-            }
+        val laneCount = if (edge.has("lane_count") && !edge.isNull("lane_count")) {
+            edge.optInt("lane_count", 0).takeIf { it > 0 }
+        } else null
 
-            val wayId = if (edge.has("way_id") && !edge.isNull("way_id")) {
-                edge.optLong("way_id", 0L)
-            } else {
-                0L
-            }
-            if (wayId > 0L) {
-                for (idx in beginIdx..ownedEndIdx) {
-                    wayIds[idx] = wayId
-                }
-            }
+        val wayId = if (edge.has("way_id") && !edge.isNull("way_id")) {
+            edge.optLong("way_id", 0L).takeIf { it > 0L }
+        } else null
 
-            val traversability = edge.optString("traversability", "").trim().lowercase()
-            val isOneWayEdge = when (traversability) {
-                "forward", "backward" -> true
-                "both" -> false
-                else -> null
-            }
-            if (isOneWayEdge != null) {
-                for (idx in beginIdx..ownedEndIdx) {
-                    oneWayMap[idx] = isOneWayEdge
-                }
-            }
-
-            val edgeUse = edge.optString("use", "").trim().lowercase()
-            if (edgeUse.isNotEmpty()) {
-                for (idx in beginIdx..ownedEndIdx) {
-                    edgeUses[idx] = edgeUse
-                }
-            }
-            if (edgeUse == "ramp" || edgeUse == "turn_channel") {
-                rampStarts.add(beginIdx)
-            }
-
-            val roadClass = edge.optString("road_class", "").trim().lowercase()
-            if (roadClass.isNotEmpty()) {
-                for (idx in beginIdx..ownedEndIdx) {
-                    roadClasses[idx] = roadClass
-                }
-            }
-
-            val surface = edge.optString("surface", "").trim().lowercase()
-            if (surface.isNotEmpty()) {
-                for (idx in beginIdx..ownedEndIdx) {
-                    surfaceMap[idx] = surface
-                }
-            }
-            val explicitUnpaved = if (edge.has("unpaved") && !edge.isNull("unpaved")) {
-                edge.optBoolean("unpaved", false)
-            } else null
-            val inferredUnpaved = explicitUnpaved ?: isUnpavedSurface(surface)
-            if (inferredUnpaved != null) {
-                for (idx in beginIdx..ownedEndIdx) {
-                    unpavedMap[idx] = inferredUnpaved
-                }
-            }
-
-            edge.optJSONObject("end_node")?.let { endNode ->
-                if (endNode.optBoolean("traffic_signal", false)) {
-                    signalNodes.add(endIdx)
-                }
-                val intersecting = endNode.optJSONArray("intersecting_edges")
-                if (intersecting != null && intersecting.length() > 0) {
-                    junctionNodes.add(endIdx)
-                }
-            }
-
-            // X5: Optional elevation grades (absent on old packs without elevation tiles)
-            val maxUp = optFiniteDouble(edge, "max_upward_grade")
-            val maxDown = optFiniteDouble(edge, "max_downward_grade")
-            val weighted = optFiniteDouble(edge, "weighted_grade")
-            if (endIdx > beginIdx && (maxUp != null || maxDown != null || weighted != null)) {
-                gradeSpans.add(
-                    EdgeGradeSpan(
-                        beginShapeIndex = beginIdx,
-                        endShapeIndex = endIdx,
-                        maxUpwardGrade = maxUp,
-                        maxDownwardGrade = maxDown,
-                        weightedGrade = weighted
-                    )
-                )
-            }
+        val traversability = edge.optString("traversability", "").trim().lowercase()
+        val isOneWay = when (traversability) {
+            "forward", "backward" -> true
+            "both" -> false
+            else -> null
         }
 
-        return ValhallaResponseParser.TraceAttributesData(
-            speedLimitsByShapeIndex = speedLimits,
-            laneCountsByShapeIndex = laneCounts,
-            gradeSpans = gradeSpans,
-            oneWayByShapeIndex = oneWayMap,
-            wayIdsByShapeIndex = wayIds,
-            rampStartShapeIndices = rampStarts,
-            roadClassByShapeIndex = roadClasses,
-            edgeSpeedMpsByShapeIndex = edgeSpeedsMps,
-            unpavedByShapeIndex = unpavedMap,
-            surfaceByShapeIndex = surfaceMap,
-            trafficSignalShapeIndices = signalNodes,
-            junctionShapeIndices = junctionNodes,
-            edgeUseByShapeIndex = edgeUses
+        val edgeUse = edge.optString("use", "").trim().lowercase().takeIf { it.isNotEmpty() }
+        val isRampStart = edgeUse == "ramp" || edgeUse == "turn_channel"
+        val roadClass = edge.optString("road_class", "").trim().lowercase().takeIf { it.isNotEmpty() }
+        val surface = edge.optString("surface", "").trim().lowercase().takeIf { it.isNotEmpty() }
+        val explicitUnpaved = if (edge.has("unpaved") && !edge.isNull("unpaved")) {
+            edge.optBoolean("unpaved", false)
+        } else null
+        val inferredUnpaved = explicitUnpaved ?: isUnpavedSurface(surface.orEmpty())
+
+        val endNode = edge.optJSONObject("end_node")
+        val hasSignal = endNode?.optBoolean("traffic_signal", false) == true
+        val intersecting = endNode?.optJSONArray("intersecting_edges")
+        val hasJunction = intersecting != null && intersecting.length() > 0
+
+        return TraceGeometryAligner.ParsedTraceEdge(
+            beginShapeIndex = beginIdx,
+            endShapeIndex = endIdx,
+            speedLimitMph = speedMph,
+            edgeSpeedMps = edgeSpeedMps,
+            laneCount = laneCount,
+            wayId = wayId,
+            isOneWay = isOneWay,
+            edgeUse = edgeUse,
+            isRampStart = isRampStart,
+            roadClass = roadClass,
+            surface = surface,
+            isUnpaved = inferredUnpaved,
+            hasTrafficSignalAtEnd = hasSignal,
+            hasJunctionAtEnd = hasJunction,
+            maxUpwardGrade = optFiniteDouble(edge, "max_upward_grade"),
+            maxDownwardGrade = optFiniteDouble(edge, "max_downward_grade"),
+            weightedGrade = optFiniteDouble(edge, "weighted_grade")
         )
+    }
+
+    private fun looksLikeExtendedAttributeError(msg: String): Boolean {
+        val lower = msg.lowercase()
+        return lower.contains("edge.surface") ||
+            lower.contains("edge.unpaved") ||
+            lower.contains("node.traffic_signal") ||
+            lower.contains("node.intersecting_edges") ||
+            lower.contains("invalid filter") ||
+            lower.contains("unknown attribute") ||
+            lower.contains("unsupported attribute") ||
+            lower.contains("filter attribute")
     }
 
     private fun isUnpavedSurface(surface: String): Boolean? = when (surface) {
@@ -203,8 +219,16 @@ internal object ValhallaTraceAttributesParser {
         if (route.shape.isEmpty() || traceJson.isBlank()) return route
         val traceData = runCatching { parseTraceAttributes(traceJson, route.shape.size) }.getOrNull()
             ?: return route
+        return applyTraceDataToRoute(route, traceData).first
+    }
 
-        // X5: Steep grade alerts apply to DRIVE and BIKE (silently empty when old packs lack grades)
+    /**
+     * Applies pre-aligned [traceData] onto [route], returning `(updatedRoute, hadApplicableAttributes)`.
+     */
+    fun applyTraceDataToRoute(
+        route: OfflineRoute,
+        traceData: ValhallaResponseParser.TraceAttributesData
+    ): Pair<OfflineRoute, Boolean> {
         val existingGradeIds = route.roadAlerts
             .filter { it.kind == RoadAlertKind.STEEP_GRADE }
             .map { it.id }
@@ -215,63 +239,65 @@ internal object ValhallaTraceAttributesParser {
 
         // M2: For WALK and BIKE, never attach speed limits or speed-drop alerts
         if (route.travelMode != TravelMode.DRIVE) {
-            return if (steepGradeAlerts.isEmpty()) route else route.copy(
-                roadAlerts = route.roadAlerts + steepGradeAlerts
-            )
+            return if (steepGradeAlerts.isEmpty()) {
+                route to false
+            } else {
+                route.copy(roadAlerts = route.roadAlerts + steepGradeAlerts) to true
+            }
         }
 
-        if (traceData.speedLimitsByShapeIndex.isEmpty() &&
-            traceData.laneCountsByShapeIndex.isEmpty() &&
-            traceData.wayIdsByShapeIndex.isEmpty() &&
-            traceData.oneWayByShapeIndex.isEmpty() &&
-            traceData.rampStartShapeIndices.isEmpty() &&
-            traceData.roadClassByShapeIndex.isEmpty() &&
-            traceData.edgeSpeedMpsByShapeIndex.isEmpty() &&
-            traceData.unpavedByShapeIndex.isEmpty() &&
-            traceData.surfaceByShapeIndex.isEmpty() &&
-            traceData.trafficSignalShapeIndices.isEmpty() &&
-            traceData.junctionShapeIndices.isEmpty() &&
-            traceData.edgeUseByShapeIndex.isEmpty() &&
-            steepGradeAlerts.isEmpty()
-        ) {
-            return route
-        }
+        val hasAnyDriveAttr = traceData.speedLimitsByShapeIndex.isNotEmpty() ||
+            traceData.laneCountsByShapeIndex.isNotEmpty() ||
+            traceData.wayIdsByShapeIndex.isNotEmpty() ||
+            traceData.oneWayByShapeIndex.isNotEmpty() ||
+            traceData.rampStartShapeIndices.isNotEmpty() ||
+            traceData.roadClassByShapeIndex.isNotEmpty() ||
+            traceData.edgeSpeedMpsByShapeIndex.isNotEmpty() ||
+            traceData.unpavedByShapeIndex.isNotEmpty() ||
+            traceData.surfaceByShapeIndex.isNotEmpty() ||
+            traceData.trafficSignalShapeIndices.isNotEmpty() ||
+            traceData.junctionShapeIndices.isNotEmpty() ||
+            traceData.edgeUseByShapeIndex.isNotEmpty() ||
+            steepGradeAlerts.isNotEmpty()
+
+        if (!hasAnyDriveAttr) return route to false
 
         val mergedSpeedLimits = LinkedHashMap<Int, Int>(
             route.speedLimitsByShapeIndex.size + traceData.speedLimitsByShapeIndex.size
-        )
-        mergedSpeedLimits.putAll(route.speedLimitsByShapeIndex)
-        mergedSpeedLimits.putAll(traceData.speedLimitsByShapeIndex)
-
+        ).apply {
+            putAll(route.speedLimitsByShapeIndex)
+            putAll(traceData.speedLimitsByShapeIndex)
+        }
         val mergedOneWay = LinkedHashMap<Int, Boolean>(
             route.oneWayByShapeIndex.size + traceData.oneWayByShapeIndex.size
-        )
-        mergedOneWay.putAll(route.oneWayByShapeIndex)
-        mergedOneWay.putAll(traceData.oneWayByShapeIndex)
-
+        ).apply {
+            putAll(route.oneWayByShapeIndex)
+            putAll(traceData.oneWayByShapeIndex)
+        }
         val mergedEdgeLaneCounts = LinkedHashMap<Int, Int>(
             route.edgeLaneCountsByShapeIndex.size + traceData.laneCountsByShapeIndex.size
-        )
-        mergedEdgeLaneCounts.putAll(route.edgeLaneCountsByShapeIndex)
-        mergedEdgeLaneCounts.putAll(traceData.laneCountsByShapeIndex)
-
+        ).apply {
+            putAll(route.edgeLaneCountsByShapeIndex)
+            putAll(traceData.laneCountsByShapeIndex)
+        }
         val mergedEdgeWayIds = LinkedHashMap<Int, Long>(
             route.edgeWayIdsByShapeIndex.size + traceData.wayIdsByShapeIndex.size
-        )
-        mergedEdgeWayIds.putAll(route.edgeWayIdsByShapeIndex)
-        mergedEdgeWayIds.putAll(traceData.wayIdsByShapeIndex)
-
+        ).apply {
+            putAll(route.edgeWayIdsByShapeIndex)
+            putAll(traceData.wayIdsByShapeIndex)
+        }
         val mergedRoadClasses = LinkedHashMap<Int, String>(
             route.roadClassByShapeIndex.size + traceData.roadClassByShapeIndex.size
-        )
-        mergedRoadClasses.putAll(route.roadClassByShapeIndex)
-        mergedRoadClasses.putAll(traceData.roadClassByShapeIndex)
-
+        ).apply {
+            putAll(route.roadClassByShapeIndex)
+            putAll(traceData.roadClassByShapeIndex)
+        }
         val mergedEdgeSpeeds = LinkedHashMap<Int, Double>(
             route.edgeSpeedMpsByShapeIndex.size + traceData.edgeSpeedMpsByShapeIndex.size
-        )
-        mergedEdgeSpeeds.putAll(route.edgeSpeedMpsByShapeIndex)
-        mergedEdgeSpeeds.putAll(traceData.edgeSpeedMpsByShapeIndex)
+        ).apply {
+            putAll(route.edgeSpeedMpsByShapeIndex)
+            putAll(traceData.edgeSpeedMpsByShapeIndex)
+        }
 
         val updatedManeuvers = route.maneuvers.map { maneuver ->
             val edgeSpeedMph = mergedSpeedLimits[maneuver.beginShapeIndex]
@@ -332,7 +358,7 @@ internal object ValhallaTraceAttributesParser {
 
         val routeHasVerifiedGeometry = route.hasRoadLaneGeometry || updatedManeuvers.any { it.hasRoadLaneGeometry }
 
-        return route.copy(
+        val updated = route.copy(
             maneuvers = updatedManeuvers,
             speedLimitsByShapeIndex = mergedSpeedLimits,
             oneWayByShapeIndex = mergedOneWay,
@@ -348,13 +374,9 @@ internal object ValhallaTraceAttributesParser {
             roadAlerts = if (extraAlerts.isEmpty()) route.roadAlerts else route.roadAlerts + extraAlerts,
             hasRoadLaneGeometry = routeHasVerifiedGeometry
         )
+        return updated to true
     }
 
-    /**
-     * Verifies whether trace_attributes supplies enough road-carriageway geometry on the
-     * maneuver approach (known one-way/two-way traversability + consistent edge lane count
-     * + at least 10 m of approach shape) to safely draw on-road lane strips.
-     */
     private fun hasVerifiedApproachLaneGeometry(
         shape: List<LatLon>,
         maneuver: RouteManeuver,
