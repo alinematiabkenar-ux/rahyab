@@ -77,6 +77,7 @@ object DiagnosticsCarLastSessionHelper {
         } else {
             appendLine(strings.diagCarNotConnected)
         }
+        appendLine("${strings.diagCarLiveResourcesLabel}: ${com.example.car.CarSessionLifecycleGuard.resourceSummary()}")
     }.trimEnd()
 
     fun formatCarViewWithFallback(

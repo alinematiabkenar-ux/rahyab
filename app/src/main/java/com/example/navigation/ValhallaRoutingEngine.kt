@@ -44,7 +44,9 @@ data class LastRouteDiagnostics(
     val traceMethod: String = "none",
     val traceFailureCount: Int = 0,
     val traceStatus: String = if (traceAttributesEnriched) TraceEnrichmentStatus.ENRICHED_OK.name else TraceEnrichmentStatus.FAILED.name,
-    val traceFailureReason: String? = null
+    val traceFailureReason: String? = null,
+    val traceChunkCount: Int = 1,
+    val traceChunkSummary: String? = null
 )
 
 /** Offline turn-by-turn routing engine backed by native `valhalla-mobile` (`Valhalla`). */
@@ -232,9 +234,7 @@ class ValhallaRoutingEngine(
         travelMode: TravelMode = TravelMode.DRIVE
     ): TraceEnrichmentOutcome {
         if (route.shape.size < 2) return TraceEnrichmentOutcome(route, TraceMatchMethod.NONE, 0)
-        val outcome = ValhallaTraceFallbackHelper.executeWithFallback(route, travelMode) { reqJson ->
-            engine.traceAttributesRaw(reqJson)
-        }
+        val outcome = ValhallaLongRouteTraceChunker.executeChunkedOrSingle(route, travelMode) { reqJson -> engine.traceAttributesRaw(reqJson) }
         if (outcome.method == TraceMatchMethod.NONE && outcome.lastError != null) {
             CrashLogManager.logError(context, "ValhallaTrace", "Offline trace_attributes failed (edge_walk+map_snap)", outcome.lastError)
         }
@@ -257,7 +257,7 @@ class ValhallaRoutingEngine(
     ): TraceEnrichmentOutcome {
         if (route.shape.size < 2) return TraceEnrichmentOutcome(route, TraceMatchMethod.NONE, 0)
         val mediaType = "application/json; charset=utf-8".toMediaType()
-        val outcome = ValhallaTraceFallbackHelper.executeWithFallback(route, travelMode) { reqJson ->
+        val outcome = ValhallaLongRouteTraceChunker.executeChunkedOrSingle(route, travelMode) { reqJson ->
             val req = Request.Builder().url(DEV_PUBLIC_VALHALLA_TRACE_URL)
                 .header("User-Agent", OnlineHttpConfig.userAgent())
                 .post(reqJson.toRequestBody(mediaType)).build()
@@ -328,10 +328,9 @@ class ValhallaRoutingEngine(
             speedLimitSource = src.speedLimitSource,
             laneSource = src.laneSource,
             exitInfoSource = src.exitInfoSource,
-            traceMethod = outcome.method.code,
-            traceFailureCount = outcome.failureCount,
-            traceStatus = outcome.status.name,
-            traceFailureReason = outcome.failureReason
+            traceMethod = outcome.method.code, traceFailureCount = outcome.failureCount,
+            traceStatus = outcome.status.name, traceFailureReason = outcome.failureReason,
+            traceChunkCount = outcome.chunkCount, traceChunkSummary = outcome.chunkSummary
         )
         _lastRouteDiagnostics.value = diag
         com.example.diagnostics.RouteDiagnosticsHistoryStore.record(context, diag)
@@ -370,29 +369,16 @@ class ValhallaRoutingEngine(
     }
 
     private fun openIsolatedValhallaForState(stateCode: String): Valhalla? {
-        val code = stateCode.lowercase()
-        val tarFile = packManager.valhallaTarFile(code)
+        val code = stateCode.lowercase(); val tarFile = packManager.valhallaTarFile(code)
         if (tarFile.exists() && tarFile.length() > 512L) {
-            val tarOpen = runCatching {
-                val config = ValhallaConfigFactory.usingTileExtract(tarFile.absolutePath)
-                Valhalla(context.applicationContext, config)
-            }
-            val instance = tarOpen.getOrNull()
-            if (instance != null) return instance
-            CrashLogManager.logError(
-                context,
-                "Valhalla",
-                "usingTileExtract failed for $code; falling back to per-state extracted folder",
-                tarOpen.exceptionOrNull()
-            )
-            if (!packManager.hasExtractedValhallaTilesForState(code)) {
-                runCatching { packManager.extractStateTarToOwnDir(code) }
-            }
+            val tarOpen = runCatching { Valhalla(context.applicationContext, ValhallaLongRouteTraceChunker.withExpandedTraceLimits(ValhallaConfigFactory.usingTileExtract(tarFile.absolutePath))) }
+            tarOpen.getOrNull()?.let { return it }
+            CrashLogManager.logError(context, "Valhalla", "usingTileExtract failed for $code; falling back to per-state extracted folder", tarOpen.exceptionOrNull())
+            if (!packManager.hasExtractedValhallaTilesForState(code)) runCatching { packManager.extractStateTarToOwnDir(code) }
         }
-
         val stateTilesDir = packManager.valhallaTilesDirForState(code)
         if (!packManager.hasExtractedValhallaTilesForState(code)) return null
-        val dirConfig = ValhallaConfigFactory.usingTilesDir(stateTilesDir.absolutePath)
+        val dirConfig = ValhallaLongRouteTraceChunker.withExpandedTraceLimits(ValhallaConfigFactory.usingTilesDir(stateTilesDir.absolutePath))
         return Valhalla(context.applicationContext, dirConfig)
     }
 

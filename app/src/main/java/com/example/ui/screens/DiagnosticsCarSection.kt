@@ -67,6 +67,7 @@ fun DiagnosticsCarScreenCard(
                 CarDiagRow("Last template", "${diag.lastTemplateType} ($stepFlag)")
                 CarDiagRow("Last template error", diag.lastTemplateError ?: "—")
             }
+            CarDiagRow(strings.diagCarLiveResourcesLabel, com.example.car.CarSessionLifecycleGuard.resourceSummary())
         }
     }
 }
@@ -112,4 +113,5 @@ fun formatCarScreenDiagnosticsSection(
         appendLine("LastTemplate: ${diag.lastTemplateType} (routingInfoHadStep=${diag.lastRoutingInfoHadStep ?: "null"})")
         appendLine("LastTemplateError: ${diag.lastTemplateError ?: "none"}")
     }
+    appendLine("${strings.diagCarLiveResourcesLabel}: ${com.example.car.CarSessionLifecycleGuard.resourceSummary()}")
 }.trimEnd()

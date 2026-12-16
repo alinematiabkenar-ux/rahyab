@@ -48,7 +48,9 @@ import kotlin.math.ln
  */
 class CarMapSurfaceRenderer(
     private val carContext: CarContext,
-    private val app: RahYabApplication
+    private val app: RahYabApplication,
+    private val sessionGen: Long = 0L,
+    private val onFirstMapFrame: (() -> Unit)? = null
 ) : SurfaceCallback {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -57,25 +59,22 @@ class CarMapSurfaceRenderer(
     private var isFrameLoopPosted: Boolean = false
     private var scope: CoroutineScope? = null
 
-    private var virtualDisplay: VirtualDisplay? = null
-    private var presentation: Presentation? = null
-    private var mapView: MapView? = null
-    private var mapLibreMap: MapLibreMap? = null
-    private var loadedStyle: Style? = null
-    private var speedOverlay: CarSpeedOverlayView? = null
+    private var virtualDisplay: VirtualDisplay? = null; private var presentation: Presentation? = null
+    private var mapView: MapView? = null; private var mapLibreMap: MapLibreMap? = null
+    private var loadedStyle: Style? = null; private var speedOverlay: CarSpeedOverlayView? = null
+    private var activeSurface: android.view.Surface? = null; private var pendingSurfaceContainer: SurfaceContainer? = null
+    @Volatile private var released: Boolean = false; @Volatile private var firstTemplateRendered: Boolean = false
+    private var activeSurfaceGen: Long = 0L; private var firstFrameNotified: Boolean = false
 
-    private var surfaceWidth: Int = 0
-    private var surfaceHeight: Int = 0
-    private var surfacePixelRatio: Float = 1f
+    private var surfaceWidth: Int = 0; private var surfaceHeight: Int = 0; private var surfacePixelRatio: Float = 1f
     private val viewportTracker = CarViewportTracker()
-    private var lastFrameNanos: Long = 0L
-    private var loadedStyleGeneration: Long = 0L
-    private var lastAppliedLaneStyleGen: Long = -1L
-    private var lastAppliedLaneMinZoom: Float = Float.NaN
+    private var lastFrameNanos: Long = 0L; private var loadedStyleGeneration: Long = 0L
+    private var lastAppliedLaneStyleGen: Long = -1L; private var lastAppliedLaneMinZoom: Float = Float.NaN
     private var isDarkMode: Boolean = carContext.isDarkMode
     private var currentSettings: UserSettings = UserSettings()
     private val carModeHelper = CarMapModeHelper(); private val detailsVisibility = CarMapDetailsVisibilityHelper()
-    private val packOverlayCache = CarPackOverlayCache.forPackManager(app.packManager)
+    private var packOverlayCacheInitialized = false
+    private val packOverlayCache by lazy(LazyThreadSafetyMode.NONE) { packOverlayCacheInitialized = true; CarPackOverlayCache.forPackManager(app.packManager) }
     private var lastCarEffectiveMode: com.example.map.MapDisplayMode = com.example.map.MapDisplayMode.CITY; private var activeLaneOverlay: com.example.map.LaneOverlayData? = null
     private var lastOverlayZoomVisible: Boolean = false; private var laneLayersReady: Boolean = false
 
@@ -110,129 +109,109 @@ class CarMapSurfaceRenderer(
     }
 
     fun attachToHost() {
+        if (released) return
+        firstTemplateRendered = true
         runCatching { carContext.getCarService(AppManager::class.java).setSurfaceCallback(this) }
+        pendingSurfaceContainer?.let { pending -> pendingSurfaceContainer = null; enqueueBuildSurface(pending) }
     }
 
-    fun onDarkModeChanged(darkMode: Boolean) {
-        if (isDarkMode != darkMode) { isDarkMode = darkMode; mainHandler.post { reloadMapStyleIfNeeded(force = true); refreshSpeedOverlay() } }
-    }
-
-    fun zoomIn() = mainHandler.post {
-        pauseFollowWithTimer()
-        mapLibreMap?.let { it.animateCamera(CameraUpdateFactory.zoomTo((it.cameraPosition.zoom + 1.0).coerceAtMost(19.0)), 250) }
-    }
-
-    fun zoomOut() = mainHandler.post {
-        pauseFollowWithTimer()
-        mapLibreMap?.let { it.animateCamera(CameraUpdateFactory.zoomTo((it.cameraPosition.zoom - 1.0).coerceAtLeast(4.0)), 250) }
-    }
-
-    fun recenter() = mainHandler.post {
-        mainHandler.removeCallbacks(autoRecenterRunnable)
-        poseFollower.resumeFollow()
-        applyLatestPose(forceImmediate = true)
-    }
+    fun onDarkModeChanged(darkMode: Boolean) { if (isDarkMode != darkMode) { isDarkMode = darkMode; mainHandler.post { reloadMapStyleIfNeeded(force = true); refreshSpeedOverlay() } } }
+    fun zoomIn() = mainHandler.post { pauseFollowWithTimer(); mapLibreMap?.let { it.animateCamera(CameraUpdateFactory.zoomTo((it.cameraPosition.zoom + 1.0).coerceAtMost(19.0)), 250) } }
+    fun zoomOut() = mainHandler.post { pauseFollowWithTimer(); mapLibreMap?.let { it.animateCamera(CameraUpdateFactory.zoomTo((it.cameraPosition.zoom - 1.0).coerceAtLeast(4.0)), 250) } }
+    fun recenter() = mainHandler.post { mainHandler.removeCallbacks(autoRecenterRunnable); poseFollower.resumeFollow(); applyLatestPose(forceImmediate = true) }
 
     override fun onSurfaceAvailable(surfaceContainer: SurfaceContainer) {
         val surface = surfaceContainer.surface ?: return
-        val w = surfaceContainer.width
-        val h = surfaceContainer.height
-        val dpi = surfaceContainer.dpi.coerceAtLeast(120)
-        if (w <= 0 || h <= 0) return
+        val w = surfaceContainer.width; val h = surfaceContainer.height; val dpi = surfaceContainer.dpi.coerceAtLeast(120)
+        if (w <= 0 || h <= 0 || released) return
+        CarSessionAttemptLog.recordSurfaceAvailable(app, w, h, dpi)
+        if (!firstTemplateRendered) { pendingSurfaceContainer = surfaceContainer; return }
+        enqueueBuildSurface(surfaceContainer)
+    }
 
+    private fun enqueueBuildSurface(surfaceContainer: SurfaceContainer) {
+        val gen = CarSessionLifecycleGuard.beginSurface()
+        activeSurfaceGen = gen; pendingSurfaceContainer = surfaceContainer
         mainHandler.post {
-            tearDownSurface()
-            app.ensureMapLibreInitialized()
-            surfaceWidth = w; surfaceHeight = h
-            surfacePixelRatio = maxOf(1.0f, surfaceContainer.dpi.toFloat() / 160f)
-            viewportTracker.onSurfaceAvailable(w, h, surfacePixelRatio)
-            viewportTracker.updateOverlayContext(
-                isNavigating = app.navigationHub.navigationState.value.isNavigating,
-                isRtlLayout = currentSettings.language == com.example.i18n.AppLanguage.PERSIAN
+            if (!isGenValid(gen)) return@post
+            CarSessionLifecycleGuard.awaitVirtualDisplayClearThenRun(
+                isStillValid = { isGenValid(gen) },
+                onReadyOnMain = { buildSurfaceInternal(surfaceContainer, gen) }
             )
-            publishCarViewportDiagnostics()
-            choreographer = Choreographer.getInstance()
+        }
+    }
 
-            val dm = carContext.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-            val vd = dm.createVirtualDisplay("RahYabCarMap", w, h, dpi, surface, DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY)
-            virtualDisplay = vd
+    private fun isGenValid(gen: Long): Boolean = !released && CarSessionLifecycleGuard.isSurfaceValid(gen, sessionGen)
 
-            val pres = Presentation(carContext, vd.display)
-            val root = FrameLayout(carContext)
-            CarScreenDiagnosticsStore.onSurfaceAvailable(w, h, dpi, surfacePixelRatio)
-            val mapOptions = MapLibreMapOptions.createFromAttributes(pres.context).textureMode(true).pixelRatio(surfacePixelRatio)
-            val mv = MapView(pres.context, mapOptions).apply { onCreate(null); onStart(); onResume() }
-            val overlay = CarSpeedOverlayView(carContext)
-            root.addView(mv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            root.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            pres.setContentView(root)
-            pres.show()
-
-            presentation = pres; mapView = mv; speedOverlay = overlay
-            mv.getMapAsync { map ->
-                mapLibreMap = map
-                map.uiSettings.isAttributionEnabled = false
-                map.uiSettings.isLogoEnabled = false
-                map.uiSettings.isCompassEnabled = false
-                val ref = app.navigationHub.getCurrentReferenceLocation()
-                map.cameraPosition = CameraPosition.Builder().target(LatLng(ref.lat, ref.lon)).zoom(14.5).build()
-                map.addOnCameraMoveListener {
-                    val z = map.cameraPosition.zoom; detailsVisibility.applyIfNeeded(loadedStyle, lastCarEffectiveMode, currentSettings.effectiveCarMapDetails, map.cameraPosition.tilt, loadedStyleGeneration)
-                    val laneMin = poseFollower.effectiveLaneMinZoom.toDouble()
-                    val zVis = z >= laneMin
-                    if (zVis != lastOverlayZoomVisible) { lastOverlayZoomVisible = zVis; updatePositionAndRoutes(updatePuck = false) }
-                    if (poseFollower.laneShiftController.onZoomObserved(z, activeLaneOverlay != null, laneMin) && poseFollower.syncAnimator.hasPose()) {
-                        ensureFrameLoopRunning()
+    private fun buildSurfaceInternal(surfaceContainer: SurfaceContainer, gen: Long) {
+        if (!isGenValid(gen)) return
+        val surface = surfaceContainer.surface ?: return
+        val w = surfaceContainer.width; val h = surfaceContainer.height; val dpi = surfaceContainer.dpi.coerceAtLeast(120)
+        if (w <= 0 || h <= 0) return
+        pendingSurfaceContainer = null; firstFrameNotified = false
+        tearDownSurface()
+        if (!isGenValid(gen)) return
+        app.ensureMapLibreInitialized()
+        surfaceWidth = w; surfaceHeight = h; surfacePixelRatio = maxOf(1.0f, surfaceContainer.dpi.toFloat() / 160f)
+        viewportTracker.onSurfaceAvailable(w, h, surfacePixelRatio)
+        viewportTracker.updateOverlayContext(isNavigating = app.navigationHub.navigationState.value.isNavigating, isRtlLayout = currentSettings.language == com.example.i18n.AppLanguage.PERSIAN)
+        publishCarViewportDiagnostics()
+        choreographer = Choreographer.getInstance()
+        val dm = carContext.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        val vd = dm.createVirtualDisplay("RahYabCarMap", w, h, dpi, surface, DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY)
+        activeSurface = surface; virtualDisplay = vd
+        CarSessionLifecycleGuard.onSurfaceAcquired(surface); CarSessionLifecycleGuard.onVirtualDisplayAcquired(vd)
+        CarSessionLifecycleGuard.registerActiveDisplayReleaser { if (Looper.myLooper() == Looper.getMainLooper()) tearDownSurface() else mainHandler.post { tearDownSurface() } }
+        val pres = Presentation(carContext, vd.display); val root = FrameLayout(carContext)
+        CarScreenDiagnosticsStore.onSurfaceAvailable(w, h, dpi, surfacePixelRatio)
+        val mv = MapView(pres.context, MapLibreMapOptions.createFromAttributes(pres.context).textureMode(true).pixelRatio(surfacePixelRatio)).apply { onCreate(null); onStart(); onResume() }
+        val overlay = CarSpeedOverlayView(carContext)
+        root.addView(mv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        root.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        pres.setContentView(root); pres.show()
+        presentation = pres; mapView = mv; speedOverlay = overlay
+        CarSessionLifecycleGuard.onPresentationAcquired(pres); CarSessionLifecycleGuard.onMapViewAcquired(mv)
+        mv.getMapAsync { map ->
+            if (!isGenValid(gen)) return@getMapAsync
+            mapLibreMap = map; map.uiSettings.isAttributionEnabled = false; map.uiSettings.isLogoEnabled = false; map.uiSettings.isCompassEnabled = false
+            val ref = app.navigationHub.getCurrentReferenceLocation()
+            map.cameraPosition = CameraPosition.Builder().target(LatLng(ref.lat, ref.lon)).zoom(14.5).build()
+            map.addOnCameraMoveListener {
+                val z = map.cameraPosition.zoom; detailsVisibility.applyIfNeeded(loadedStyle, lastCarEffectiveMode, currentSettings.effectiveCarMapDetails, map.cameraPosition.tilt, loadedStyleGeneration)
+                val laneMin = poseFollower.effectiveLaneMinZoom.toDouble(); val zVis = z >= laneMin
+                if (zVis != lastOverlayZoomVisible) { lastOverlayZoomVisible = zVis; updatePositionAndRoutes(updatePuck = false) }
+                if (poseFollower.laneShiftController.onZoomObserved(z, activeLaneOverlay != null, laneMin) && poseFollower.syncAnimator.hasPose()) ensureFrameLoopRunning()
+            }
+            mv.addOnDidFinishRenderingFrameListener(object : MapView.OnDidFinishRenderingFrameListener {
+                override fun onDidFinishRenderingFrame(fully: Boolean, frameEncodingTime: Double, frameRenderingTime: Double) {
+                    if (!isGenValid(gen)) { runCatching { mv.removeOnDidFinishRenderingFrameListener(this) }; return }
+                    if (!firstFrameNotified) {
+                        firstFrameNotified = true; runCatching { mv.removeOnDidFinishRenderingFrameListener(this) }
+                        CarSessionAttemptLog.recordFirstMapFrame(app); onFirstMapFrame?.invoke()
                     }
                 }
-                reloadMapStyleIfNeeded(force = true)
-                startObservers()
-            }
+            })
+            reloadMapStyleIfNeeded(force = true); startObservers()
         }
     }
 
-    override fun onVisibleAreaChanged(visibleArea: Rect) {
-        mainHandler.post {
-            val changed = viewportTracker.onVisibleAreaChanged(IntRectBounds(visibleArea.left, visibleArea.top, visibleArea.right, visibleArea.bottom))
-            CarScreenDiagnosticsStore.onVisibleAreaChanged(Rect(visibleArea))
-            speedOverlay?.updateVisibleArea(Rect(visibleArea))
-            publishCarViewportDiagnostics()
-            if (changed && poseFollower.isFollowing) applyLatestPose(forceImmediate = true)
-        }
-    }
-
-    override fun onStableAreaChanged(stableArea: Rect) {
-        mainHandler.post {
-            val changed = viewportTracker.onStableAreaChanged(IntRectBounds(stableArea.left, stableArea.top, stableArea.right, stableArea.bottom))
-            CarScreenDiagnosticsStore.onStableAreaChanged(Rect(stableArea))
-            publishCarViewportDiagnostics()
-            if (changed && poseFollower.isFollowing) applyLatestPose(forceImmediate = true)
-        }
-    }
-
-    override fun onScroll(distanceX: Float, distanceY: Float) {
-        mainHandler.post { pauseFollowWithTimer(); mapLibreMap?.scrollBy(-distanceX, -distanceY, 0L) }
-    }
-
-    override fun onFling(velocityX: Float, velocityY: Float) {
-        mainHandler.post {
-            pauseFollowWithTimer()
-            mapLibreMap?.scrollBy((velocityX * 0.12f).coerceIn(-260f, 260f), (velocityY * 0.12f).coerceIn(-260f, 260f), 260L)
-        }
-    }
-
+    override fun onVisibleAreaChanged(visibleArea: Rect) { mainHandler.post { val c = viewportTracker.onVisibleAreaChanged(IntRectBounds(visibleArea.left, visibleArea.top, visibleArea.right, visibleArea.bottom)); CarScreenDiagnosticsStore.onVisibleAreaChanged(Rect(visibleArea)); speedOverlay?.updateVisibleArea(Rect(visibleArea)); publishCarViewportDiagnostics(); if (c && poseFollower.isFollowing) applyLatestPose(forceImmediate = true) } }
+    override fun onStableAreaChanged(stableArea: Rect) { mainHandler.post { val c = viewportTracker.onStableAreaChanged(IntRectBounds(stableArea.left, stableArea.top, stableArea.right, stableArea.bottom)); CarScreenDiagnosticsStore.onStableAreaChanged(Rect(stableArea)); publishCarViewportDiagnostics(); if (c && poseFollower.isFollowing) applyLatestPose(forceImmediate = true) } }
+    override fun onScroll(distanceX: Float, distanceY: Float) { mainHandler.post { pauseFollowWithTimer(); mapLibreMap?.scrollBy(-distanceX, -distanceY, 0L) } }
+    override fun onFling(velocityX: Float, velocityY: Float) { mainHandler.post { pauseFollowWithTimer(); mapLibreMap?.scrollBy((velocityX * 0.12f).coerceIn(-260f, 260f), (velocityY * 0.12f).coerceIn(-260f, 260f), 260L) } }
     override fun onScale(focusX: Float, focusY: Float, scaleFactor: Float) {
         if (scaleFactor <= 0f || !scaleFactor.isFinite()) return
-        mainHandler.post {
-            pauseFollowWithTimer()
-            val map = mapLibreMap ?: return@post
-            val nextZoom = (map.cameraPosition.zoom + ln(scaleFactor.toDouble()) / ln(2.0)).coerceIn(4.0, 19.0)
-            map.moveCamera(CameraUpdateFactory.zoomTo(nextZoom))
-        }
+        mainHandler.post { pauseFollowWithTimer(); val map = mapLibreMap ?: return@post; map.moveCamera(CameraUpdateFactory.zoomTo((map.cameraPosition.zoom + ln(scaleFactor.toDouble()) / ln(2.0)).coerceIn(4.0, 19.0))) }
     }
 
-    override fun onSurfaceDestroyed(surfaceContainer: SurfaceContainer) { mainHandler.post { tearDownSurface() } }
-    fun release() { mainHandler.post { tearDownSurface() } }
+    override fun onSurfaceDestroyed(surfaceContainer: SurfaceContainer) {
+        pendingSurfaceContainer = null; CarSessionLifecycleGuard.invalidateSurfaces()
+        if (Looper.myLooper() == Looper.getMainLooper()) tearDownSurface() else mainHandler.post { tearDownSurface() }
+    }
+    fun release() {
+        released = true; pendingSurfaceContainer = null; CarSessionLifecycleGuard.invalidateSurfaces()
+        if (Looper.myLooper() == Looper.getMainLooper()) tearDownSurface() else mainHandler.post { tearDownSurface() }
+    }
 
     private fun pauseFollowWithTimer() {
         poseFollower.pauseFollow(mapLibreMap, app.navigationHub.navigationState.value.turnFocusActive)
@@ -400,11 +379,11 @@ class CarMapSurfaceRenderer(
             language = currentSettings.language, styleProfile = MapStyleBuilder.StyleProfile.CAR, displayMode = resolved.effectiveMode, installedImageryPacks = imagery
         )
         loadedStyle = null; laneLayersReady = false
+        val styleGen = activeSurfaceGen
         map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
+            if (!isGenValid(styleGen)) return@setStyle
             laneLayersReady = CarMapStyleHelper.registerAllCarStyleImages(carContext, style, isDarkMode)
-            loadedStyleGeneration++
-            loadedStyle = style
-            syncLaneLayerMinZoom()
+            loadedStyleGeneration++; loadedStyle = style; syncLaneLayerMinZoom()
             detailsVisibility.applyIfNeeded(style, resolved.effectiveMode, currentSettings.effectiveCarMapDetails, map.cameraPosition.tilt, loadedStyleGeneration, force = true)
             com.example.map.MapDisplayDiagnosticsStore.recordCarReload(resolved.effectiveMode)
             updatePositionAndRoutes(updatePuck = true); updateExtraLayers(); applyLatestPose(forceImmediate = true); ensureFrameLoopRunning()
@@ -440,10 +419,15 @@ class CarMapSurfaceRenderer(
     private fun tearDownSurface() {
         mainHandler.removeCallbacks(autoRecenterRunnable)
         choreographer?.removeFrameCallback(frameCallback)
-        choreographer = null; isFrameLoopPosted = false; lastFrameNanos = 0L; poseFollower.reset(); viewportTracker.reset(); packOverlayCache.reset(); detailsVisibility.reset(); activeLaneOverlay = null
+        choreographer = null; isFrameLoopPosted = false; lastFrameNanos = 0L; poseFollower.reset(); viewportTracker.reset()
+        if (packOverlayCacheInitialized) packOverlayCache.reset()
+        detailsVisibility.reset(); activeLaneOverlay = null
         CarViewDiagnosticsStore.onCarDisconnected()
         scope?.cancel(); scope = null; loadedStyle = null; mapLibreMap = null; carModeHelper.reset(); speedOverlay = null
-        runCatching { mapView?.onPause(); mapView?.onStop(); mapView?.onDestroy() }; mapView = null
-        runCatching { presentation?.dismiss() }; presentation = null; runCatching { virtualDisplay?.release() }; virtualDisplay = null
+        val mv = mapView; mapView = null; runCatching { mv?.onPause(); mv?.onStop(); mv?.onDestroy() }; CarSessionLifecycleGuard.onMapViewReleased(mv)
+        val pres = presentation; presentation = null; runCatching { pres?.dismiss() }; CarSessionLifecycleGuard.onPresentationReleased(pres)
+        val vd = virtualDisplay; virtualDisplay = null; runCatching { vd?.release() }; CarSessionLifecycleGuard.onVirtualDisplayReleased(vd)
+        val surf = activeSurface; activeSurface = null; CarSessionLifecycleGuard.onSurfaceReleased(surf)
+        CarSessionLifecycleGuard.registerActiveDisplayReleaser(null)
     }
 }

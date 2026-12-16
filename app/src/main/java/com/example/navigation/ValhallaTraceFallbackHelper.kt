@@ -30,7 +30,10 @@ data class TraceEnrichmentOutcome(
         TraceEnrichmentStatus.FAILED
     },
     val failureReason: String? = lastError?.message,
-    val usedExtendedAttributes: Boolean = true
+    val usedExtendedAttributes: Boolean = true,
+    val alignedTraceData: ValhallaResponseParser.TraceAttributesData? = null,
+    val chunkCount: Int = 1,
+    val chunkSummary: String? = null
 ) {
     val isSuccess: Boolean
         get() = status == TraceEnrichmentStatus.ENRICHED_OK ||
@@ -322,7 +325,8 @@ object ValhallaTraceFallbackHelper {
             lastError = null,
             status = status,
             failureReason = null,
-            usedExtendedAttributes = usedExtended
+            usedExtendedAttributes = usedExtended,
+            alignedTraceData = alignedData
         )
     }
 

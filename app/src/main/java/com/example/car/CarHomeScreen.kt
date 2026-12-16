@@ -28,7 +28,8 @@ import kotlinx.coroutines.launch
 class CarHomeScreen(
     carContext: CarContext,
     private val app: RahYabApplication,
-    private val renderer: CarMapSurfaceRenderer
+    private val renderer: CarMapSurfaceRenderer,
+    private val onFirstTemplateRendered: (() -> Unit)? = null
 ) : Screen(carContext) {
 
     private val alertHelper = CarAlertHelper(carContext)
@@ -36,10 +37,14 @@ class CarHomeScreen(
     private var settings: UserSettings = UserSettings()
     private var isInPanMode: Boolean = false
     private var hasRecoverableTrip: Boolean = false
+    private var firstTemplateNotified: Boolean = false
 
     init {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
+                if (app.isNavigationHubInitialized && app.navigationHub.navigationState.value.isNavigating) {
+                    com.example.service.NavigationForegroundService.retryPendingStartIfCarVisible(app)
+                }
                 scope?.cancel()
                 val s = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
                 scope = s
@@ -75,7 +80,7 @@ class CarHomeScreen(
     override fun onGetTemplate(): Template {
         CarScreenDiagnosticsStore.onTopScreenChanged("CarHomeScreen")
         val str = stringsFor(settings.language)
-        return CarRoutePreviewTemplatePolicy.guardTemplateBuild(app, "CarHomeScreen", str.appName, str.carTemplateFallbackError, includeBackHeader = false) {
+        val template = CarRoutePreviewTemplatePolicy.guardTemplateBuild(app, "CarHomeScreen", str.appName, str.carTemplateFallbackError, includeBackHeader = false) {
             val stripBuilder = ActionStrip.Builder()
                 .addAction(
                     Action.Builder().setIcon(CarMapActionsHelper.icon(carContext, R.drawable.ic_car_search))
@@ -117,5 +122,11 @@ class CarHomeScreen(
             CarScreenDiagnosticsStore.onTemplateBuilt("NavigationTemplate", routingInfoHadStep = false)
             builder.build()
         }
+        if (!firstTemplateNotified) {
+            firstTemplateNotified = true
+            CarSessionAttemptLog.recordFirstTemplate(app, "CarHomeScreen")
+            onFirstTemplateRendered?.invoke()
+        }
+        return template
     }
 }

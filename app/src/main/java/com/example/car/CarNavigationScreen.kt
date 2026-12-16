@@ -47,7 +47,8 @@ import kotlinx.coroutines.launch
 class CarNavigationScreen(
     carContext: CarContext,
     private val app: RahYabApplication,
-    private val renderer: CarMapSurfaceRenderer
+    private val renderer: CarMapSurfaceRenderer,
+    private val onFirstTemplateRendered: (() -> Unit)? = null
 ) : Screen(carContext) {
 
     private val navigationManager: NavigationManager =
@@ -56,8 +57,10 @@ class CarNavigationScreen(
 
     private var scope: CoroutineScope? = null
     private var settings: UserSettings = UserSettings()
-    private var navState: ActiveNavigationState = app.navigationHub.navigationState.value
+    private var navState: ActiveNavigationState =
+        if (app.isNavigationHubInitialized) app.navigationHub.navigationState.value else ActiveNavigationState()
     private var isNavStartedReported: Boolean = false
+    private var firstTemplateNotified: Boolean = false
     private var hasShownArrival: Boolean = false
     private var lastRefreshElapsedMs: Long = 0L
     private var lastUiSignature: CarTripUiSignature? = null
@@ -80,6 +83,9 @@ class CarNavigationScreen(
     init {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
+                if (app.isNavigationHubInitialized && app.navigationHub.navigationState.value.isNavigating) {
+                    com.example.service.NavigationForegroundService.retryPendingStartIfCarVisible(app)
+                }
                 alertHelper.reset()
                 hasShownArrival = false
                 lastRefreshElapsedMs = 0L
@@ -305,7 +311,7 @@ class CarNavigationScreen(
         val str = stringsFor(settings.language)
         val nav = navState
 
-        return runCatching {
+        val template = runCatching {
             buildActiveNavigationTemplate(nav, str)
         }.getOrElse { err ->
             val summary = "${err::class.java.simpleName}: ${err.message ?: "template error"}"
@@ -326,6 +332,12 @@ class CarNavigationScreen(
                 )
                 .build()
         }
+        if (!firstTemplateNotified) {
+            firstTemplateNotified = true
+            CarSessionAttemptLog.recordFirstTemplate(app, "CarNavigationScreen")
+            onFirstTemplateRendered?.invoke()
+        }
+        return template
     }
 
     private fun buildActiveNavigationTemplate(

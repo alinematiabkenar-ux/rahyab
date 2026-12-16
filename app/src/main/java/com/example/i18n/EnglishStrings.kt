@@ -755,4 +755,25 @@ object EnglishStrings : AppStrings {
     override val safeModeDisabledMapMode = "Satellite/Terrain map"; override val safeModeDisabledBuiltInVoice = "Built-in voice (using system voice)"; override val safeModeDisabledTurnFocus3D = "Turn Focus 3D"; override val safeModeDisabledCarRenderer = "Car 3D extras"; override val safeModeDisabledRouteExtras = "Map 3D & lane overlays"
     override val diagSectionMainThreadStalls = "Main-thread stalls"; override val diagNoMainThreadStalls = "No main-thread stalls (>700 ms) recorded."
     override val diagVoiceDictionaryLabel = "Dictionary"; override val diagVoicePrerenderCacheHitsLabel = "Pre-render cache hits"
+    // CONNECT1 (C1, C5, C6, C7)
+    override val diagSectionCarAttempts = "Car connection attempts"
+    override val diagNoCarAttempts = "No car connection attempts recorded yet."
+    override val diagCarAttemptsStatusOk = "OK"
+    override val diagCarAttemptsStatusIncomplete = "INCOMPLETE"
+    override val diagCarAttemptsColdStart = "cold"
+    override val diagCarAttemptsWarmStart = "warm"
+    override val diagCarLiveResourcesLabel = "Live car resources"
+    override val settingsBatteryRestricted = "Battery: restricted"
+    override val settingsBatteryUnrestricted = "Battery: unrestricted"
+    override val settingsFixBatteryButton = "Allow unrestricted battery"
+    override val settingsCarHelpTitle = "Car connection help"
+    override val settingsCarHelpItems = listOf(
+        "Set RahYab battery usage to Unrestricted in Android settings so Android Auto is not paused.",
+        "Keep Location permission enabled with Precise location turned on.",
+        "Use a reliable USB data cable or stable wireless Android Auto, and unlock your phone if prompted.",
+        "Download at least one state map pack under Maps before driving offline.",
+        "If the car screen stops opening, open Diagnostics -> Car connection attempts and Copy all."
+    )
+    override val diagTraceChunksLabel = "Trace chunks"
+    override val diagRoutingNotCheckedYet = "Not checked yet"
 }

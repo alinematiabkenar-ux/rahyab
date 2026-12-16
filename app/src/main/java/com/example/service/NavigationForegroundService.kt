@@ -2,6 +2,7 @@ package com.example.service
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -14,6 +15,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
+import androidx.annotation.VisibleForTesting
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
@@ -150,6 +152,14 @@ class NavigationForegroundService : Service() {
         private var lastNotifiedTitle: String = ""
         private var lastNotifiedBody: String = ""
         private var lastNotifyElapsedMs: Long = 0L
+        private var pendingRetryTitle: String? = null
+        private var pendingRetryBody: String? = null
+        private var hasRetriedOnceForCurrentStart: Boolean = false
+
+        @VisibleForTesting
+        internal var startServiceInvoker: (Context, Intent) -> Unit = { ctx, intent ->
+            ContextCompat.startForegroundService(ctx, intent)
+        }
 
         fun isRunning(): Boolean = shouldRemainRunning && isServiceCreatedAndRunning
 
@@ -170,7 +180,10 @@ class NavigationForegroundService : Service() {
          * without calling `startForegroundService()` again.
          */
         fun startOrUpdate(context: Context, title: String, body: String) {
-            if (!hasLocationPermission(context)) return
+            if (!hasLocationPermission(context)) {
+                com.example.car.CarSessionAttemptLog.recordFgsNote(context, "location_permission_missing")
+                return
+            }
 
             if (shouldRemainRunning) {
                 updateNotification(context, title, body, force = true)
@@ -190,20 +203,65 @@ class NavigationForegroundService : Service() {
                 putExtra(EXTRA_BODY, body)
             }
             try {
-                ContextCompat.startForegroundService(context, intent)
+                startServiceInvoker(context, intent)
+            } catch (e: SecurityException) {
+                handleBlockedForegroundStart(context, title, body, e)
+            } catch (e: IllegalStateException) {
+                handleBlockedForegroundStart(context, title, body, e)
             } catch (t: Throwable) {
-                // On Android 14/15 when launched from Android Auto while the phone is locked,
-                // OS foreground-service promotion may throw ForegroundServiceStartNotAllowedException
-                // or SecurityException. Keep navigation alive via CarAppService without crashing.
-                shouldRemainRunning = false
-                isServiceCreatedAndRunning = false
-                com.example.util.CrashLogManager.logError(
-                    context,
-                    "NavFGS",
-                    "startForegroundService blocked (continuing headless navigation)",
-                    t
-                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && t is ForegroundServiceStartNotAllowedException) {
+                    handleBlockedForegroundStart(context, title, body, t)
+                } else {
+                    handleBlockedForegroundStart(context, title, body, t)
+                }
             }
+        }
+
+        private fun handleBlockedForegroundStart(
+            context: Context,
+            title: String,
+            body: String,
+            t: Throwable
+        ) {
+            // On Android 14/15 when launched from Android Auto while the phone is locked,
+            // OS foreground-service promotion may throw ForegroundServiceStartNotAllowedException,
+            // SecurityException, or IllegalStateException. Keep car session & navigation alive
+            // and retry once when a car screen becomes visible.
+            shouldRemainRunning = false
+            isServiceCreatedAndRunning = false
+            synchronized(stateLock) {
+                if (!hasRetriedOnceForCurrentStart) {
+                    pendingRetryTitle = title
+                    pendingRetryBody = body
+                }
+            }
+            val typeName = t::class.java.simpleName.ifBlank { "Throwable" }
+            com.example.util.CrashLogManager.logError(
+                context,
+                "NavFGS",
+                "startForegroundService blocked ($typeName): ${t.message ?: "no detail"}",
+                t
+            )
+            com.example.car.CarSessionAttemptLog.recordFgsNote(
+                context,
+                "FGS blocked ($typeName)"
+            )
+        }
+
+        fun retryPendingStartIfCarVisible(context: Context): Boolean {
+            val (title, body) = synchronized(stateLock) {
+                if (shouldRemainRunning || hasRetriedOnceForCurrentStart) return false
+                val t = pendingRetryTitle ?: return false
+                val b = pendingRetryBody ?: ""
+                hasRetriedOnceForCurrentStart = true
+                pendingRetryTitle = null
+                pendingRetryBody = null
+                t to b
+            }
+            if (!hasLocationPermission(context)) return false
+            com.example.car.CarSessionAttemptLog.recordFgsNote(context, "FGS retry on car visible")
+            startOrUpdate(context, title, body)
+            return true
         }
 
         /**
@@ -274,6 +332,9 @@ class NavigationForegroundService : Service() {
             shouldRemainRunning = false
             isServiceCreatedAndRunning = false
             startForegroundInvocations = 0
+            startServiceInvoker = { ctx, intent ->
+                ContextCompat.startForegroundService(ctx, intent)
+            }
             resetThrottleState()
         }
 
@@ -282,6 +343,9 @@ class NavigationForegroundService : Service() {
                 lastNotifiedTitle = ""
                 lastNotifiedBody = ""
                 lastNotifyElapsedMs = 0L
+                pendingRetryTitle = null
+                pendingRetryBody = null
+                hasRetriedOnceForCurrentStart = false
             }
         }
 

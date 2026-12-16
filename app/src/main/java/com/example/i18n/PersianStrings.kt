@@ -755,4 +755,25 @@ object PersianStrings : AppStrings {
     override val safeModeDisabledMapMode = "نقشه ماهواره‌ای/ناهمواری"; override val safeModeDisabledBuiltInVoice = "صدای داخلی (استفاده از صدای سیستم)"; override val safeModeDisabledTurnFocus3D = "بزرگنمایی سه‌بعدی پیچ"; override val safeModeDisabledCarRenderer = "افزودنی‌های سه‌بعدی خودرو"; override val safeModeDisabledRouteExtras = "سه‌بعدی و لایه‌های خطوط نقشه"
     override val diagSectionMainThreadStalls = "مکث‌های رشته اصلی"; override val diagNoMainThreadStalls = "هنوز هیچ مکث رشته اصلی (بیش از ۷۰۰ میلی‌ثانیه) ثبت نشده است."
     override val diagVoiceDictionaryLabel = "فرهنگ‌لغت نام خیابان‌ها"; override val diagVoicePrerenderCacheHitsLabel = "دفعات استفاده از کش پیش‌ساخته"
+    // CONNECT1 (C1, C5, C6, C7)
+    override val diagSectionCarAttempts = "تلاش‌های اتصال خودرو"
+    override val diagNoCarAttempts = "هنوز تلاشی برای اتصال خودرو ثبت نشده است."
+    override val diagCarAttemptsStatusOk = "موفق"
+    override val diagCarAttemptsStatusIncomplete = "ناتمام"
+    override val diagCarAttemptsColdStart = "شروع سرد"
+    override val diagCarAttemptsWarmStart = "شروع گرم"
+    override val diagCarLiveResourcesLabel = "منابع فعال خودرو"
+    override val settingsBatteryRestricted = "باتری: محدود"
+    override val settingsBatteryUnrestricted = "باتری: نامحدود"
+    override val settingsFixBatteryButton = "آزادسازی محدودیت باتری"
+    override val settingsCarHelpTitle = "راهنمای اتصال خودرو"
+    override val settingsCarHelpItems = listOf(
+        "در تنظیمات باتری اندروید، مصرف باتری رهیاب را روی حالت نامحدود بگذارید تا اتصال خودرو متوقف نشود.",
+        "مجوز موقعیت مکانی را همراه با موقعیت دقیق روشن نگه دارید.",
+        "از کابل داده سالم استفاده کنید و در صورت درخواست، یک بار قفل گوشی را باز کنید.",
+        "پیش از رانندگی آفلاین، حداقل بسته نقشه یک ایالت را از بخش نقشه‌ها دانلود کنید.",
+        "اگر صفحه خودرو باز نشد، بخش تلاش‌های اتصال خودرو در عیب‌یابی را بررسی و کپی کنید."
+    )
+    override val diagTraceChunksLabel = "بخش‌های مسیر"
+    override val diagRoutingNotCheckedYet = "هنوز بررسی نشده"
 }

@@ -1,38 +1,60 @@
 package com.example.navigation
 
 import android.content.Context
+import android.util.Log
+import com.example.BuildConfig
 import com.example.data.search.RoadHazardPoint
-import com.example.util.CrashLogManager
 import com.valhalla.valhalla.Valhalla
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * R2/R3/R4 helper for [ValhallaRoutingEngine]:
- * - Logs the bundled Valhalla version once per process.
+ * - Logs the bundled Valhalla version once per app version via Log.i (not error log).
  * - Executes route & trace_attributes requests with graceful fallback if optional options are unknown.
  * - Orchestrates prefer-main candidate fetching, [RoutePreferenceScorer] ranking, and the single
  *   Strongly-mode `exclude_locations` retry (radius 10 m, `< 1.5 s` budget).
  */
 internal object ValhallaRoutePreferenceHelper {
 
+    private const val META_PREFS = "rahyab_valhalla_meta_prefs"
+    private const val KEY_LOGGED_VERSION_CODE = "logged_version_code"
+    private const val FALLBACK_VALHALLA_VERSION = "valhalla-mobile-0.6.4"
+
     private val versionLogged = AtomicBoolean(false)
 
     @Volatile
-    var cachedValhallaVersion: String = "unknown"
+    var cachedValhallaVersion: String = FALLBACK_VALHALLA_VERSION
         private set
+
+    fun resolveValhallaVersion(rawCandidate: String?): String {
+        val cleaned = rawCandidate?.trim().orEmpty()
+        if (cleaned.isEmpty() ||
+            cleaned.equals("unknown", ignoreCase = true) ||
+            cleaned.matches(Regex("^0+(\\.0+)*$"))
+        ) {
+            return FALLBACK_VALHALLA_VERSION
+        }
+        return cleaned
+    }
 
     fun logBundledValhallaVersionOnce(context: Context, engine: Valhalla) {
         if (!versionLogged.compareAndSet(false, true)) return
-        val version = runCatching {
+        val raw = runCatching {
             val statusMethod = engine.javaClass.methods.firstOrNull {
                 it.name.equals("statusRaw", ignoreCase = true) && it.parameterTypes.size == 1
             }
             val rawStatus = statusMethod?.invoke(engine, "{}") as? String
             val match = rawStatus?.let { Regex("\"version\"\\s*:\\s*\"([^\"]+)\"").find(it)?.groupValues?.getOrNull(1) }
-            match ?: engine.javaClass.`package`?.implementationVersion ?: "valhalla-mobile-bundled"
-        }.getOrDefault("valhalla-mobile-bundled")
+            match ?: engine.javaClass.`package`?.implementationVersion
+        }.getOrNull()
+        val version = resolveValhallaVersion(raw)
         cachedValhallaVersion = version
-        CrashLogManager.logError(context, "ValhallaVersion", "Bundled Valhalla version: $version")
+        val prefs = context.applicationContext.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
+        val lastCode = prefs.getInt(KEY_LOGGED_VERSION_CODE, -1)
+        if (lastCode != BuildConfig.VERSION_CODE) {
+            prefs.edit().putInt(KEY_LOGGED_VERSION_CODE, BuildConfig.VERSION_CODE).apply()
+            runCatching { Log.i("ValhallaVersion", "Bundled Valhalla version: $version") }
+        }
     }
 
     /**

@@ -65,9 +65,11 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
     val pendingRecoverableTrip: StateFlow<RecoverableTripSnapshot?> get() = tripRecoveryCoordinator.pendingRecoverableTrip
     val latestSettings: StateFlow<UserSettings> = app.preferencesRepository.settingsFlow
         .stateIn(hubScope, SharingStarted.Eagerly, UserSettings())
-    val voiceSettingsBinder = com.example.voice.AppVoiceSettingsBinder(
-        app.preferencesRepository.settingsFlow, com.example.voice.AppVoiceSettingsBinder.forVoiceManager(app.voiceGuidanceManager), hubScope
-    ).also { it.start() }
+    val voiceSettingsBinder: com.example.voice.AppVoiceSettingsBinder by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        com.example.voice.AppVoiceSettingsBinder(
+            app.preferencesRepository.settingsFlow, com.example.voice.AppVoiceSettingsBinder.forVoiceManager(app.voiceGuidanceManager), hubScope
+        ).also { it.start() }
+    }
     @Volatile private var isCarSessionConnected: Boolean = false; @Volatile private var phoneUiInForeground: Boolean = false
     val isCarSessionActive: Boolean get() = isCarSessionConnected; val isPhoneUiInForeground: Boolean get() = phoneUiInForeground
     fun setPhoneUiInForeground(inForeground: Boolean) { phoneUiInForeground = inForeground }

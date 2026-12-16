@@ -129,6 +129,7 @@ fun DiagnosticsScreen(
     val processExits by com.example.util.ProcessExitRecorder.records.collectAsStateWithLifecycle()
     val memoryTrimEvents by com.example.util.MemoryPressureManager.events.collectAsStateWithLifecycle()
     val mainThreadStalls by com.example.util.MainThreadStallWatchdog.records.collectAsStateWithLifecycle()
+    val carAttempts by com.example.car.CarSessionAttemptLog.attempts.collectAsStateWithLifecycle()
     val candidateRoutes by viewModel.candidateRoutes.collectAsStateWithLifecycle()
     val routeCoverage = remember(navState.route, candidateRoutes, lastRouteDiag) { viewModel.computeCurrentRouteCoverage() }
     val lastCarSession = carSessions.firstOrNull()
@@ -138,6 +139,7 @@ fun DiagnosticsScreen(
 
     LaunchedEffect(Unit) {
         com.example.diagnostics.CarSessionDiagnosticsRecorder.ensureLoaded(context)
+        com.example.car.CarSessionAttemptLog.ensureLoaded(context)
         com.example.diagnostics.RouteDiagnosticsHistoryStore.ensureLoaded(context)
         com.example.util.ProcessExitRecorder.ensureLoaded(context)
         com.example.util.MainThreadStallWatchdog.ensureLoaded(context)
@@ -176,7 +178,7 @@ fun DiagnosticsScreen(
         effectiveLastRoute, persistedRoutes, ttsDiag, voiceDiag, voiceSelfTestResults, translitDiag,
         errorLines, language, settings, parkedCar, navState, wrongLaneReports, wrongExitReports,
         carScreenDiag, carSyncDiag, carSessions, preDriveSelfTest, mapDisplayDiag, exitGoreCues,
-        laneVoiceLogs, routingSelfTests, locationReadiness, processExits, memoryTrimEvents, mainThreadStalls
+        laneVoiceLogs, routingSelfTests, locationReadiness, processExits, memoryTrimEvents, mainThreadStalls, carAttempts
     ) {
         DiagnosticsFullReportBuilder.build(
             DiagnosticsFullReportBuilder.Input(
@@ -198,7 +200,8 @@ fun DiagnosticsScreen(
                 carSyncDiag = carSyncDiag, carSessions = carSessions, preDriveSelfTest = preDriveSelfTest,
                 routingSelfTests = routingSelfTests, distanceUnit = settings.distanceUnit,
                 laneVoiceLogs = laneVoiceLogs, mapDisplayDiag = mapDisplayDiag,
-                processExits = processExits, memoryTrimEvents = memoryTrimEvents, mainThreadStalls = mainThreadStalls
+                processExits = processExits, memoryTrimEvents = memoryTrimEvents, mainThreadStalls = mainThreadStalls,
+                carAttempts = carAttempts
             )
         )
     }
@@ -326,8 +329,9 @@ fun DiagnosticsScreen(
                 )
             }
 
-            // 1b. Android Auto Car Screen, Car View & Car Sync Diagnostics (A4 / S1 / V8 / K1)
+            // 1b. Android Auto Car Screen, Car Connection Attempts, Car View & Car Sync Diagnostics (A4 / S1 / V8 / K1 / C1)
             item { DiagnosticsCarScreenCard(diag = carScreenDiag, strings = strings, lastSession = lastCarSession, language = language) }
+            item { DiagnosticsCarAttemptsCard(attempts = carAttempts, strings = strings, language = language) }
             item { DiagnosticsCarViewCard(strings = strings, onCopied = { viewModel.showSnackbar(it) }, lastSession = lastCarSession, language = language) }
             item { DiagnosticsCarSyncCard(strings = strings, onCopied = { viewModel.showSnackbar(it) }, lastSession = lastCarSession, language = language) }
             // 1c. Map Display Diagnostics (T5)
@@ -481,6 +485,8 @@ fun DiagnosticsScreen(
                             value = (routeDiag.routingPackCode ?: navState.route?.routingPackCode)?.uppercase(Locale.US) ?: "—"
                         )
                         DiagKeyValueRow(strings.diagTraceResultLabel, "${routeDiag.traceMethod} (${routeDiag.traceStatus}, ${strings.diagTraceFailuresLabel}=${routeDiag.traceFailureCount})")
+                        val chunkValue = routeDiag.traceChunkSummary?.takeIf { it.isNotBlank() } ?: "${routeDiag.traceChunkCount}"
+                        DiagKeyValueRow(strings.diagTraceChunksLabel, chunkValue)
                         DiagKeyValueRow(strings.diagManeuversCount, BilingualFormatter.formatNumber(routeDiag.maneuverCount, language))
                         DiagKeyValueRow(
                             label = strings.diagManeuversWithLanes,

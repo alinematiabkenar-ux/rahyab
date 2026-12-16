@@ -109,13 +109,13 @@ fun DiagnosticsRoutingCard(
                             value = pack.buildVersion
                         )
                         val opensValue = when {
-                            res == null || res.isCheckingOpen -> strings.diagRoutingOpensChecking
-                            res.openedOk == true -> strings.diagYes
-                            res.openedOk == false -> buildString {
+                            res?.isCheckingOpen == true -> strings.diagRoutingOpensChecking
+                            res?.openedOk == true -> strings.diagYes
+                            res?.openedOk == false -> buildString {
                                 append(strings.diagNo)
                                 if (!res.openError.isNullOrBlank()) append(" (${res.openError})")
                             }
-                            else -> strings.diagRoutingOpensChecking
+                            else -> strings.diagRoutingNotCheckedYet
                         }
                         RoutingDiagRow(
                             label = strings.diagRoutingOpensLabel,
@@ -259,10 +259,11 @@ fun formatRoutingSectionForReport(
         installedPacks.forEach { pack ->
             val code = pack.stateCode.lowercase(Locale.US)
             val res = results[code]
-            val opensStr = when (res?.openedOk) {
-                true -> strings.diagYes
-                false -> "${strings.diagNo} (${res.openError.orEmpty()})"
-                null -> "—"
+            val opensStr = when {
+                res?.isCheckingOpen == true -> strings.diagRoutingOpensChecking
+                res?.openedOk == true -> strings.diagYes
+                res?.openedOk == false -> "${strings.diagNo} (${res.openError.orEmpty()})"
+                else -> strings.diagRoutingNotCheckedYet
             }
             appendLine(
                 "- ${pack.name} (${code.uppercase(Locale.US)}): " +

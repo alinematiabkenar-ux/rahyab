@@ -87,7 +87,8 @@ object DiagnosticsFullReportBuilder {
         val mapDisplayDiag: MapDisplayDiagnosticsSnapshot = MapDisplayDiagnosticsSnapshot(),
         val processExits: List<com.example.util.ProcessExitRecord> = com.example.util.ProcessExitRecorder.records.value,
         val memoryTrimEvents: List<com.example.util.MemoryTrimEvent> = com.example.util.MemoryPressureManager.events.value,
-        val mainThreadStalls: List<com.example.util.MainThreadStallRecord> = com.example.util.MainThreadStallWatchdog.records.value
+        val mainThreadStalls: List<com.example.util.MainThreadStallRecord> = com.example.util.MainThreadStallWatchdog.records.value,
+        val carAttempts: List<com.example.car.CarAttemptRecord> = com.example.car.CarSessionAttemptLog.attempts.value
     )
 
     fun build(input: Input): String = buildString {
@@ -138,6 +139,10 @@ object DiagnosticsFullReportBuilder {
 
         // 3. Car screen (live or last session)
         appendLine(DiagnosticsCarLastSessionHelper.formatCarScreenWithFallback(input.carScreenDiag, lastCarSession, s, lang))
+        appendLine()
+
+        // 3a. Car connection attempts (C1)
+        appendLine(formatCarAttemptsForReport(input.carAttempts, s, lang))
         appendLine()
 
         // 4. Car view (live or last session)
@@ -203,6 +208,8 @@ object DiagnosticsFullReportBuilder {
             appendLine("${s.diagRoutingTimeMs}: ${effectiveRoute.routingTimeMs} ms")
             val reasonPart = effectiveRoute.traceFailureReason?.takeIf { it.isNotBlank() }?.let { ", reason=${AutomotiveDiagnosticsReport.sanitizeLine(it)}" }.orEmpty()
             appendLine("${s.diagTraceResultLabel}: ${effectiveRoute.traceMethod} (status=${effectiveRoute.traceStatus}, enriched=${effectiveRoute.traceAttributesEnriched}, ${s.diagTraceFailuresLabel}=${effectiveRoute.traceFailureCount}$reasonPart)")
+            val chunkDetail = effectiveRoute.traceChunkSummary?.takeIf { it.isNotBlank() }?.let { AutomotiveDiagnosticsReport.sanitizeLine(it) } ?: "${effectiveRoute.traceChunkCount}"
+            appendLine("${s.diagTraceChunksLabel}: $chunkDetail")
             if (!effectiveRoute.sanityWarning.isNullOrBlank()) {
                 appendLine("${s.diagRoutingSanityWarningLabel}: ${effectiveRoute.sanityWarning}")
             }

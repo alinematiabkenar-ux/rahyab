@@ -48,11 +48,15 @@ fun TurnFocusSettingsSection(
     val lang = settings.language
     val unit = settings.distanceUnit
 
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
-        modifier = modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -195,7 +199,12 @@ fun TurnFocusSettingsSection(
                 onCheckedChange = { viewModel.setTurnFocusShortPhraseEnabled(it) },
                 testTag = "switch_turn_focus_short_phrase"
             )
+
+            HorizontalDivider()
+            SettingsCarBatteryStatusRow()
         }
+    }
+    CarConnectionHelpCard(language = lang)
     }
 }
 

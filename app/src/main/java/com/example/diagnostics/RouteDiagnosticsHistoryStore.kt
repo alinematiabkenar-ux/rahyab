@@ -45,7 +45,9 @@ data class PersistedRouteDiagnosticsRecord(
     val traceAttributesEnriched: Boolean = false,
     val traceStatus: String = if (traceAttributesEnriched) "ENRICHED_OK" else "FAILED",
     val traceFailureReason: String? = null,
-    val sanityWarning: String? = null
+    val sanityWarning: String? = null,
+    val traceChunkCount: Int = 1,
+    val traceChunkSummary: String? = null
 ) {
     fun toLastRouteDiagnostics(): LastRouteDiagnostics = LastRouteDiagnostics(
         maneuverCount = maneuverCount,
@@ -64,7 +66,9 @@ data class PersistedRouteDiagnosticsRecord(
         traceMethod = traceMethod,
         traceFailureCount = traceFailureCount,
         traceStatus = traceStatus,
-        traceFailureReason = traceFailureReason
+        traceFailureReason = traceFailureReason,
+        traceChunkCount = traceChunkCount,
+        traceChunkSummary = traceChunkSummary
     )
 }
 
@@ -132,7 +136,9 @@ object RouteDiagnosticsHistoryStore {
             traceAttributesEnriched = diag.traceAttributesEnriched,
             traceStatus = diag.traceStatus,
             traceFailureReason = diag.traceFailureReason?.let { AutomotiveDiagnosticsReport.sanitizeLine(it) },
-            sanityWarning = cleanWarn
+            sanityWarning = cleanWarn,
+            traceChunkCount = diag.traceChunkCount,
+            traceChunkSummary = diag.traceChunkSummary?.let { AutomotiveDiagnosticsReport.sanitizeLine(it) }
         )
         val updated = synchronized(lock) {
             val next = (listOf(rec) + _routes.value).sortedByDescending { it.timestampMs }.take(MAX_ROUTES)
@@ -170,6 +176,8 @@ object RouteDiagnosticsHistoryStore {
             append(",\"traceStatus\":").append(SimpleFlatJson.quote(r.traceStatus))
             append(",\"traceFailureReason\":").append(r.traceFailureReason?.let { SimpleFlatJson.quote(it) } ?: "null")
             append(",\"sanityWarning\":").append(r.sanityWarning?.let { SimpleFlatJson.quote(it) } ?: "null")
+            append(",\"traceChunkCount\":").append(r.traceChunkCount)
+            append(",\"traceChunkSummary\":").append(r.traceChunkSummary?.let { SimpleFlatJson.quote(it) } ?: "null")
             append("}")
         }
         append("\n]")
@@ -197,7 +205,9 @@ object RouteDiagnosticsHistoryStore {
                 traceAttributesEnriched = enrichedFlag,
                 traceStatus = f["traceStatus"] ?: if (enrichedFlag) "ENRICHED_OK" else "FAILED",
                 traceFailureReason = f["traceFailureReason"],
-                sanityWarning = f["sanityWarning"]
+                sanityWarning = f["sanityWarning"],
+                traceChunkCount = f["traceChunkCount"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1,
+                traceChunkSummary = f["traceChunkSummary"]
             )
         }
 }

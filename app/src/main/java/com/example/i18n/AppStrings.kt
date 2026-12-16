@@ -801,6 +801,16 @@ interface AppStrings {
     val safeModeDisabledMapMode: String; val safeModeDisabledBuiltInVoice: String; val safeModeDisabledTurnFocus3D: String; val safeModeDisabledCarRenderer: String; val safeModeDisabledRouteExtras: String
     val diagSectionMainThreadStalls: String; val diagNoMainThreadStalls: String
     val diagVoiceDictionaryLabel: String; val diagVoicePrerenderCacheHitsLabel: String
+    // CONNECT1 (C1, C5, C6, C7)
+    val diagSectionCarAttempts: String; val diagNoCarAttempts: String
+    val diagCarAttemptsStatusOk: String; val diagCarAttemptsStatusIncomplete: String
+    val diagCarAttemptsColdStart: String; val diagCarAttemptsWarmStart: String
+    val diagCarLiveResourcesLabel: String
+    val settingsBatteryRestricted: String; val settingsBatteryUnrestricted: String
+    val settingsFixBatteryButton: String; val settingsCarHelpTitle: String
+    val settingsCarHelpItems: List<String>
+    val diagTraceChunksLabel: String
+    val diagRoutingNotCheckedYet: String
 }
 
 val LocalAppStrings = compositionLocalOf<AppStrings> { EnglishStrings }
