@@ -1,8 +1,6 @@
 package com.example.navigation
 
 import com.example.RahYabApplication
-import com.example.data.local.ReportType
-import com.example.data.local.UserReportEntity
 import com.example.data.model.UsStateInfo
 import com.example.data.preferences.UserSettings
 import com.example.data.search.PlaceSearchResult
@@ -74,13 +72,8 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
     val isCarSessionActive: Boolean get() = isCarSessionConnected; val isPhoneUiInForeground: Boolean get() = phoneUiInForeground
     fun setPhoneUiInForeground(inForeground: Boolean) { phoneUiInForeground = inForeground }
 
-    fun resolveActiveLaneDisplaySurface(isScreenInteractiveOverride: Boolean? = null): LaneDisplaySurface {
-        if (isCarSessionConnected) return LaneDisplaySurface.ANDROID_AUTO
-        val interactive = isScreenInteractiveOverride ?: runCatching {
-            (app.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager)?.isInteractive ?: true
-        }.getOrDefault(true)
-        return if (phoneUiInForeground && interactive) LaneDisplaySurface.PHONE_SCREEN else LaneDisplaySurface.SCREEN_OFF
-    }
+    fun resolveActiveLaneDisplaySurface(isScreenInteractiveOverride: Boolean? = null): LaneDisplaySurface =
+        HubUtilityActions.resolveActiveLaneDisplaySurface(app, isCarSessionConnected, phoneUiInForeground, isScreenInteractiveOverride)
 
     fun attachPhoneDelegate(delegate: PhoneNavigationDelegate) {
         val prevOwner = ownerTracker.currentOwner
@@ -126,12 +119,7 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
     }
 
     fun evaluateStartupRecovery(nowMs: Long = System.currentTimeMillis()): RecoverableTripSnapshot? =
-        tripRecoveryCoordinator.evaluatePendingRecoveryOnStartup(
-            currentLoc = app.locationTracker.currentFix.value?.let { LatLon(it.lat, it.lon) },
-            installedRoutingPackCodes = runCatching { app.packManager.getInstalledRoutingPackCodes() }.getOrDefault(emptySet()),
-            isCurrentlyNavigating = navigationState.value.isNavigating,
-            nowMs = nowMs
-        )
+        HubUtilityActions.evaluateStartupRecovery(app, tripRecoveryCoordinator, navigationState.value, nowMs)
 
     fun resumePendingRecoveredTrip(): Boolean {
         val snap = tripRecoveryCoordinator.consumeForResume() ?: return false
@@ -303,25 +291,9 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
 
     fun reportRoadClosureAtCurrentLocation() {
         val delegate = phoneDelegate
-        if (delegate != null) {
-            delegate.onReportRoadClosure()
-            return
-        }
+        if (delegate != null) { delegate.onReportRoadClosure(); return }
         val loc = getValidRouteOrigin() ?: return
-        hubScope.launch(Dispatchers.IO) {
-            val now = System.currentTimeMillis()
-            app.database.userReportDao().insert(
-                UserReportEntity(
-                    type = ReportType.ROAD_CLOSURE.name,
-                    lat = loc.lat,
-                    lon = loc.lon,
-                    bearing = navigationState.value.snappedBearing,
-                    createdAt = now,
-                    expiresAt = now + 24 * 60 * 60_000L,
-                    note = ""
-                )
-            )
-        }
+        HubUtilityActions.insertRoadClosureReportAsync(app, hubScope, loc, navigationState.value.snappedBearing)
     }
 
     private fun startHeadlessDriverIfNeeded() {

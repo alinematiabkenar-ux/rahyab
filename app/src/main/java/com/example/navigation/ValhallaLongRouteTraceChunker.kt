@@ -127,7 +127,7 @@ object ValhallaLongRouteTraceChunker {
                 includeExtendedAttributes = includeExtendedAttributes,
                 executeTraceJson = executeTraceJson
             )
-            val summary = "1: ${single.method.code}/${single.status.name}"
+            val summary = "#1:${single.method.code}/${single.status.name}"
             return single.copy(chunkCount = 1, chunkSummary = summary)
         }
 
@@ -213,7 +213,7 @@ object ValhallaLongRouteTraceChunker {
             }
         }
 
-        val chunkSummary = "${chunks.size}: ${perChunkLabels.joinToString(", ")}"
+        val chunkSummary = perChunkLabels.joinToString(", ")
         if (succeededMethods.isEmpty()) {
             return TraceEnrichmentOutcome(
                 route = route,

@@ -208,8 +208,13 @@ object DiagnosticsFullReportBuilder {
             appendLine("${s.diagRoutingTimeMs}: ${effectiveRoute.routingTimeMs} ms")
             val reasonPart = effectiveRoute.traceFailureReason?.takeIf { it.isNotBlank() }?.let { ", reason=${AutomotiveDiagnosticsReport.sanitizeLine(it)}" }.orEmpty()
             appendLine("${s.diagTraceResultLabel}: ${effectiveRoute.traceMethod} (status=${effectiveRoute.traceStatus}, enriched=${effectiveRoute.traceAttributesEnriched}, ${s.diagTraceFailuresLabel}=${effectiveRoute.traceFailureCount}$reasonPart)")
-            val chunkDetail = effectiveRoute.traceChunkSummary?.takeIf { it.isNotBlank() }?.let { AutomotiveDiagnosticsReport.sanitizeLine(it) } ?: "${effectiveRoute.traceChunkCount}"
-            appendLine("${s.diagTraceChunksLabel}: $chunkDetail")
+            val chunkDetail = effectiveRoute.traceChunkSummary?.takeIf { it.isNotBlank() }?.let { AutomotiveDiagnosticsReport.sanitizeLine(it) }
+            val chunkLine = if (chunkDetail != null) {
+                "${s.diagTraceChunksLabel} (${effectiveRoute.traceChunkCount}): $chunkDetail"
+            } else {
+                "${s.diagTraceChunksLabel} (${effectiveRoute.traceChunkCount})"
+            }
+            appendLine(chunkLine)
             if (!effectiveRoute.sanityWarning.isNullOrBlank()) {
                 appendLine("${s.diagRoutingSanityWarningLabel}: ${effectiveRoute.sanityWarning}")
             }

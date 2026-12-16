@@ -485,8 +485,9 @@ fun DiagnosticsScreen(
                             value = (routeDiag.routingPackCode ?: navState.route?.routingPackCode)?.uppercase(Locale.US) ?: "—"
                         )
                         DiagKeyValueRow(strings.diagTraceResultLabel, "${routeDiag.traceMethod} (${routeDiag.traceStatus}, ${strings.diagTraceFailuresLabel}=${routeDiag.traceFailureCount})")
+                        val chunkLabel = "${strings.diagTraceChunksLabel} (${routeDiag.traceChunkCount})"
                         val chunkValue = routeDiag.traceChunkSummary?.takeIf { it.isNotBlank() } ?: "${routeDiag.traceChunkCount}"
-                        DiagKeyValueRow(strings.diagTraceChunksLabel, chunkValue)
+                        DiagKeyValueRow(chunkLabel, chunkValue)
                         DiagKeyValueRow(strings.diagManeuversCount, BilingualFormatter.formatNumber(routeDiag.maneuverCount, language))
                         DiagKeyValueRow(
                             label = strings.diagManeuversWithLanes,

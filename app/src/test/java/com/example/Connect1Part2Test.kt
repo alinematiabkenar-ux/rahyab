@@ -131,7 +131,8 @@ class Connect1Part2Test {
         assertEquals(TraceEnrichmentStatus.ENRICHED_OK, outcome.status)
         assertEquals(TraceMatchMethod.MAP_SNAP, outcome.method)
         assertEquals(chunks.size, outcome.chunkCount)
-        assertTrue(outcome.chunkSummary.orEmpty().startsWith("${chunks.size}:"))
+        assertTrue(outcome.chunkSummary.orEmpty().contains("#1:${TraceMatchMethod.MAP_SNAP.code}/ENRICHED_OK"))
+        assertTrue(outcome.chunkSummary.orEmpty().contains("#2:${TraceMatchMethod.EDGE_WALK.code}/ENRICHED_OK"))
         // Every shape point index 0..lastIndex receives speed limit 65 mph without overlap gaps/duplicates
         for (i in shape.indices) {
             assertEquals("Missing speed limit at shape index $i", 65, outcome.route.speedLimitsByShapeIndex[i])
@@ -166,7 +167,7 @@ class Connect1Part2Test {
                 lastRoute = reloaded.toLastRouteDiagnostics()
             )
         )
-        assertTrue(report.contains("Trace chunks (${outcome.chunkCount}):"))
+        assertTrue(report.contains("Trace chunks (${outcome.chunkCount}): ${outcome.chunkSummary}"))
     }
 
     @Test
