@@ -125,6 +125,55 @@ data class AdvancedRoadExitRecord(
     val milepoint: Double?,
     val travelDirection: String?,
     val bearingDeg: Double?,
+    val confidence: Double,
+    val polyline: String? = null,
+    val attributesJson: String? = null
+)
+
+data class AdvancedOsmLaneWayRecord(
+    val wayId: Long,
+    val sourcePubDate: String,
+    val highway: String,
+    val ref: String?,
+    val name: String?,
+    val oneway: String,
+    val isRamp: Boolean,
+    val lanes: Int?,
+    val lanesFwd: Int?,
+    val lanesBwd: Int?,
+    val lanesBothWays: Int?,
+    val turnLanes: String?,
+    val turnLanesFwd: String?,
+    val turnLanesBwd: String?,
+    val destinationLanes: String?,
+    val destinationRefLanes: String?,
+    val restrictedLanes: String?,
+    val changeLanes: String?,
+    val junctionRef: String?,
+    val destination: String?,
+    val destinationRef: String?,
+    val zLevel: Int?,
+    val bearingDeg: Double?,
+    val polyline: String,
+    val minLat: Double,
+    val minLon: Double,
+    val maxLat: Double,
+    val maxLon: Double,
+    val confidence: Double
+)
+
+data class AdvancedOsmExitNodeRecord(
+    val nodeId: Long,
+    val sourcePubDate: String,
+    val lat: Double,
+    val lon: Double,
+    val ref: String?,
+    val name: String?,
+    val exitTo: String?,
+    val destination: String?,
+    val destinationRef: String?,
+    val highwayRef: String?,
+    val isAlphanumericRef: Boolean,
     val confidence: Double
 )
 

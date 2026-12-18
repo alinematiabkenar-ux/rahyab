@@ -13,11 +13,28 @@ from regions import RegionSpec
 from schema import DatasetIngestionStats, record_dataset_stats
 
 ODOT_BASE = "https://gis.odot.state.or.us/arcgis1006/rest/services/agol/OTSDE_Resources/MapServer"
+ODOT_TRANSGIS_BASE = "https://gis.odot.state.or.us/arcgis1006/rest/services/transgis/catalog/MapServer"
 EUGENE_SIGNALS_URL = "https://services3.arcgis.com/F7NiRLGNbA2hh7gE/arcgis/rest/services/EugTrafficSignals/FeatureServer/0"
 EUGENE_SPEEDS_URL = "https://services3.arcgis.com/F7NiRLGNbA2hh7gE/arcgis/rest/services/SSLSpeeds/FeatureServer/0"
 LANE_SIGNALS_URL = "https://services5.arcgis.com/9s1YtFmLS0YTl10F/arcgis/rest/services/Lane_County_Traffic_Signals/FeatureServer/0"
 LANE_ROADS_URL = "https://services5.arcgis.com/9s1YtFmLS0YTl10F/arcgis/rest/services/Lane_County_Road_Centerlines/FeatureServer/0"
 LANE_RESTRICTIONS_URL = "https://lcmaps.lanecounty.org/arcgis/rest/services/LaneCountyMaps/RoadRestrictions/MapServer/0"
+
+
+def _normalize_pub_date(raw: Any, fallback: str = "") -> str:
+    """Normalize ODOT TransGIS MM/DD/YYYY or YYYY strings to ISO YYYY-MM-DD / YYYY."""
+    s = _clean_str(raw)
+    if not s:
+        return fallback
+    parts = s.split("/")
+    if len(parts) == 3 and len(parts[2]) == 4:
+        try:
+            m, d, y = int(parts[0]), int(parts[1]), int(parts[2])
+            if 1 <= m <= 12 and 1 <= d <= 31 and 1990 <= y <= 2100:
+                return f"{y:04d}-{m:02d}-{d:02d}"
+        except ValueError:
+            pass
+    return s
 
 
 def _bump(reasons: dict[str, int], reason: str) -> None:
@@ -163,6 +180,7 @@ def ingest_oregon(
     region: RegionSpec,
     cache_dir: Path | None = None,
     include_odot_fc: bool = True,
+    include_odot_transgis: bool = True,
 ) -> list[DatasetIngestionStats]:
     all_stats: list[DatasetIngestionStats] = []
     all_stats.append(_ingest_odot_posted_speeds(conn, region, cache_dir))
@@ -170,6 +188,11 @@ def ingest_oregon(
     all_stats.append(_ingest_odot_signed_routes(conn, region, cache_dir))
     all_stats.append(_ingest_odot_highway_connections(conn, region, cache_dir))
     all_stats.append(_ingest_odot_state_highways(conn, region, cache_dir))
+    if include_odot_transgis:
+        all_stats.append(_ingest_odot_transgis_state_lanes(conn, region, cache_dir))
+        all_stats.append(_ingest_odot_transgis_non_state_lanes(conn, region, cache_dir))
+        all_stats.append(_ingest_odot_transgis_turn_lanes(conn, region, 378, "left_turn_bay", "odot_transgis_left_turn_lanes", "ODOT TransGIS Left Turn Lanes (Layer 378)", cache_dir))
+        all_stats.append(_ingest_odot_transgis_turn_lanes(conn, region, 379, "right_turn_bay", "odot_transgis_right_turn_lanes", "ODOT TransGIS Right Turn Lanes (Layer 379)", cache_dir))
     if include_odot_fc:
         all_stats.append(_ingest_odot_functional_class(conn, region, cache_dir))
     all_stats.append(_ingest_eugene_signals(conn, region, cache_dir))
@@ -904,5 +927,307 @@ def _ingest_lane_county_restrictions(conn: sqlite3.Connection, region: RegionSpe
             ),
         )
         stats.records_accepted += 1
+    record_dataset_stats(conn, stats)
+    return stats
+
+
+def _is_lrm_divided_or_oneway(
+    rdwy_id: str | None,
+    sfx: str | None,
+    begmp: float | None,
+    endmp: float | None,
+    rdwy2_intervals: dict[tuple[str, str], list[tuple[float, float]]],
+    hwy_key: tuple[str, str],
+) -> bool:
+    """Return True strictly when ODOT L126 feature represents a single directional carriageway."""
+    if rdwy_id == "2":
+        return True
+    # Non-'00' suffix identifies ramp connectors / frontage roads / couplet branches
+    if sfx and sfx != "00":
+        return True
+    if begmp is None or endmp is None:
+        return False
+    lo, hi = (begmp, endmp) if begmp <= endmp else (endmp, begmp)
+    for b2, e2 in rdwy2_intervals.get(hwy_key, ()):
+        if lo < e2 and hi > b2:
+            return True
+    return False
+
+
+def _ingest_odot_transgis_state_lanes(
+    conn: sqlite3.Connection,
+    region: RegionSpec,
+    cache_dir: Path | None,
+) -> DatasetIngestionStats:
+    url = f"{ODOT_TRANSGIS_BASE}/126"
+    meta = fetch_layer_metadata(url, cache_dir=cache_dir)
+    reasons: dict[str, int] = {}
+    stats = DatasetIngestionStats(
+        dataset_id="odot_transgis_state_lanes",
+        source_agency="Oregon DOT (ODOT)",
+        dataset_name="ODOT TransGIS Number of Lanes - State Highways (Layer 126)",
+        source_url=url,
+        source_pub_date=format_arcgis_pub_date(meta),
+        license="Public Domain / Oregon Open Data",
+        attribution="Oregon Department of Transportation (ODOT TransGIS)",
+        rejection_reasons=reasons,
+    )
+    fields = "OBJECTID,HWYNAME,HWYNUMB,ST_HWY_SFX,RDWY_ID,MLGE_TYP,OVLP_CD,BEGMP,ENDMP,NO_LANES,LRM_KEY,LRS_KEY,EFFECTV_DT,GIS_PRC_DT"
+    features = list(iter_arcgis_features(url, out_fields=fields, bbox=region.bbox, cache_dir=cache_dir))
+
+    # Pass 1: index all RDWY_ID='2' milepoint intervals so we distinguish divided directional carriageways
+    # from undivided two-way total lane counts without ever dividing two-way totals by 2.
+    rdwy2_intervals: dict[tuple[str, str], list[tuple[float, float]]] = {}
+    for feat in features:
+        attrs = feat.get("attributes") or {}
+        if _clean_str(attrs.get("RDWY_ID")) == "2":
+            key = (_clean_str(attrs.get("HWYNUMB")) or "", _clean_str(attrs.get("ST_HWY_SFX")) or "00")
+            b, e = _clean_float(attrs.get("BEGMP")), _clean_float(attrs.get("ENDMP"))
+            if b is not None and e is not None:
+                rdwy2_intervals.setdefault(key, []).append((min(b, e), max(b, e)))
+
+    latest_pub = stats.source_pub_date
+    for feat in features:
+        stats.records_downloaded += 1
+        attrs = feat.get("attributes") or {}
+        paths = (feat.get("geometry") or {}).get("paths") or []
+        if not paths:
+            stats.records_rejected += 1
+            _bump(reasons, "missing_geometry")
+            continue
+        no_lanes = _clean_int(attrs.get("NO_LANES"))
+        if no_lanes is None or no_lanes < 1 or no_lanes > 16:
+            stats.records_rejected += 1
+            _bump(reasons, "missing_or_invalid_lane_count")
+            continue
+
+        hwy_name = _clean_str(attrs.get("HWYNAME"))
+        hwy_num = _clean_str(attrs.get("HWYNUMB"))
+        sfx = _clean_str(attrs.get("ST_HWY_SFX")) or "00"
+        rdwy_id = _clean_str(attrs.get("RDWY_ID"))
+        lrm_key = _clean_str(attrs.get("LRM_KEY"))
+        begmp = _clean_float(attrs.get("BEGMP"))
+        endmp = _clean_float(attrs.get("ENDMP"))
+        is_ramp = 1 if (sfx != "00" or (hwy_name and "CONN" in hwy_name.upper())) else 0
+        is_dir = _is_lrm_divided_or_oneway(rdwy_id, sfx, begmp, endmp, rdwy2_intervals, (hwy_num or "", sfx))
+
+        # Only populate `through_lanes` when verified directional (one carriageway or ramp/connector).
+        # For undivided two-way segments, preserve `total_lanes` in attributes_json with through_lanes=NULL!
+        if is_dir:
+            lane_count_scope = "directional_carriageway"
+            verified_through = no_lanes
+            dir_lanes = no_lanes
+            oneway = "FT"
+            travel_dir = "D" if (lrm_key and len(lrm_key) >= 6 and lrm_key[5:6].upper() == "D") else "I"
+            is_divided = 1
+        else:
+            lane_count_scope = "total_two_way"
+            verified_through = None
+            dir_lanes = None
+            oneway = "BOTH"
+            travel_dir = "BOTH"
+            is_divided = 0
+
+        pub_dt = _normalize_pub_date(attrs.get("GIS_PRC_DT") or attrs.get("EFFECTV_DT"), stats.source_pub_date)
+        if pub_dt > latest_pub:
+            latest_pub = pub_dt
+        ident = _normalize_odot_hwy_ident(hwy_name, hwy_num)
+        extra = {
+            "lane_count_scope": lane_count_scope,
+            "total_lanes": no_lanes,
+            "directional_lanes": dir_lanes,
+            "lane_role": "ramp_travel" if is_ramp else "travel_lanes",
+            "hwynumb": hwy_num,
+            "st_hwy_sfx": sfx,
+            "rdwy_id": rdwy_id,
+            "lrm_key": lrm_key,
+            "begmp": begmp,
+            "endmp": endmp,
+        }
+        added = _insert_polyline_paths(
+            conn,
+            region,
+            stats.dataset_id,
+            paths,
+            {
+                "source_record_id": str(attrs.get("OBJECTID") or stats.records_downloaded),
+                "source_pub_date": pub_dt,
+                "road_name": hwy_name,
+                "route_ref": ident,
+                "road_identifier": ident,
+                "highway_type": "ramp_connector" if is_ramp else "state_highway",
+                "is_ramp": is_ramp,
+                "is_divided": is_divided,
+                "oneway": oneway,
+                "travel_direction": travel_dir,
+                "through_lanes": verified_through,
+                "turn_lanes": None,
+                "confidence": 0.94 if is_dir else 0.88,
+                "attributes_json": json.dumps(extra, separators=(",", ":")),
+            },
+            reasons,
+        )
+        if added > 0:
+            stats.records_accepted += 1
+        else:
+            stats.records_rejected += 1
+    if latest_pub:
+        stats.source_pub_date = latest_pub
+    record_dataset_stats(conn, stats)
+    return stats
+
+
+def _ingest_odot_transgis_non_state_lanes(
+    conn: sqlite3.Connection,
+    region: RegionSpec,
+    cache_dir: Path | None,
+) -> DatasetIngestionStats:
+    url = f"{ODOT_TRANSGIS_BASE}/347"
+    meta = fetch_layer_metadata(url, cache_dir=cache_dir)
+    reasons: dict[str, int] = {}
+    stats = DatasetIngestionStats(
+        dataset_id="odot_transgis_non_state_lanes",
+        source_agency="Oregon DOT (ODOT)",
+        dataset_name="ODOT TransGIS Number of Lanes - Non-State (Layer 347)",
+        source_url=url,
+        source_pub_date=format_arcgis_pub_date(meta),
+        license="Public Domain / Oregon Open Data",
+        attribution="Oregon Department of Transportation (ODOT TransGIS)",
+        rejection_reasons=reasons,
+    )
+    fields = "OBJECTID,LRM_KEY,BEGMP,ENDMP,NO_LANES,EFFECTV_DT,GIS_PRC_DT"
+    latest_pub = stats.source_pub_date
+    for feat in iter_arcgis_features(url, out_fields=fields, bbox=region.bbox, cache_dir=cache_dir):
+        stats.records_downloaded += 1
+        attrs = feat.get("attributes") or {}
+        paths = (feat.get("geometry") or {}).get("paths") or []
+        if not paths:
+            stats.records_rejected += 1
+            _bump(reasons, "missing_geometry")
+            continue
+        no_lanes = _clean_int(attrs.get("NO_LANES"))
+        if no_lanes is None or no_lanes < 1 or no_lanes > 16:
+            stats.records_rejected += 1
+            _bump(reasons, "missing_or_invalid_lane_count")
+            continue
+        pub_dt = _normalize_pub_date(attrs.get("GIS_PRC_DT") or attrs.get("EFFECTV_DT"), stats.source_pub_date)
+        if pub_dt > latest_pub:
+            latest_pub = pub_dt
+        lrm_key = _clean_str(attrs.get("LRM_KEY"))
+        extra = {
+            "lane_count_scope": "non_state_total",
+            "total_lanes": no_lanes,
+            "directional_lanes": None,
+            "lrm_key": lrm_key,
+            "begmp": _clean_float(attrs.get("BEGMP")),
+            "endmp": _clean_float(attrs.get("ENDMP")),
+        }
+        added = _insert_polyline_paths(
+            conn,
+            region,
+            stats.dataset_id,
+            paths,
+            {
+                "source_record_id": str(attrs.get("OBJECTID") or lrm_key or stats.records_downloaded),
+                "source_pub_date": pub_dt,
+                "road_name": None,
+                "road_identifier": lrm_key,
+                "highway_type": "non_state_road",
+                "through_lanes": None,  # Total road lanes only; never divide by 2!
+                "turn_lanes": None,
+                "confidence": 0.85,
+                "attributes_json": json.dumps(extra, separators=(",", ":")),
+            },
+            reasons,
+        )
+        if added > 0:
+            stats.records_accepted += 1
+        else:
+            stats.records_rejected += 1
+    if latest_pub:
+        stats.source_pub_date = latest_pub
+    record_dataset_stats(conn, stats)
+    return stats
+
+
+def _ingest_odot_transgis_turn_lanes(
+    conn: sqlite3.Connection,
+    region: RegionSpec,
+    layer_id: int,
+    lane_role: str,
+    dataset_id: str,
+    dataset_name: str,
+    cache_dir: Path | None,
+) -> DatasetIngestionStats:
+    url = f"{ODOT_TRANSGIS_BASE}/{layer_id}"
+    meta = fetch_layer_metadata(url, cache_dir=cache_dir)
+    reasons: dict[str, int] = {}
+    stats = DatasetIngestionStats(
+        dataset_id=dataset_id,
+        source_agency="Oregon DOT (ODOT)",
+        dataset_name=dataset_name,
+        source_url=url,
+        source_pub_date=format_arcgis_pub_date(meta),
+        license="Public Domain / Oregon Open Data",
+        attribution="Oregon Department of Transportation (ODOT TransGIS)",
+        rejection_reasons=reasons,
+    )
+    fields = "OBJECTID,HWYNAME,HWYNUMB,ST_HWY_SFX,RDWY_ID,BEGMP,ENDMP,SURF_CD,LN_WD_FT,LRM_KEY,EFFECTV_DT,GIS_PRC_DT"
+    latest_pub = stats.source_pub_date
+    for feat in iter_arcgis_features(url, out_fields=fields, bbox=region.bbox, cache_dir=cache_dir):
+        stats.records_downloaded += 1
+        attrs = feat.get("attributes") or {}
+        paths = (feat.get("geometry") or {}).get("paths") or []
+        if not paths:
+            stats.records_rejected += 1
+            _bump(reasons, "missing_geometry")
+            continue
+        hwy_name = _clean_str(attrs.get("HWYNAME"))
+        hwy_num = _clean_str(attrs.get("HWYNUMB"))
+        sfx = _clean_str(attrs.get("ST_HWY_SFX")) or "00"
+        ident = _normalize_odot_hwy_ident(hwy_name, hwy_num)
+        pub_dt = _normalize_pub_date(attrs.get("GIS_PRC_DT") or attrs.get("EFFECTV_DT"), stats.source_pub_date)
+        if pub_dt > latest_pub:
+            latest_pub = pub_dt
+        extra = {
+            "lane_count_scope": "turn_bay",
+            "lane_role": lane_role,
+            "left_turn_lanes": 1 if lane_role == "left_turn_bay" else 0,
+            "right_turn_lanes": 1 if lane_role == "right_turn_bay" else 0,
+            "turn_lane_width_ft": _clean_int(attrs.get("LN_WD_FT")),
+            "surface_code": _clean_str(attrs.get("SURF_CD")),
+            "hwynumb": hwy_num,
+            "st_hwy_sfx": sfx,
+            "rdwy_id": _clean_str(attrs.get("RDWY_ID")),
+            "lrm_key": _clean_str(attrs.get("LRM_KEY")),
+            "begmp": _clean_float(attrs.get("BEGMP")),
+            "endmp": _clean_float(attrs.get("ENDMP")),
+        }
+        added = _insert_polyline_paths(
+            conn,
+            region,
+            stats.dataset_id,
+            paths,
+            {
+                "source_record_id": str(attrs.get("OBJECTID") or stats.records_downloaded),
+                "source_pub_date": pub_dt,
+                "road_name": hwy_name,
+                "route_ref": ident,
+                "road_identifier": ident,
+                "highway_type": lane_role,
+                "is_ramp": 1 if sfx != "00" else 0,
+                "through_lanes": None,
+                "turn_lanes": None,  # Never fabricate full intersection turn:lanes string from turn-bay width!
+                "confidence": 0.92,
+                "attributes_json": json.dumps(extra, separators=(",", ":")),
+            },
+            reasons,
+        )
+        if added > 0:
+            stats.records_accepted += 1
+        else:
+            stats.records_rejected += 1
+    if latest_pub:
+        stats.source_pub_date = latest_pub
     record_dataset_stats(conn, stats)
     return stats

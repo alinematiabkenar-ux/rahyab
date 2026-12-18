@@ -106,6 +106,9 @@ def inspect_pack_for_manifest(
             "traffic_signals": conn.execute("SELECT COUNT(*) FROM traffic_signals").fetchone()[0],
             "highway_exits": conn.execute("SELECT COUNT(*) FROM highway_exits").fetchone()[0],
             "road_restrictions": conn.execute("SELECT COUNT(*) FROM road_restrictions").fetchone()[0],
+            "verified_through_lanes": conn.execute("SELECT COUNT(*) FROM road_segments WHERE through_lanes IS NOT NULL AND through_lanes > 0").fetchone()[0],
+            "usable_turn_lanes": conn.execute("SELECT COUNT(*) FROM road_segments WHERE turn_lanes IS NOT NULL AND TRIM(turn_lanes) <> ''").fetchone()[0],
+            "verified_signed_exits": conn.execute("SELECT COUNT(*) FROM highway_exits WHERE exit_number IS NOT NULL AND TRIM(exit_number) <> ''").fetchone()[0],
         }
     finally:
         conn.close()

@@ -26,9 +26,13 @@ class AdvancedRoadDataReader(
     private val sqliteDriver: SQLiteDriver = BundledSQLiteDriver()
 ) {
     private val validationCache = ConcurrentHashMap<String, Pair<Long, Boolean>>()
+    private val tableCache = ConcurrentHashMap<String, Pair<Long, Set<String>>>()
+    private val exitColsCache = ConcurrentHashMap<String, Pair<Long, Set<String>>>()
 
     fun clearCaches() {
         validationCache.clear()
+        tableCache.clear()
+        exitColsCache.clear()
     }
 
     fun hasAnyValidPack(): Boolean = activeFiles().any { isSchemaSupported(it) }
@@ -43,6 +47,38 @@ class AdvancedRoadDataReader(
         val ok = validatePackFile(file) != null
         validationCache[path] = mtime to ok
         return ok
+    }
+
+    private fun hasOptionalTable(file: File, tableName: String): Boolean {
+        val path = file.absolutePath
+        val mtime = file.lastModified()
+        val cached = tableCache[path]
+        if (cached != null && cached.first == mtime) return tableName in cached.second
+        val tables = runCatching {
+            val conn = sqliteDriver.open(path)
+            try { readTableNames(conn) } finally { conn.close() }
+        }.getOrDefault(emptySet())
+        tableCache[path] = mtime to tables
+        return tableName in tables
+    }
+
+    private fun readExitColumns(file: File): Set<String> {
+        val path = file.absolutePath
+        val mtime = file.lastModified()
+        exitColsCache[path]?.let { (cachedMtime, cols) ->
+            if (cachedMtime == mtime) return cols
+        }
+        val cols = runCatching {
+            val conn = sqliteDriver.open(path)
+            try {
+                val out = HashSet<String>()
+                val stmt = conn.prepare("PRAGMA table_info(highway_exits)")
+                try { while (stmt.step()) out.add(stmt.getText(1).lowercase()) } finally { stmt.close() }
+                out
+            } finally { conn.close() }
+        }.getOrDefault(emptySet())
+        exitColsCache[path] = mtime to cols
+        return cols
     }
 
     fun validatePackFile(file: File): ValidatedAdvancedRoadDbMeta? {
@@ -142,26 +178,105 @@ class AdvancedRoadDataReader(
     fun queryExitsInBounds(
         minLat: Double, maxLat: Double, minLon: Double, maxLon: Double,
         limitPerPack: Int = 500, files: List<File> = activeFiles()
-    ): List<AdvancedRoadExitRecord> = queryBounds(
-        files = files,
-        sql = """
-            SELECT e.id, e.dataset_id, COALESCE(e.source_pub_date, ''), e.lat, e.lon,
-                   e.road_identifier, e.highway_name, e.highway_number, e.exit_number,
-                   e.connection_name, e.ramp_type, e.milepoint, e.travel_direction,
-                   e.bearing_deg, e.confidence
-            FROM highway_exits e JOIN highway_exits_rtree r ON r.id = e.id
-            WHERE r.min_lon <= ? AND r.max_lon >= ? AND r.min_lat <= ? AND r.max_lat >= ?
-            LIMIT ?
-        """.trimIndent(),
-        minLat = minLat, maxLat = maxLat, minLon = minLon, maxLon = maxLon, limitPerPack = limitPerPack
-    ) { stmt ->
-        AdvancedRoadExitRecord(
-            id = stmt.getLong(0), datasetId = stmt.getText(1), sourcePubDate = stmt.getText(2),
-            lat = stmt.getDouble(3), lon = stmt.getDouble(4), roadIdentifier = stmt.textOrNull(5),
-            highwayName = stmt.textOrNull(6), highwayNumber = stmt.textOrNull(7), exitNumber = stmt.textOrNull(8),
-            connectionName = stmt.textOrNull(9), rampType = stmt.textOrNull(10), milepoint = stmt.doubleOrNull(11),
-            travelDirection = stmt.textOrNull(12), bearingDeg = stmt.doubleOrNull(13), confidence = stmt.getDouble(14)
-        )
+    ): List<AdvancedRoadExitRecord> {
+        if (files.isEmpty()) return emptyList()
+        val out = mutableListOf<AdvancedRoadExitRecord>()
+        for (file in files) {
+            if (!isSchemaSupported(file)) continue
+            val cols = readExitColumns(file)
+            val polyExpr = if ("polyline" in cols) "e.polyline" else "NULL"
+            val attrExpr = if ("attributes_json" in cols) "e.attributes_json" else "NULL"
+            val sql = """
+                SELECT e.id, e.dataset_id, COALESCE(e.source_pub_date, ''), e.lat, e.lon,
+                       e.road_identifier, e.highway_name, e.highway_number, e.exit_number,
+                       e.connection_name, e.ramp_type, e.milepoint, e.travel_direction,
+                       e.bearing_deg, e.confidence, $polyExpr, $attrExpr
+                FROM highway_exits e JOIN highway_exits_rtree r ON r.id = e.id
+                WHERE r.min_lon <= ? AND r.max_lon >= ? AND r.min_lat <= ? AND r.max_lat >= ?
+                LIMIT ?
+            """.trimIndent()
+            out.addAll(
+                queryBounds(listOf(file), sql, minLat, maxLat, minLon, maxLon, limitPerPack) { stmt ->
+                    AdvancedRoadExitRecord(
+                        id = stmt.getLong(0), datasetId = stmt.getText(1), sourcePubDate = stmt.getText(2),
+                        lat = stmt.getDouble(3), lon = stmt.getDouble(4), roadIdentifier = stmt.textOrNull(5),
+                        highwayName = stmt.textOrNull(6), highwayNumber = stmt.textOrNull(7), exitNumber = stmt.textOrNull(8),
+                        connectionName = stmt.textOrNull(9), rampType = stmt.textOrNull(10), milepoint = stmt.doubleOrNull(11),
+                        travelDirection = stmt.textOrNull(12), bearingDeg = stmt.doubleOrNull(13), confidence = stmt.getDouble(14),
+                        polyline = stmt.textOrNull(15), attributesJson = stmt.textOrNull(16)
+                    )
+                }
+            )
+        }
+        return out
+    }
+
+    fun queryOsmLaneWaysNear(
+        lat: Double, lon: Double, padDeg: Double = 0.0008, limitPerPack: Int = 64, files: List<File> = activeFiles()
+    ): List<AdvancedOsmLaneWayRecord> = queryOsmLaneWaysInBounds(
+        lat - padDeg, lat + padDeg, lon - padDeg, lon + padDeg, limitPerPack, files
+    )
+
+    fun queryOsmLaneWaysInBounds(
+        minLat: Double, maxLat: Double, minLon: Double, maxLon: Double,
+        limitPerPack: Int = 250, files: List<File> = activeFiles()
+    ): List<AdvancedOsmLaneWayRecord> {
+        val eligible = files.filter { hasOptionalTable(it, "osm_lane_ways") && hasOptionalTable(it, "osm_lane_ways_rtree") }
+        if (eligible.isEmpty()) return emptyList()
+        return queryBounds(
+            files = eligible,
+            sql = """
+                SELECT w.way_id, COALESCE(w.source_pub_date, ''), COALESCE(w.highway, ''), w.ref, w.name,
+                       COALESCE(w.oneway, ''), w.is_ramp, w.lanes, w.lanes_fwd, w.lanes_bwd, w.lanes_both_ways,
+                       w.turn_lanes, w.turn_lanes_fwd, w.turn_lanes_bwd, w.destination_lanes, w.destination_ref_lanes,
+                       w.restricted_lanes, w.change_lanes, w.junction_ref, w.destination, w.destination_ref,
+                       w.z_level, w.bearing_deg, w.polyline, w.min_lat, w.min_lon, w.max_lat, w.max_lon, w.confidence
+                FROM osm_lane_ways w JOIN osm_lane_ways_rtree r ON r.id = w.way_id
+                WHERE r.min_lon <= ? AND r.max_lon >= ? AND r.min_lat <= ? AND r.max_lat >= ?
+                LIMIT ?
+            """.trimIndent(),
+            minLat = minLat, maxLat = maxLat, minLon = minLon, maxLon = maxLon, limitPerPack = limitPerPack
+        ) { stmt ->
+            AdvancedOsmLaneWayRecord(
+                wayId = stmt.getLong(0), sourcePubDate = stmt.getText(1), highway = stmt.getText(2),
+                ref = stmt.textOrNull(3), name = stmt.textOrNull(4), oneway = stmt.getText(5),
+                isRamp = stmt.getLong(6) != 0L, lanes = stmt.intOrNull(7), lanesFwd = stmt.intOrNull(8),
+                lanesBwd = stmt.intOrNull(9), lanesBothWays = stmt.intOrNull(10),
+                turnLanes = stmt.textOrNull(11), turnLanesFwd = stmt.textOrNull(12), turnLanesBwd = stmt.textOrNull(13),
+                destinationLanes = stmt.textOrNull(14), destinationRefLanes = stmt.textOrNull(15),
+                restrictedLanes = stmt.textOrNull(16), changeLanes = stmt.textOrNull(17),
+                junctionRef = stmt.textOrNull(18), destination = stmt.textOrNull(19), destinationRef = stmt.textOrNull(20),
+                zLevel = stmt.intOrNull(21), bearingDeg = stmt.doubleOrNull(22), polyline = stmt.getText(23),
+                minLat = stmt.getDouble(24), minLon = stmt.getDouble(25), maxLat = stmt.getDouble(26),
+                maxLon = stmt.getDouble(27), confidence = stmt.getDouble(28)
+            )
+        }
+    }
+
+    fun queryOsmExitNodesInBounds(
+        minLat: Double, maxLat: Double, minLon: Double, maxLon: Double,
+        limitPerPack: Int = 64, files: List<File> = activeFiles()
+    ): List<AdvancedOsmExitNodeRecord> {
+        val eligible = files.filter { hasOptionalTable(it, "osm_exit_nodes") && hasOptionalTable(it, "osm_exit_nodes_rtree") }
+        if (eligible.isEmpty()) return emptyList()
+        return queryBounds(
+            files = eligible,
+            sql = """
+                SELECT n.node_id, COALESCE(n.source_pub_date, ''), n.lat, n.lon, n.ref, n.name,
+                       n.exit_to, n.destination, n.destination_ref, n.highway_ref, n.is_alphanumeric_ref, n.confidence
+                FROM osm_exit_nodes n JOIN osm_exit_nodes_rtree r ON r.id = n.node_id
+                WHERE r.min_lon <= ? AND r.max_lon >= ? AND r.min_lat <= ? AND r.max_lat >= ?
+                LIMIT ?
+            """.trimIndent(),
+            minLat = minLat, maxLat = maxLat, minLon = minLon, maxLon = maxLon, limitPerPack = limitPerPack
+        ) { stmt ->
+            AdvancedOsmExitNodeRecord(
+                nodeId = stmt.getLong(0), sourcePubDate = stmt.getText(1), lat = stmt.getDouble(2),
+                lon = stmt.getDouble(3), ref = stmt.textOrNull(4), name = stmt.textOrNull(5),
+                exitTo = stmt.textOrNull(6), destination = stmt.textOrNull(7), destinationRef = stmt.textOrNull(8),
+                highwayRef = stmt.textOrNull(9), isAlphanumericRef = stmt.getLong(10) != 0L, confidence = stmt.getDouble(11)
+            )
+        }
     }
 
     fun queryRestrictionsInBounds(

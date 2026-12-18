@@ -213,7 +213,7 @@ class EnhancementPipelineTests(unittest.TestCase):
         _, (min_lat, min_lon, max_lat, max_lon), brg = norm
         poly = encode_polyline6(pts)
 
-        def fake_ingest_oregon(conn: sqlite3.Connection, spec, cache_dir=None, include_odot_fc=True):
+        def fake_ingest_oregon(conn: sqlite3.Connection, spec, cache_dir=None, include_odot_fc=True, include_odot_transgis=True):
             conn.execute(
                 """
                 INSERT INTO road_segments(
@@ -264,6 +264,8 @@ class EnhancementPipelineTests(unittest.TestCase):
                     build_version="test-v1",
                     coverage_out=cov_json,
                     skip_overture=False,
+                    skip_osm_lanes=True,
+                    skip_hpms=True,
                 )
 
             self.assertEqual(summary["overture_status"], "unavailable")
@@ -294,6 +296,8 @@ class EnhancementPipelineTests(unittest.TestCase):
                     out_path=out_db_skip,
                     build_version="test-v1",
                     skip_overture=True,
+                    skip_osm_lanes=True,
+                    skip_hpms=True,
                 )
             self.assertEqual(summary_skip["overture_status"], "skipped")
             self.assertIsNone(summary_skip["overture_error"])
@@ -384,6 +388,100 @@ class EnhancementPipelineTests(unittest.TestCase):
             merged = merge_manifest(existing_path, [entry])
             ids = [p["id"] for p in merged["packs"]]
             self.assertEqual(ids, ["or_advanced_roads", "wa_advanced_roads"])
+
+
+    def test_odot_transgis_helpers_and_osm_exit_validation(self) -> None:
+        from sources_oregon import _is_lrm_divided_or_oneway, _normalize_pub_date
+        from sources_osm_lanes import (
+            _OsmBatchWriter,
+            _resolve_directional_segment_lanes,
+            has_usable_turn_lane_tokens,
+            normalize_signed_exit_ref,
+        )
+
+        # Date normalization
+        self.assertEqual(_normalize_pub_date("06/17/2026"), "2026-06-17")
+        self.assertEqual(_normalize_pub_date("2025"), "2025")
+
+        # Divided vs two-way undivided classification
+        rdwy2 = {("069", "00"): [(4.37, 11.34)]}
+        self.assertTrue(_is_lrm_divided_or_oneway("2", "00", 5.0, 6.0, rdwy2, ("069", "00")))
+        self.assertTrue(_is_lrm_divided_or_oneway("1", "00", 5.0, 6.0, rdwy2, ("069", "00")))
+        self.assertTrue(_is_lrm_divided_or_oneway("1", "WR", 195.0, 195.7, {}, ("001", "WR")))
+        self.assertFalse(_is_lrm_divided_or_oneway("1", "00", 1.0, 2.0, rdwy2, ("069", "00")))
+
+        # Signed exit ref validator rejects route numbers / mileposts / junk, preserves alphanumeric suffixes
+        self.assertEqual(normalize_signed_exit_ref("195"), ("195", False, None))
+        self.assertEqual(normalize_signed_exit_ref("195a"), ("195A", True, None))
+        self.assertEqual(normalize_signed_exit_ref("12-B"), ("12B", True, None))
+        self.assertEqual(normalize_signed_exit_ref("195A;195B"), ("195A;195B", True, None))
+        for bad_ref in ("I-5", "US 97", "OR-99", "MP 195", "Exit 195", "North", ""):
+            norm, _, rej = normalize_signed_exit_ref(bad_ref)
+            self.assertIsNone(norm, f"Expected rejection for {bad_ref}")
+            self.assertIsNotNone(rej)
+
+        # Turn lane tokens check
+        self.assertTrue(has_usable_turn_lane_tokens("left|through|through;right"))
+        self.assertTrue(has_usable_turn_lane_tokens("left||right"))
+        self.assertFalse(has_usable_turn_lane_tokens("||"))
+        self.assertFalse(has_usable_turn_lane_tokens("none|none"))
+        self.assertFalse(has_usable_turn_lane_tokens("invalid_token"))
+
+        # Never divide two-way lanes by 2!
+        thr, turns, scope = _resolve_directional_segment_lanes("primary", "BOTH", 4, None, None, "left|through|through|right", None, None)
+        self.assertIsNone(thr)
+        self.assertIsNone(turns)
+        self.assertEqual(scope, "total_two_way")
+
+        # Reversed oneway=-1 pulls backward lanes and backward turn:lanes
+        thr_r, turns_r, scope_r = _resolve_directional_segment_lanes("motorway", "-1", 3, 2, 3, None, "left|through", "through|through|slight_right")
+        self.assertEqual(thr_r, 3)
+        self.assertEqual(turns_r, "through|through|slight_right")
+        self.assertEqual(scope_r, "oneway_osm")
+
+        # End-to-end _OsmBatchWriter writes R*Tree-indexed tables and detailed coverage report
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "or_osm_test.db"
+            conn = sqlite3.connect(str(db_path))
+            init_advanced_roads_schema(conn)
+            conn.executemany(
+                "INSERT INTO meta(key, value) VALUES (?, ?)",
+                [("schema_version", "1"), ("pack_format", "rahyab_advanced_roads_v1"), ("region_id", "or")],
+            )
+            w = _OsmBatchWriter(conn, get_region_spec("or"), "2026-12-18")
+            w.add_exit_node(101, 44.085, -123.045, {"highway": "motorway_junction", "ref": "195A", "destination": "Beltline West"})
+            w.add_exit_node(102, 44.086, -123.045, {"highway": "motorway_junction", "ref": "I-5"})  # rejected
+            w.add_way(
+                201,
+                [(44.080, -123.045), (44.085, -123.045)],
+                {
+                    "highway": "motorway",
+                    "ref": "I 5",
+                    "oneway": "-1",
+                    "lanes": "3",
+                    "lanes:both_ways": "1",
+                    "turn:lanes:backward": "through|through|slight_right",
+                    "hov:lanes:backward": "designated||",
+                    "junction:ref": "195B",
+                },
+            )
+            w.flush()
+            record_dataset_stats(conn, w.way_stats)
+            record_dataset_stats(conn, w.exit_stats)
+            populate_rtree_indexes(conn)
+            conn.commit()
+            conn.close()
+
+            res = validate_advanced_roads_db(str(db_path))
+            cov = res["coverage"]
+            self.assertEqual(cov["verified_through_lane_segments"], 1)
+            self.assertEqual(cov["usable_turn_lane_segments"], 1)
+            self.assertEqual(cov["osm_lane_ways_reversed_oneway"], 1)
+            self.assertEqual(cov["osm_lane_ways_with_restricted_lanes"], 1)
+            self.assertEqual(cov["osm_lane_ways_with_both_ways"], 1)
+            self.assertEqual(cov["verified_signed_exit_numbers"], 1)
+            self.assertEqual(cov["alphanumeric_exit_numbers"], 1)
+            self.assertGreaterEqual(cov["rejected_ambiguous_matches"], 1)
 
 
 if __name__ == "__main__":

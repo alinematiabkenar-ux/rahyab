@@ -30,6 +30,11 @@ on:
         required: false
         default: true
         type: boolean
+      include_osm_lanes:
+        description: "Include regional OSM PBF lane layouts & signed motorway exit numbers"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -121,20 +126,30 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install optional Overture dependency (duckdb)
-        if: ${{ inputs.include_overture }}
+      - name: Install optional Overture (duckdb) and OSM PBF (osmium) dependencies
         run: |
           python3 -m pip install --upgrade pip || true
-          python3 -m pip install "duckdb>=1.1.0" || echo "Proceeding without duckdb (DOT/city sources only)"
+          if [ "${{ inputs.include_overture }}" = "true" ]; then
+            python3 -m pip install "duckdb>=1.1.0" || echo "Proceeding without duckdb"
+          fi
+          if [ "${{ inputs.include_osm_lanes }}" = "true" ]; then
+            python3 -m pip install "osmium>=4.0.0" || echo "Proceeding without pyosmium"
+          fi
 
       - name: Build and verify Advanced Road Data Pack
         env:
           INCLUDE_OVERTURE: ${{ inputs.include_overture }}
+          INCLUDE_OSM_LANES: ${{ inputs.include_osm_lanes }}
         run: |
           mkdir -p dist
           EXTRA_ARGS=()
           if [ "${INCLUDE_OVERTURE}" != "true" ]; then
             EXTRA_ARGS+=(--skip-overture)
+          fi
+          if [ "${INCLUDE_OSM_LANES}" = "true" ]; then
+            EXTRA_ARGS+=(--download-osm-pbf)
+          else
+            EXTRA_ARGS+=(--skip-osm-lanes)
           fi
           python3 enhancement-pipeline/build_advanced_roads.py \
             --region "${{ matrix.region }}" \
@@ -199,7 +214,21 @@ jobs:
           import json
           from pathlib import Path
           manifest = json.loads(Path("release-assets/enhancements_manifest.json").read_text(encoding="utf-8"))
+          existing_path = Path("existing/enhancements_manifest.json")
+          existing_by_id = {}
+          if existing_path.is_file():
+              old_m = json.loads(existing_path.read_text(encoding="utf-8"))
+              for p in old_m.get("packs") or []:
+                  if p.get("id"):
+                      existing_by_id[p["id"]] = p
           for pack in manifest.get("packs") or []:
+              old = existing_by_id.get(pack.get("id"))
+              if old:
+                  old_c = old.get("counts") or {}
+                  new_c = pack.get("counts") or {}
+                  if (old_c.get("usable_turn_lanes", 0) > 0 and new_c.get("usable_turn_lanes", 0) == 0) or \
+                     (old_c.get("verified_signed_exits", 0) > 0 and new_c.get("verified_signed_exits", 0) == 0):
+                      raise SystemExit(f"Refusing to publish degraded pack {pack.get('id')}: lane/exit counts dropped to zero")
               if pack.get("parts"):
                   unsplit = Path("release-assets") / pack["filename"]
                   unsplit.unlink(missing_ok=True)
