@@ -33,6 +33,10 @@ class RahYabApplication : Application() {
     private val imageryPackManagerDelegate = lazy { com.example.data.packs.ImageryPackManager(this) }
     val imageryPackManager: com.example.data.packs.ImageryPackManager by imageryPackManagerDelegate
 
+    private val advancedRoadPackManagerDelegate = lazy { com.example.data.packs.AdvancedRoadDataPackManager(this) }
+    val advancedRoadPackManager: com.example.data.packs.AdvancedRoadDataPackManager by advancedRoadPackManagerDelegate
+    val advancedRoadDataReader: com.example.data.packs.AdvancedRoadDataReader get() = advancedRoadPackManager.reader
+
     private val extrasDbReaderDelegate = lazy { com.example.data.packs.ExtrasDbReader(packManager) }
     val extrasDbReader: com.example.data.packs.ExtrasDbReader by extrasDbReaderDelegate
 
@@ -46,7 +50,7 @@ class RahYabApplication : Application() {
     val onlineOregonDevSearchClient: OnlineOregonDevSearchClient by onlineSearchDelegate
 
     private val routingEngineDelegate = lazy {
-        ValhallaRoutingEngine(this, packManager, osmLaneRepository, extrasDbReader) { routes ->
+        ValhallaRoutingEngine(this, packManager, osmLaneRepository, extrasDbReader, advancedRoadDataReader) { routes ->
             val pts = routes.flatMap { it.shape }
             if (pts.isEmpty()) emptyList() else kotlinx.coroutines.runBlocking {
                 val minLat = pts.minOf { it.lat } - 0.02

@@ -24,6 +24,7 @@ object ValidatedInternetGate {
 
     const val KEY_WEATHER = "weather"
     const val KEY_IMAGERY_MANIFEST = "imagery_manifest"
+    const val KEY_ENHANCEMENT_MANIFEST = "enhancement_manifest"
     const val KEY_MAP_UPDATES = "map_updates"
     const val KEY_EXTRA_VOICES = "extra_voices"
 

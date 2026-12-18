@@ -776,4 +776,14 @@ object EnglishStrings : AppStrings {
     )
     override val diagTraceChunksLabel = "Trace chunks"
     override val diagRoutingNotCheckedYet = "Not checked yet"
+    override val advRoadSectionTitle = "Advanced Road Data"
+    override val advRoadSectionSubtitle = "Optional official DOT & city road data for sharper signals, speed limits, ramps, and Turn Focus timing."
+    override val advRoadStorageUsedLabel = "Road data used"
+    override val advRoadCheckUpdatesButton = "Check updates"
+    override val advRoadImportDbButton = "Import .db"
+    override val advRoadCoverageLabel = "Coverage"
+    override val advRoadSourcesLabel = "Sources"
+    override val advRoadVersionLabel = "Installed version"
+    override val advRoadRecordsLabel = "Records"
+    override val advRoadNotPublishedBadge = "Import .db or publish via workflow"
 }

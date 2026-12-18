@@ -119,8 +119,9 @@ internal fun RahYabViewModel.applyNavigationStepResultImpl(
     if (isDriveMode && navPos != null && state.isNavigating && !state.hasArrived) {
         val heading = state.snappedBearing.takeIf { it.isFinite() }
         if (state.speedLimitSource != com.example.navigation.HpmsSpeedFallbackCache.SOURCE_OSM) {
+            val roadIdent = state.currentManeuver?.streetNames?.firstOrNull()
             hpmsFallbackCache.maybeRefreshAsync(viewModelScope, System.currentTimeMillis(), navPos.lat, navPos.lon) {
-                app.extrasDbReader.lookupHpmsSpeedLimitMph(navPos.lat, navPos.lon, heading)
+                com.example.navigation.AdvancedRoadRouteEnricher.lookupFallbackSpeedMph(app.advancedRoadDataReader, app.extrasDbReader, navPos.lat, navPos.lon, heading, roadIdent)
             }
         }
         val curM = state.currentManeuver

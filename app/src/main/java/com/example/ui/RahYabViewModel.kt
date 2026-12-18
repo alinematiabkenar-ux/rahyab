@@ -244,6 +244,12 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     val isFetchingImageryManifest = imageryPackManager.isFetchingManifest
     val imageryManifestError = imageryPackManager.manifestError
     val imageryChangedTick = imageryPackManager.imageryChangedTick
+    val installedEnhancementPacks = app.advancedRoadPackManager.installedPacks
+    val enhancementDownloadStates = app.advancedRoadPackManager.downloadStates
+    val enhancementStorageBytes = app.advancedRoadPackManager.totalStorageBytes
+    val isFetchingEnhancements = app.advancedRoadPackManager.isFetchingManifest
+    val enhancementManifestError = app.advancedRoadPackManager.manifestError
+    val enhancementsChangedTick = app.advancedRoadPackManager.packsChangedTick
     internal val _imageryViewportStatus = MutableStateFlow(com.example.data.packs.ImageryViewportStatus())
     val imageryViewportStatus: StateFlow<com.example.data.packs.ImageryViewportStatus> = _imageryViewportStatus.asStateFlow()
     internal val _effectivePhoneMapMode = MutableStateFlow(
@@ -545,6 +551,13 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     fun pauseImageryDownload(packId: String) = pauseImageryDownloadImpl(packId)
     fun deleteImageryPack(entry: com.example.data.packs.ImageryPackEntry) = deleteImageryPackImpl(entry)
     fun getImageryCatalog() = getImageryCatalogForInstalledStates()
+    fun getAdvancedRoadCatalog() = getAdvancedRoadCatalogImpl()
+    fun refreshAdvancedRoadManifest() = refreshAdvancedRoadManifestImpl()
+    fun downloadAdvancedRoadPack(entry: com.example.data.packs.AdvancedRoadPackEntry) = downloadAdvancedRoadPackImpl(entry)
+    fun pauseAdvancedRoadDownload(packId: String) = pauseAdvancedRoadDownloadImpl(packId)
+    fun deleteAdvancedRoadPack(entry: com.example.data.packs.AdvancedRoadPackEntry) = deleteAdvancedRoadPackImpl(entry)
+    fun importLocalAdvancedRoadPack(regionId: String, uri: Uri) = importLocalAdvancedRoadPackImpl(regionId, uri)
+    fun hasAdvancedRoadUpdate(entry: com.example.data.packs.AdvancedRoadPackEntry) = app.advancedRoadPackManager.hasUpdateAvailable(entry)
     fun computeModeBadges() = computeModeBadgesImpl()
     fun hasAnyInstalledReliefPack(): Boolean = imageryPackManager.installedImageryPacks.value.any { it.entry.kind == com.example.data.packs.ImageryPackKind.RELIEF }
     fun getReliefBadge(): com.example.map.MapModePackBadge = computeReliefDetailBadgeImpl()

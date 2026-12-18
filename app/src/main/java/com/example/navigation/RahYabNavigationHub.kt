@@ -379,7 +379,7 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
         val loc = enriched.snappedLocation
         if (loc != null && enriched.isNavigating && !enriched.hasArrived && enriched.speedLimitSource != HpmsSpeedFallbackCache.SOURCE_OSM) {
             headlessHpmsFallbackCache.maybeRefreshAsync(hubScope, System.currentTimeMillis(), loc.lat, loc.lon) {
-                app.extrasDbReader.lookupHpmsSpeedLimitMph(loc.lat, loc.lon, enriched.snappedBearing)
+                AdvancedRoadRouteEnricher.lookupFallbackSpeedMph(app.advancedRoadDataReader, app.extrasDbReader, loc.lat, loc.lon, enriched.snappedBearing, enriched.currentManeuver?.streetNames?.firstOrNull())
             }
         }
         if (chime) app.voiceGuidanceManager.playOverspeedChime()

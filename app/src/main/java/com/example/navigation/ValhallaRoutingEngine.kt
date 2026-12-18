@@ -55,6 +55,7 @@ class ValhallaRoutingEngine(
     private val packManager: StatePackManager,
     private val osmLaneRepository: com.example.data.packs.OsmLaneRepository? = null,
     private val extrasDbReader: com.example.data.packs.ExtrasDbReader? = null,
+    private val advancedRoadDataReader: com.example.data.packs.AdvancedRoadDataReader? = null,
     private val hazardQueryForRoutes: ((List<OfflineRoute>) -> List<com.example.data.search.RoadHazardPoint>)? = null
 ) {
     private val mutex = Mutex()
@@ -247,8 +248,12 @@ class ValhallaRoutingEngine(
                 db.lookupHpmsThroughLanes((a.lat + b.lat) * 0.5, (a.lon + b.lon) * 0.5, ValhallaResponseParser.bearingDegrees(a, b).toFloat())
             } } }
         }
-        val repo = osmLaneRepository ?: return@runCatching LaneSectionProfiler.enrichRouteWithProfiles(route, emptyMap(), hpmsLookup)
-        OsmLaneTagParser.enrichRouteWithOsmData(route, repo.loadForRoute(route), hpmsLookup)
+        val baseEnriched = if (osmLaneRepository == null) {
+            LaneSectionProfiler.enrichRouteWithProfiles(route, emptyMap(), hpmsLookup)
+        } else {
+            OsmLaneTagParser.enrichRouteWithOsmData(route, osmLaneRepository.loadForRoute(route), hpmsLookup)
+        }
+        AdvancedRoadRouteEnricher.enrichRouteExitsAndSpeedLimits(baseEnriched, advancedRoadDataReader)
     }.getOrDefault(route)
 
     private fun enrichRouteOnlineWithOutcome(

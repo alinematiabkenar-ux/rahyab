@@ -64,6 +64,7 @@ internal fun RahYabViewModel.initializeViewModel() {
                 if (g.KEY_WEATHER in due) refreshWeatherAlertsIfEligibleImpl()
                 if (g.KEY_MAP_UPDATES in due) checkDailyMapUpdatesIfDueImpl()
                 if (g.KEY_IMAGERY_MANIFEST in due) refreshImageryManifestImpl()
+                if (g.KEY_ENHANCEMENT_MANIFEST in due) refreshAdvancedRoadManifestImpl()
                 if (g.KEY_EXTRA_VOICES in due && net.isWifi) voicePackManager.extraManifestRepo.refreshAsync()
             }
         }

@@ -241,7 +241,8 @@ internal class HeadlessAutoNavigator(
         val routeSignals = runCatching {
             app.offlineSearchEngine.queryTrafficSignalsInBounds(minLat, maxLat, minLon, maxLon)
         }.getOrDefault(emptyList())
-        val combinedHazards = baseHazards + routeSignals
+        val advSignals = AdvancedRoadRouteEnricher.loadCorridorSignals(route, baseHazards + routeSignals, app.advancedRoadDataReader)
+        val combinedHazards = baseHazards + routeSignals + advSignals
         val fraCrossings = withContext(Dispatchers.IO) {
             runCatching { app.extrasDbReader.queryFraCrossingsInBounds(minLat, maxLat, minLon, maxLon) }
                 .getOrDefault(emptyList())

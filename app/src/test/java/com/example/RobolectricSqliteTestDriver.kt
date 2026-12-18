@@ -51,6 +51,19 @@ internal class RobolectricSqliteTestDriver : SQLiteDriver {
 
                 // Handle DDL / DML statements (e.g., CREATE TABLE, INSERT)
                 if (!upper.startsWith("SELECT") && !upper.startsWith("PRAGMA")) {
+                    if (upper.contains("USING RTREE")) {
+                        val tableSql = Regex(
+                            "CREATE\\s+VIRTUAL\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(\\S+)\\s+USING\\s+rtree\\s*\\(([^)]+)\\)",
+                            RegexOption.IGNORE_CASE
+                        ).replace(trimmed) { m ->
+                            val tbl = m.groupValues[1]
+                            val cols = m.groupValues[2].split(",").map { it.trim() }
+                            val defs = cols.mapIndexed { idx, col -> if (idx == 0) "$col INTEGER PRIMARY KEY" else "$col REAL" }
+                            "CREATE TABLE IF NOT EXISTS $tbl (${defs.joinToString(", ")})"
+                        }
+                        runCatching { db.execSQL(tableSql) }
+                        return false
+                    }
                     if (upper.contains("USING FTS5")) {
                         // Android's host libsqlite in Robolectric disables FTS5; keep real `places`
                         // table intact and create a companion FTS4 table for compatibility.

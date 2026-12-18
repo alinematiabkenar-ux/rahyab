@@ -1,0 +1,212 @@
+name: Build RahYab Enhancement Packs
+
+on:
+  workflow_dispatch:
+    inputs:
+      states:
+        description: "Comma-separated regions (e.g. or, or,wa, ca-north, ca-south)"
+        required: false
+        default: "or"
+        type: string
+      pack_type:
+        description: "Enhancement pack type"
+        required: false
+        default: "advanced_roads"
+        type: choice
+        options:
+          - advanced_roads
+      build_version:
+        description: "Optional version tag (defaults to YYYY.MM.DD.HHMM UTC)"
+        required: false
+        default: ""
+        type: string
+      publish:
+        description: "Publish built pack(s) and enhancements_manifest.json to enhancements-latest"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-enhancement-packs
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.expand.outputs.matrix }}
+      has_items: ${{ steps.expand.outputs.has_items }}
+      resolved_version: ${{ steps.expand.outputs.resolved_version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate and test enhancement pipeline
+        run: |
+          python3 -m py_compile enhancement-pipeline/*.py
+          python3 -m unittest discover -s enhancement-pipeline -v
+
+      - name: Expand enhancement build matrix
+        id: expand
+        env:
+          INPUT_STATES: ${{ inputs.states }}
+          INPUT_PACK_TYPE: ${{ inputs.pack_type }}
+          INPUT_VERSION: ${{ inputs.build_version }}
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os, sys
+          sys.path.insert(0, "enhancement-pipeline")
+          from regions import REGIONS
+
+          pack_type = os.environ.get("INPUT_PACK_TYPE", "advanced_roads").strip()
+          if pack_type != "advanced_roads":
+              raise SystemExit(f"Unsupported pack_type: {pack_type}")
+
+          raw = [s.strip().lower() for s in os.environ.get("INPUT_STATES", "or").split(",") if s.strip()]
+          items = []
+          seen = set()
+          for reg in raw:
+              if reg not in REGIONS:
+                  raise SystemExit(f"Unsupported region '{reg}'. Valid: {sorted(REGIONS)}")
+              if reg in seen:
+                  continue
+              seen.add(reg)
+              items.append({
+                  "region": reg,
+                  "filename": f"{reg}_advanced_roads.db",
+                  "coverage_file": f"{reg}_coverage.json",
+                  "artifact_name": f"enhancement-{reg}-advanced-roads",
+              })
+
+          ver = os.environ.get("INPUT_VERSION", "").strip()
+          if not ver:
+              ver = datetime.datetime.now(datetime.timezone.utc).strftime("%Y.%m.%d.%H%M")
+
+          matrix_json = json.dumps({"include": items}, separators=(",", ":"))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"matrix={matrix_json}\n")
+              fh.write(f"has_items={'true' if items else 'false'}\n")
+              fh.write(f"resolved_version={ver}\n")
+          print(f"Planned enhancement build ({ver}): {matrix_json}")
+          PY
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.has_items == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install optional Overture dependency (duckdb)
+        run: |
+          python3 -m pip install --upgrade pip || true
+          python3 -m pip install "duckdb>=1.1.0" || echo "Proceeding without duckdb (DOT/city sources only)"
+
+      - name: Build and verify Advanced Road Data Pack
+        run: |
+          mkdir -p dist
+          python3 enhancement-pipeline/build_advanced_roads.py \
+            --region "${{ matrix.region }}" \
+            --out "dist/${{ matrix.filename }}" \
+            --coverage-out "dist/${{ matrix.coverage_file }}" \
+            --build-version "${{ needs.plan.outputs.resolved_version }}"
+          ls -lh "dist/${{ matrix.filename }}" "dist/${{ matrix.coverage_file }}"
+
+      - name: Upload built pack artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: |
+            dist/${{ matrix.filename }}
+            dist/${{ matrix.coverage_file }}
+          if-no-files-found: error
+          retention-days: 5
+
+  publish:
+    needs: [plan, build]
+    if: ${{ needs.plan.outputs.has_items == 'true' && inputs.publish }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download built enhancement artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Fetch existing enhancements_manifest.json if present
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p existing
+          gh release download enhancements-latest -p enhancements_manifest.json -D existing --clobber || true
+
+      - name: Generate merged enhancements_manifest.json and split large files if needed
+        run: |
+          EXISTING_ARG=()
+          if [ -f existing/enhancements_manifest.json ]; then
+            EXISTING_ARG=(--existing existing/enhancements_manifest.json)
+          fi
+          python3 enhancement-pipeline/manifest_enhancements.py \
+            --repo "${{ github.repository }}" \
+            --release-tag enhancements-latest \
+            --out release-assets/enhancements_manifest.json \
+            "${EXISTING_ARG[@]}" \
+            release-assets/*_advanced_roads.db
+          # Remove unsplit DB if split parts were produced so only valid assets are uploaded
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          manifest = json.loads(Path("release-assets/enhancements_manifest.json").read_text(encoding="utf-8"))
+          for pack in manifest.get("packs") or []:
+              if pack.get("parts"):
+                  unsplit = Path("release-assets") / pack["filename"]
+                  unsplit.unlink(missing_ok=True)
+          PY
+          ls -lh release-assets
+
+      - name: Publish to enhancements-latest release (never repository latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ASSETS=(release-assets/enhancements_manifest.json release-assets/*_coverage.json)
+          shopt -s nullglob
+          for f in release-assets/*.db release-assets/*.db.part*; do
+            ASSETS+=("$f")
+          done
+          if gh release view enhancements-latest >/dev/null 2>&1; then
+            gh release upload enhancements-latest "${ASSETS[@]}" --clobber
+          else
+            gh release create enhancements-latest "${ASSETS[@]}" \
+              --latest=false \
+              --title "RahYab Advanced Road Data Packs" \
+              --notes "Optional offline Advanced Road Data SQLite packs (ODOT/Eugene/LCOG/WSDOT/Caltrans/Overture) for RahYab."
+          fi

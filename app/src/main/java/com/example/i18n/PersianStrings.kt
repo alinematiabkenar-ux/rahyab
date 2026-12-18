@@ -776,4 +776,14 @@ object PersianStrings : AppStrings {
     )
     override val diagTraceChunksLabel = "بخش‌های مسیر"
     override val diagRoutingNotCheckedYet = "هنوز بررسی نشده"
+    override val advRoadSectionTitle = "داده‌های پیشرفته جاده‌ها"
+    override val advRoadSectionSubtitle = "داده‌های رسمی اختیاری DOT و شهرداری‌ها برای دقت بیشتر چراغ‌های راهنمایی، سرعت مجاز، خروجی‌ها و زمان‌بندی تمرکز پیچ."
+    override val advRoadStorageUsedLabel = "فضای داده جاده‌ای"
+    override val advRoadCheckUpdatesButton = "بررسی بروزرسانی"
+    override val advRoadImportDbButton = "وارد کردن .db"
+    override val advRoadCoverageLabel = "پوشش"
+    override val advRoadSourcesLabel = "منابع"
+    override val advRoadVersionLabel = "نسخه نصب‌شده"
+    override val advRoadRecordsLabel = "رکوردها"
+    override val advRoadNotPublishedBadge = "فایل .db را وارد کنید یا از ورک‌فلو بسازید"
 }

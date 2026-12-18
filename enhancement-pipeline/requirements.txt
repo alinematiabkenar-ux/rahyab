@@ -1,0 +1,3 @@
+# Core pipeline runs purely on Python 3.10+ stdlib (urllib, sqlite3, json, math, hashlib).
+# Optional: DuckDB enables direct cloud GeoParquet extraction from Overture Maps Transportation.
+duckdb>=1.1.0

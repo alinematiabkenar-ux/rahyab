@@ -101,11 +101,21 @@ fun DownloadMapsScreen(
     val imageryCatalog = remember(statePacks, imageryTick, settings.githubOwner, settings.githubRepo) {
         viewModel.getImageryCatalog()
     }
+    val installedEnhancements by viewModel.installedEnhancementPacks.collectAsStateWithLifecycle()
+    val enhancementDownloads by viewModel.enhancementDownloadStates.collectAsStateWithLifecycle()
+    val enhancementStorageBytes by viewModel.enhancementStorageBytes.collectAsStateWithLifecycle()
+    val isFetchingEnhancements by viewModel.isFetchingEnhancements.collectAsStateWithLifecycle()
+    val enhancementError by viewModel.enhancementManifestError.collectAsStateWithLifecycle()
+    val enhancementsTick by viewModel.enhancementsChangedTick.collectAsStateWithLifecycle()
+    val enhancementCatalog = remember(enhancementsTick, settings.githubOwner, settings.githubRepo) {
+        viewModel.getAdvancedRoadCatalog()
+    }
 
     var filterText by remember { mutableStateOf("") }
     var showInstalledOnly by remember { mutableStateOf(false) }
     var deleteConfirmStateCode by remember { mutableStateOf<String?>(null) }
     var pendingImportStateCode by remember { mutableStateOf<String?>(null) }
+    var pendingEnhancementImportRegion by remember { mutableStateOf<String?>(null) }
 
     val (usedBytes, availableBytes) = remember(packsTick, statePacks) {
         viewModel.getStorageStats()
@@ -128,6 +138,16 @@ fun DownloadMapsScreen(
             viewModel.importLocalPackFile(stateCode, uri, displayName)
         }
         pendingImportStateCode = null
+    }
+
+    val enhancementImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val reg = pendingEnhancementImportRegion
+        if (uri != null && reg != null) {
+            viewModel.importLocalAdvancedRoadPack(reg, uri)
+        }
+        pendingEnhancementImportRegion = null
     }
 
     // Group regional sub-packs under their parent state (CA, TX, FL, NY) when available or installed
@@ -389,6 +409,25 @@ fun DownloadMapsScreen(
                         onDownloadOrResume = { viewModel.downloadImageryPack(it) },
                         onPause = { viewModel.pauseImageryDownload(it) },
                         onDelete = { viewModel.deleteImageryPack(it) }
+                    )
+                }
+                item(key = "advanced_road_data_section") {
+                    DownloadAdvancedRoadDataSection(
+                        catalogEntries = enhancementCatalog,
+                        installedPacks = installedEnhancements,
+                        downloadStates = enhancementDownloads,
+                        totalStorageBytes = enhancementStorageBytes,
+                        isFetchingManifest = isFetchingEnhancements,
+                        manifestError = enhancementError,
+                        onRefreshManifest = { viewModel.refreshAdvancedRoadManifest() },
+                        onDownloadOrResume = { viewModel.downloadAdvancedRoadPack(it) },
+                        onPause = { viewModel.pauseAdvancedRoadDownload(it) },
+                        onDelete = { viewModel.deleteAdvancedRoadPack(it) },
+                        onImportLocalDb = { entry ->
+                            pendingEnhancementImportRegion = entry.regionId
+                            enhancementImportLauncher.launch(arrayOf("*/*"))
+                        },
+                        hasUpdateFor = { viewModel.hasAdvancedRoadUpdate(it) }
                     )
                 }
             }

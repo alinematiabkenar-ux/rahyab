@@ -811,6 +811,17 @@ interface AppStrings {
     val settingsCarHelpItems: List<String>
     val diagTraceChunksLabel: String
     val diagRoutingNotCheckedYet: String
+    // Advanced Road Data Packs
+    val advRoadSectionTitle: String
+    val advRoadSectionSubtitle: String
+    val advRoadStorageUsedLabel: String
+    val advRoadCheckUpdatesButton: String
+    val advRoadImportDbButton: String
+    val advRoadCoverageLabel: String
+    val advRoadSourcesLabel: String
+    val advRoadVersionLabel: String
+    val advRoadRecordsLabel: String
+    val advRoadNotPublishedBadge: String
 }
 
 val LocalAppStrings = compositionLocalOf<AppStrings> { EnglishStrings }
