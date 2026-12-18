@@ -54,7 +54,8 @@ data class RouteOsmLaneData(
     val routeId: String,
     val waysById: Map<Long, OsmLaneWayRecord> = emptyMap(),
     val exitNodesByManeuverIndex: Map<Int, OsmExitNodeRecord> = emptyMap(),
-    val extrasSchemaVersion: String? = null
+    val extrasSchemaVersion: String? = null,
+    val exitCandidatesByManeuverIndex: Map<Int, List<OsmExitNodeRecord>> = emptyMap()
 )
 
 /**
@@ -89,17 +90,19 @@ class OsmLaneRepository(
         }
 
         val exitNodesByManeuver = LinkedHashMap<Int, OsmExitNodeRecord>()
+        val exitCandidatesByManeuver = LinkedHashMap<Int, List<OsmExitNodeRecord>>()
         if (files.isNotEmpty()) {
             for (m in route.maneuvers) {
                 if (!isExitOrForkManeuver(m.type)) continue
-                val nearest = findNearestExitNode(
+                val candidates = queryExitNodesNear(
                     lat = m.lat,
                     lon = m.lon,
                     radiusMeters = exitRadiusMeters,
                     files = files
                 )
-                if (nearest != null) {
-                    exitNodesByManeuver[m.index] = nearest
+                if (candidates.isNotEmpty()) {
+                    exitCandidatesByManeuver[m.index] = candidates
+                    exitNodesByManeuver[m.index] = candidates.first()
                 }
             }
         }
@@ -108,7 +111,8 @@ class OsmLaneRepository(
             routeId = route.id,
             waysById = waysById,
             exitNodesByManeuverIndex = exitNodesByManeuver,
-            extrasSchemaVersion = readExtrasSchemaVersion(files)
+            extrasSchemaVersion = readExtrasSchemaVersion(files),
+            exitCandidatesByManeuverIndex = exitCandidatesByManeuver
         )
         if (routeCache.size >= MAX_CACHED_ROUTES) {
             routeCache.clear()

@@ -166,7 +166,39 @@ object OsmLaneTagParser {
     )
 
     /**
-     * F2: Returns true when directional OSM restriction tags would mark EVERY lane slot as restricted.
+     * Detects explicit contradictions between general access restriction tags on the same lane
+     * slot (e.g., `access:lanes=yes` vs `motor_vehicle:lanes=no` or `vehicle:lanes=no`).
+     * Note: `access:lanes=no` combined with `bus:lanes=designated` is valid transit-only tagging,
+     * NOT a contradiction.
+     */
+    fun hasConflictingRestrictionTags(
+        way: OsmLaneWayRecord?,
+        routeBearingDeg: Double?,
+        expectedLaneCount: Int
+    ): Boolean {
+        val rawJson = way?.restrictedLanes?.trim().orEmpty()
+        if (rawJson.isEmpty() || expectedLaneCount <= 0) return false
+        val json = runCatching { JSONObject(rawJson) }.getOrNull() ?: return false
+        val dir = resolveWayDirection(way!!, routeBearingDeg)
+        val bearingForward = isRouteBearingForwardOnWay(way, routeBearingDeg)
+        val accessSlots = selectDirectionalJsonTag(json, "access:lanes", dir, bearingForward)
+            ?.split('|')?.takeIf { it.size == expectedLaneCount }
+            ?: return false
+        for (base in listOf("vehicle:lanes", "motor_vehicle:lanes")) {
+            val otherSlots = selectDirectionalJsonTag(json, base, dir, bearingForward)
+                ?.split('|')?.takeIf { it.size == expectedLaneCount } ?: continue
+            for (i in 0 until expectedLaneCount) {
+                val a = accessSlots[i].trim().lowercase()
+                val b = otherSlots[i].trim().lowercase()
+                if ((a == "yes" && b == "no") || (a == "no" && b == "yes")) return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * F2: Returns true when directional OSM restriction tags would mark EVERY lane slot as
+     * restricted or contain contradictory general access declarations.
      */
     fun isRestrictionDataImplausible(
         way: OsmLaneWayRecord?,
@@ -174,13 +206,15 @@ object OsmLaneTagParser {
         expectedLaneCount: Int
     ): Boolean {
         if (way == null || expectedLaneCount <= 0) return false
+        if (hasConflictingRestrictionTags(way, routeBearingDeg, expectedLaneCount)) return true
         val flags = resolveRestrictedLaneFlags(way, routeBearingDeg, expectedLaneCount) ?: return false
         return flags.isNotEmpty() && flags.all { it }
     }
 
     /**
      * Evaluates OSM `restricted_lanes` with the F2 plausibility guard: if ALL lanes would be
-     * marked restricted, ignores restrictions (lanes unchanged) and returns `isImplausible = true`.
+     * marked restricted or tags contradict each other, returns `isImplausible = true` so callers
+     * suppress unsafe recommendations instead of treating the road as unrestricted.
      */
     fun applyOsmRestrictionsWithStatus(
         lanes: List<LaneInfo>,
@@ -188,6 +222,9 @@ object OsmLaneTagParser {
         routeBearingDeg: Double?
     ): OsmRestrictionResult {
         if (lanes.isEmpty() || way == null) return OsmRestrictionResult(lanes, isImplausible = false)
+        if (hasConflictingRestrictionTags(way, routeBearingDeg, lanes.size)) {
+            return OsmRestrictionResult(lanes, isImplausible = true)
+        }
         val flags = resolveRestrictedLaneFlags(way, routeBearingDeg, lanes.size)
             ?: return OsmRestrictionResult(lanes, isImplausible = false)
         if (flags.none { it }) return OsmRestrictionResult(lanes, isImplausible = false)
@@ -301,11 +338,40 @@ object OsmLaneTagParser {
                     mergedSignpost.hasContent -> ExitInfoSource.OSM
                     else -> ExitInfoSource.NONE
                 }
+                val prov = SignpostProvenance(
+                    numberSource = when {
+                        !existing?.exitNumbers.isNullOrEmpty() -> maneuver.signpostProvenance.numberSource
+                            .takeUnless { it == ExitFieldSource.NONE } ?: ExitFieldSource.VALHALLA
+                        mergedSignpost.exitNumbers.isNotEmpty() -> ExitFieldSource.OSM_CORE_PROVISIONAL
+                        else -> ExitFieldSource.NONE
+                    },
+                    branchSource = when {
+                        !existing?.exitBranches.isNullOrEmpty() -> maneuver.signpostProvenance.branchSource
+                            .takeUnless { it == ExitFieldSource.NONE } ?: ExitFieldSource.VALHALLA
+                        mergedSignpost.exitBranches.isNotEmpty() -> ExitFieldSource.OSM_CORE_PROVISIONAL
+                        else -> ExitFieldSource.NONE
+                    },
+                    towardsSource = when {
+                        !existing?.exitTowards.isNullOrEmpty() -> maneuver.signpostProvenance.towardsSource
+                            .takeUnless { it == ExitFieldSource.NONE } ?: ExitFieldSource.VALHALLA
+                        mergedSignpost.exitTowards.isNotEmpty() -> ExitFieldSource.OSM_CORE_PROVISIONAL
+                        else -> ExitFieldSource.NONE
+                    },
+                    nameSource = when {
+                        !existing?.exitNames.isNullOrEmpty() -> maneuver.signpostProvenance.nameSource
+                            .takeUnless { it == ExitFieldSource.NONE } ?: ExitFieldSource.VALHALLA
+                        mergedSignpost.exitNames.isNotEmpty() -> ExitFieldSource.OSM_CORE_PROVISIONAL
+                        else -> ExitFieldSource.NONE
+                    },
+                    matchedDatasetId = "osm_exit_nodes_core",
+                    matchedRecordId = osmExit.nodeId.toString()
+                )
                 changed = true
                 maneuver.copy(
                     signpost = mergedSignpost.takeIf { it.hasContent },
                     exitInfoSource = source,
-                    osmExitNodeId = osmExit.nodeId
+                    osmExitNodeId = osmExit.nodeId,
+                    signpostProvenance = prov
                 )
             }
         }

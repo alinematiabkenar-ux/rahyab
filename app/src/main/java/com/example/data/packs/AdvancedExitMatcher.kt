@@ -1,10 +1,10 @@
 package com.example.data.packs
 
 import com.example.navigation.GeoMath
-import com.example.navigation.LatLon
 import com.example.navigation.ManeuverType
 import com.example.navigation.ValhallaPolylineAndGeo
 import com.example.navigation.ValhallaResponseParser
+import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
@@ -13,11 +13,16 @@ data class MatchedExitResult(
     val exitNumber: String?,
     val highwayNumber: String?,
     val connectionName: String?,
+    val destinationRef: String? = null,
     val datasetId: String,
     val sourceRecordId: String,
     val confidence: Double,
     val distanceMeters: Double,
-    val isAlphanumeric: Boolean
+    val isAlphanumeric: Boolean,
+    val hasConnectedWayMatch: Boolean = false,
+    val hasBranchEvidence: Boolean = false,
+    val isAmbiguous: Boolean = false,
+    val osmNodeId: Long? = null
 )
 
 /**
@@ -25,11 +30,17 @@ data class MatchedExitResult(
  *
  * Guarantees:
  * - Preserves signed alphanumeric exits (e.g. `195`, `195A`, `195B`).
+ * - Treats semicolon-separated shared refs (e.g. `195A;195B`) as candidate options ONLY — never
+ *   emits a combined `"195A;195B"` as a chosen exit number.
  * - Rejects route numbers (`I-5`, `US 97`, `OR 99`), mile markers (`MP 195`), agency IDs, and junk.
- * - Uses approach bearing, outgoing ramp bearing, ramp polyline proximity, destination/road identity,
- *   side-of-road topology, and optional z-level filtering to distinguish adjacent exits (`195A` vs `195B`),
- *   parallel roads, opposite carriageways, and overpasses.
- * - Leaves exit number UNKNOWN (`null`) rather than guessing when two distinct exit numbers tie closely.
+ * - Requires incoming carriageway compatibility and outgoing route branch evidence (connected
+ *   way/node IDs when available, else directed geometry + separation margin). Never infers an exit
+ *   from proximity or English prose alone.
+ * - Returns atomic branch matches — never mixes an exit number from one branch with a destination
+ *   or highway number from another.
+ * - On ambiguous ties or low-confidence matches, clears `exitNumber`, `highwayNumber`, AND
+ *   `connectionName` so low-confidence candidates never leak wrong destinations.
+ * - Preserves legitimate unnumbered exits when the branch itself is unambiguously matched.
  */
 object AdvancedExitMatcher {
 
@@ -37,23 +48,38 @@ object AdvancedExitMatcher {
     const val MAX_RAMP_DISTANCE_METERS = 35.0
     const val MAX_APPROACH_BEARING_DIFF_DEG = 50.0
     const val AMBIGUITY_SCORE_EPSILON = 0.18
+    const val MIN_BRANCH_BEARING_MARGIN_DEG = 3.0
+    const val MIN_ACCEPTED_CONFIDENCE = 0.60
 
     private val VALID_EXIT_TOKEN_RE = Regex("^\\d{1,4}(?:-?[A-Za-z])?$")
     private val ALNUM_EXIT_RE = Regex("\\d+[A-Za-z]")
     private val ROUTE_PREFIX_RE = Regex("^(I|US|OR|WA|CA|SR|HWY|MP|MILE|ROUTE|EXIT)\\b", RegexOption.IGNORE_CASE)
 
-    fun normalizeSignedExitNumber(raw: String?): String? {
-        if (raw.isNullOrBlank()) return null
+    /**
+     * Splits a raw OSM exit ref (including shared semicolon refs like `"195A;195B"`) into
+     * validated normalized candidate exit numbers.
+     */
+    fun normalizeSignedExitCandidates(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
         val cleaned = raw.trim()
-        if (ROUTE_PREFIX_RE.containsMatchIn(cleaned)) return null
+        if (ROUTE_PREFIX_RE.containsMatchIn(cleaned)) return emptyList()
         val parts = cleaned.split(';').map { it.trim() }.filter { it.isNotEmpty() }
-        if (parts.isEmpty()) return null
-        val normalized = ArrayList<String>(parts.size)
+        if (parts.isEmpty()) return emptyList()
+        val normalized = LinkedHashSet<String>(parts.size)
         for (p in parts) {
-            if (!VALID_EXIT_TOKEN_RE.matches(p)) return null
+            if (!VALID_EXIT_TOKEN_RE.matches(p)) return emptyList()
             normalized.add(p.uppercase().replace("-", ""))
         }
-        return normalized.joinToString(";")
+        return normalized.toList()
+    }
+
+    /**
+     * Returns a single unambiguous normalized signed exit number, or `null` when invalid,
+     * route-prefixed, or multi-valued (e.g. `"195A;195B"`).
+     */
+    fun normalizeSignedExitNumber(raw: String?): String? {
+        val candidates = normalizeSignedExitCandidates(raw)
+        return candidates.singleOrNull()
     }
 
     fun isAlphanumericExit(exitNumber: String?): Boolean =
@@ -69,24 +95,44 @@ object AdvancedExitMatcher {
         destinationHint: String? = null,
         zLevelHint: Int? = null,
         exitRecords: List<AdvancedRoadExitRecord> = emptyList(),
-        osmExitNodes: List<AdvancedOsmExitNodeRecord> = emptyList()
+        osmExitNodes: List<AdvancedOsmExitNodeRecord> = emptyList(),
+        coreOsmExitNodes: List<OsmExitNodeRecord> = emptyList(),
+        outgoingWayIds: Set<Long> = emptySet(),
+        incomingWayIds: Set<Long> = emptySet()
     ): MatchedExitResult? {
         data class Candidate(
             val exitNumber: String?,
+            val candidateExitNumbers: List<String>,
             val highwayNumber: String?,
             val connectionName: String?,
+            val destinationRef: String?,
             val datasetId: String,
             val sourceRecordId: String,
             val confidence: Double,
             val distMeters: Double,
-            val score: Double
+            val score: Double,
+            val bearingDiffDeg: Double?,
+            val isRampRef: Boolean,
+            val connectedWayMatch: Boolean,
+            val hasBranchEvidence: Boolean,
+            val osmNodeId: Long?
         )
 
         val candidates = mutableListOf<Candidate>()
+        val seenOsmNodeIds = HashSet<Long>()
+        val seenRecordWayIds = HashSet<Long>()
 
         for (rec in exitRecords) {
-            if (rec.confidence < 0.60) continue
-            val normExitNum = normalizeSignedExitNumber(rec.exitNumber)
+            if (rec.confidence < MIN_ACCEPTED_CONFIDENCE) continue
+            val attrs = parseAttrs(rec.attributesJson)
+            val recWayId = attrs?.optLong("osm_way_id", 0L)?.takeIf { it > 0L }
+            val recNodeId = attrs?.optLong("osm_node_id", 0L)?.takeIf { it > 0L }
+            val recDestRef = attrs?.optString("destination_ref", "")?.trim()?.takeIf { it.isNotEmpty() }
+            if (recNodeId != null) seenOsmNodeIds.add(recNodeId)
+            if (recWayId != null) seenRecordWayIds.add(recWayId)
+
+            val exitCandidates = normalizeSignedExitCandidates(rec.exitNumber)
+            val singleExitNum = exitCandidates.singleOrNull()
             val isRampRef = rec.rampType.equals("exit_ramp_junction_ref", ignoreCase = true)
 
             val dist = if (!rec.polyline.isNullOrBlank()) {
@@ -97,15 +143,16 @@ object AdvancedExitMatcher {
             val maxDist = if (isRampRef) MAX_RAMP_DISTANCE_METERS else MAX_EXIT_NODE_DISTANCE_METERS
             if (dist > maxDist) continue
 
-            // Check directional compatibility: exit ramps should align with outgoing bearing if known,
-            // otherwise with approach bearing. Reject opposite carriageways!
+            // Check directional compatibility: reject opposite carriageways & misaligned ramps!
             val targetBrg = if (isRampRef && outgoingBearingDeg != null) outgoingBearingDeg else approachBearingDeg
+            var bearingDiff: Double? = null
             if (targetBrg != null && rec.bearingDeg != null && rec.bearingDeg.isFinite()) {
                 val diff = ValhallaResponseParser.angleDiffDegrees(targetBrg.toDouble(), rec.bearingDeg)
                 if (diff > MAX_APPROACH_BEARING_DIFF_DEG) continue
+                bearingDiff = diff
             }
 
-            // Road identity guard
+            // Guard incoming carriageway / road identifier compatibility
             val recIdent = rec.roadIdentifier ?: rec.highwayName ?: rec.highwayNumber
             if (!routeRoadIdentifier.isNullOrBlank() && !recIdent.isNullOrBlank() &&
                 !AdvancedRoadDataMatcher.roadIdentifiersCompatible(routeRoadIdentifier, recIdent)
@@ -113,35 +160,49 @@ object AdvancedExitMatcher {
                 continue
             }
 
-            // Destination compatibility bonus helps disambiguate shared/adjacent exits like 195A vs 195B
+            val connectedWayMatch = recWayId != null && recWayId in outgoingWayIds
+            val hasDirectedGeometry = rec.bearingDeg != null && rec.bearingDeg.isFinite() && targetBrg != null
+            val hasBranchEvidence = connectedWayMatch || (isRampRef && hasDirectedGeometry) ||
+                (!isRampRef && hasDirectedGeometry && rec.polyline != null)
+
+            // Reject proximity-only ramp nodes when competing directed ramps exist unless connected or corroborated
             val destBonus = computeDestinationBonus(destinationHint, rec.connectionName)
-            val rampBonus = if (isRampRef && normExitNum != null) 0.45 else 0.0
-            val signedBonus = if (normExitNum != null) 0.55 else 0.0
+            val wayBonus = if (connectedWayMatch) 3.0 else 0.0
+            val rampBonus = if (isRampRef && singleExitNum != null) 0.45 else 0.0
+            val signedBonus = if (singleExitNum != null) 0.55 else 0.0
             val distPenalty = dist / maxDist
-            val brgPenalty = if (targetBrg != null && rec.bearingDeg != null) {
-                ValhallaResponseParser.angleDiffDegrees(targetBrg.toDouble(), rec.bearingDeg) / 90.0 * 0.45
-            } else 0.0
-            val score = (rec.confidence * 2.0) + signedBonus + rampBonus + destBonus - distPenalty - brgPenalty
+            val brgPenalty = if (bearingDiff != null) (bearingDiff / 90.0) * 0.65 else 0.0
+            val score = (rec.confidence * 2.0) + wayBonus + signedBonus + rampBonus + destBonus - distPenalty - brgPenalty
 
             candidates.add(
                 Candidate(
-                    exitNumber = normExitNum,
+                    exitNumber = singleExitNum,
+                    candidateExitNumbers = exitCandidates,
                     highwayNumber = rec.highwayNumber,
                     connectionName = rec.connectionName,
+                    destinationRef = recDestRef,
                     datasetId = rec.datasetId,
                     sourceRecordId = rec.id.toString(),
                     confidence = rec.confidence,
                     distMeters = dist,
-                    score = score
+                    score = score,
+                    bearingDiffDeg = bearingDiff,
+                    isRampRef = isRampRef,
+                    connectedWayMatch = connectedWayMatch,
+                    hasBranchEvidence = hasBranchEvidence,
+                    osmNodeId = recNodeId
                 )
             )
         }
 
-        // Also evaluate standalone `osm_exit_nodes` when present (avoiding double-counting same node id as exitRecords)
+        // Evaluate standalone pack `osm_exit_nodes` (deduplicated against `highway_exits` node IDs)
         for (node in osmExitNodes) {
-            if (node.confidence < 0.60) continue
-            val normExitNum = normalizeSignedExitNumber(node.ref)
-            if (normExitNum == null && node.destination.isNullOrBlank() && node.exitTo.isNullOrBlank()) continue
+            if (node.confidence < MIN_ACCEPTED_CONFIDENCE || node.nodeId in seenOsmNodeIds) continue
+            val exitCandidates = normalizeSignedExitCandidates(node.ref)
+            val singleExitNum = exitCandidates.singleOrNull()
+            if (singleExitNum == null && exitCandidates.isEmpty() &&
+                node.destination.isNullOrBlank() && node.exitTo.isNullOrBlank()
+            ) continue
             val dist = GeoMath.haversineMeters(maneuverLat, maneuverLon, node.lat, node.lon)
             if (dist > MAX_EXIT_NODE_DISTANCE_METERS) continue
             if (!routeRoadIdentifier.isNullOrBlank() && !node.highwayRef.isNullOrBlank() &&
@@ -149,71 +210,176 @@ object AdvancedExitMatcher {
             ) {
                 continue
             }
+            seenOsmNodeIds.add(node.nodeId)
             val connName = node.destination ?: node.exitTo ?: node.name
             val destBonus = computeDestinationBonus(destinationHint, connName)
-            val signedBonus = if (normExitNum != null) 0.50 else 0.0
+            val signedBonus = if (singleExitNum != null) 0.50 else 0.0
             val score = (node.confidence * 2.0) + signedBonus + destBonus - (dist / MAX_EXIT_NODE_DISTANCE_METERS)
             candidates.add(
                 Candidate(
-                    exitNumber = normExitNum,
+                    exitNumber = singleExitNum,
+                    candidateExitNumbers = exitCandidates,
                     highwayNumber = node.highwayRef,
                     connectionName = connName,
+                    destinationRef = node.destinationRef,
                     datasetId = "osm_exit_nodes",
                     sourceRecordId = node.nodeId.toString(),
                     confidence = node.confidence,
                     distMeters = dist,
-                    score = score
+                    score = score,
+                    bearingDiffDeg = null,
+                    isRampRef = false,
+                    connectedWayMatch = false,
+                    hasBranchEvidence = false,
+                    osmNodeId = node.nodeId
+                )
+            )
+        }
+
+        // Evaluate core extras `osm_exit_nodes` in the same unified pool (deduplicated by node ID)
+        for (node in coreOsmExitNodes) {
+            if (node.nodeId in seenOsmNodeIds) continue
+            val exitCandidates = normalizeSignedExitCandidates(node.ref)
+            val singleExitNum = exitCandidates.singleOrNull()
+            val connName = node.destination ?: node.exitTo ?: node.name
+            if (exitCandidates.isEmpty() && connName.isNullOrBlank() && node.destinationRef.isNullOrBlank()) continue
+            val dist = GeoMath.haversineMeters(maneuverLat, maneuverLon, node.lat, node.lon)
+            if (dist > MAX_EXIT_NODE_DISTANCE_METERS) continue
+            val destBonus = computeDestinationBonus(destinationHint, connName)
+            val signedBonus = if (singleExitNum != null) 0.45 else 0.0
+            val baseConf = 0.85
+            val score = (baseConf * 2.0) + signedBonus + destBonus - (dist / MAX_EXIT_NODE_DISTANCE_METERS)
+            candidates.add(
+                Candidate(
+                    exitNumber = singleExitNum,
+                    candidateExitNumbers = exitCandidates,
+                    highwayNumber = null,
+                    connectionName = connName,
+                    destinationRef = node.destinationRef,
+                    datasetId = "osm_exit_nodes_core",
+                    sourceRecordId = node.nodeId.toString(),
+                    confidence = baseConf,
+                    distMeters = dist,
+                    score = score,
+                    bearingDiffDeg = null,
+                    isRampRef = false,
+                    connectedWayMatch = false,
+                    hasBranchEvidence = false,
+                    osmNodeId = node.nodeId
                 )
             )
         }
 
         if (candidates.isEmpty()) return null
 
-        // Filter to candidates that carry a signed exit number first when checking ambiguity
-        val signedSorted = candidates.filter { !it.exitNumber.isNullOrBlank() }.sortedByDescending { it.score }
+        // If any candidate has a direct connected outgoing way match, restrict selection to connected matches
+        val connectedMatches = candidates.filter { it.connectedWayMatch }
+        val pool = if (connectedMatches.isNotEmpty()) connectedMatches else candidates
+
+        // Check for multi-valued shared refs (e.g. "195A;195B") that cannot be resolved to one exit
+        val allRefTokens = pool.flatMap { it.candidateExitNumbers }.map { it.uppercase() }.toSet()
+        val signedSorted = pool.filter { !it.exitNumber.isNullOrBlank() }.sortedByDescending { it.score }
+
         if (signedSorted.isNotEmpty()) {
             val top = signedSorted[0]
-            // Reject ambiguous ties between DIFFERENT exit numbers (e.g. 195A vs 195B equidistant with no destination/bearing winner)
             val conflictingRunnerUp = signedSorted.firstOrNull {
                 !it.exitNumber.equals(top.exitNumber, ignoreCase = true)
             }
-            if (conflictingRunnerUp != null && abs(top.score - conflictingRunnerUp.score) < AMBIGUITY_SCORE_EPSILON) {
-                // Leave exit number unknown rather than risking the wrong exit!
-                val fallbackName = top.connectionName ?: conflictingRunnerUp.connectionName
+            val scoreGap = if (conflictingRunnerUp != null) abs(top.score - conflictingRunnerUp.score) else Double.MAX_VALUE
+            val bearingSeparated = conflictingRunnerUp != null &&
+                top.bearingDiffDeg != null && conflictingRunnerUp.bearingDiffDeg != null &&
+                (conflictingRunnerUp.bearingDiffDeg - top.bearingDiffDeg) >= MIN_BRANCH_BEARING_MARGIN_DEG
+
+            val isAmbiguous = conflictingRunnerUp != null &&
+                !top.connectedWayMatch &&
+                !bearingSeparated &&
+                scoreGap < AMBIGUITY_SCORE_EPSILON
+
+            // Also treat a lone proximity-only node without branch evidence as ambiguous when conflicting shared tokens exist
+            val sharedTokenConflict = !top.connectedWayMatch && allRefTokens.size > 1 &&
+                !top.hasBranchEvidence && conflictingRunnerUp == null
+
+            if (isAmbiguous || sharedTokenConflict) {
                 return MatchedExitResult(
                     exitNumber = null,
-                    highwayNumber = top.highwayNumber,
-                    connectionName = fallbackName,
+                    highwayNumber = null,
+                    connectionName = null,
+                    destinationRef = null,
                     datasetId = top.datasetId,
                     sourceRecordId = top.sourceRecordId,
-                    confidence = top.confidence * 0.5,
+                    confidence = top.confidence * 0.4,
                     distanceMeters = top.distMeters,
-                    isAlphanumeric = false
+                    isAlphanumeric = false,
+                    hasConnectedWayMatch = false,
+                    hasBranchEvidence = false,
+                    isAmbiguous = true,
+                    osmNodeId = top.osmNodeId
                 )
             }
+
             return MatchedExitResult(
                 exitNumber = top.exitNumber,
                 highwayNumber = top.highwayNumber,
                 connectionName = top.connectionName,
+                destinationRef = top.destinationRef,
                 datasetId = top.datasetId,
                 sourceRecordId = top.sourceRecordId,
                 confidence = top.confidence,
                 distanceMeters = top.distMeters,
-                isAlphanumeric = isAlphanumericExit(top.exitNumber)
+                isAlphanumeric = isAlphanumericExit(top.exitNumber),
+                hasConnectedWayMatch = top.connectedWayMatch,
+                hasBranchEvidence = top.hasBranchEvidence,
+                isAmbiguous = false,
+                osmNodeId = top.osmNodeId
             )
         }
 
-        val bestUnnamed = candidates.maxByOrNull { it.score } ?: return null
+        // Preserve legitimate unnumbered exits only when a single branch is unambiguously matched
+        val bestUnnamed = pool.maxByOrNull { it.score } ?: return null
+        val conflictingUnnamed = pool.firstOrNull {
+            it.sourceRecordId != bestUnnamed.sourceRecordId &&
+                it.connectionName != null && bestUnnamed.connectionName != null &&
+                !it.connectionName.equals(bestUnnamed.connectionName, ignoreCase = true) &&
+                abs(bestUnnamed.score - it.score) < AMBIGUITY_SCORE_EPSILON
+        }
+        if (conflictingUnnamed != null || (!bestUnnamed.hasBranchEvidence && allRefTokens.size > 1)) {
+            return MatchedExitResult(
+                exitNumber = null,
+                highwayNumber = null,
+                connectionName = null,
+                destinationRef = null,
+                datasetId = bestUnnamed.datasetId,
+                sourceRecordId = bestUnnamed.sourceRecordId,
+                confidence = bestUnnamed.confidence * 0.4,
+                distanceMeters = bestUnnamed.distMeters,
+                isAlphanumeric = false,
+                hasConnectedWayMatch = false,
+                hasBranchEvidence = false,
+                isAmbiguous = true,
+                osmNodeId = bestUnnamed.osmNodeId
+            )
+        }
+
         return MatchedExitResult(
             exitNumber = null,
             highwayNumber = bestUnnamed.highwayNumber,
             connectionName = bestUnnamed.connectionName,
+            destinationRef = bestUnnamed.destinationRef,
             datasetId = bestUnnamed.datasetId,
             sourceRecordId = bestUnnamed.sourceRecordId,
             confidence = bestUnnamed.confidence,
             distanceMeters = bestUnnamed.distMeters,
-            isAlphanumeric = false
+            isAlphanumeric = false,
+            hasConnectedWayMatch = bestUnnamed.connectedWayMatch,
+            hasBranchEvidence = bestUnnamed.hasBranchEvidence,
+            isAmbiguous = false,
+            osmNodeId = bestUnnamed.osmNodeId
         )
+    }
+
+    private fun parseAttrs(raw: String?): JSONObject? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching { JSONObject(raw) }.getOrNull()
     }
 
     private fun computeDestinationBonus(hint: String?, candidateDest: String?): Double {

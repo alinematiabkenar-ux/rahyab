@@ -75,6 +75,41 @@ enum class ExitInfoSource {
     NONE
 }
 
+enum class ExitFieldSource {
+    VALHALLA,
+    OSM_CORE_PROVISIONAL,
+    OSM_BRANCH_VERIFIED,
+    ODOT_CONNECTION,
+    NONE
+}
+
+data class SignpostProvenance(
+    val numberSource: ExitFieldSource = ExitFieldSource.NONE,
+    val branchSource: ExitFieldSource = ExitFieldSource.NONE,
+    val towardsSource: ExitFieldSource = ExitFieldSource.NONE,
+    val nameSource: ExitFieldSource = ExitFieldSource.NONE,
+    val matchedDatasetId: String? = null,
+    val matchedRecordId: String? = null,
+    val matchedConfidence: Double? = null
+) {
+    companion object {
+        fun fromLegacy(signpost: HighwaySignpost?, source: ExitInfoSource): SignpostProvenance {
+            val fieldSrc = when (source) {
+                ExitInfoSource.VALHALLA -> ExitFieldSource.VALHALLA
+                ExitInfoSource.OSM -> ExitFieldSource.OSM_CORE_PROVISIONAL
+                ExitInfoSource.BOTH -> ExitFieldSource.VALHALLA
+                ExitInfoSource.NONE -> ExitFieldSource.NONE
+            }
+            return SignpostProvenance(
+                numberSource = if (!signpost?.exitNumbers.isNullOrEmpty()) fieldSrc else ExitFieldSource.NONE,
+                branchSource = if (!signpost?.exitBranches.isNullOrEmpty()) fieldSrc else ExitFieldSource.NONE,
+                towardsSource = if (!signpost?.exitTowards.isNullOrEmpty()) fieldSrc else ExitFieldSource.NONE,
+                nameSource = if (!signpost?.exitNames.isNullOrEmpty()) fieldSrc else ExitFieldSource.NONE
+            )
+        }
+    }
+}
+
 data class LaneInfo(
     val directions: List<LaneDirection>,
     val activeDirections: List<LaneDirection>,
@@ -135,7 +170,8 @@ data class RouteManeuver(
     val exitInfoSource: ExitInfoSource = if (signpost?.hasContent == true) ExitInfoSource.VALHALLA else ExitInfoSource.NONE,
     val osmExitNodeId: Long? = null,
     val goreShapeIndex: Int = beginShapeIndex,
-    val hasImplausibleOsmRestrictions: Boolean = false
+    val hasImplausibleOsmRestrictions: Boolean = false,
+    val signpostProvenance: SignpostProvenance = SignpostProvenance.fromLegacy(signpost, exitInfoSource)
 )
 
 enum class RoadAlertKind {

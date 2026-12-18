@@ -20,11 +20,12 @@ data class MatchedOsmLaneWay(
  *
  * Guarantees:
  * - Correctly handles reversed OSM ways (`oneway=-1`): swaps bearing +180° and reads `:backward` tags.
+ * - Prefers verified incoming edge way IDs when known without filtering incoming ways by destination street.
  * - Rejects parallel roads, opposite one-way carriageways, ramps vs mainline, and grade-separated overpasses (`z_level`).
+ * - Processes verified `restricted_lanes` even when `turn:lanes` is absent (on reliable Valhalla slots).
+ * - Never silently turns an all-restricted mask or contradictory tag set into an unrestricted
+ *   recommendation; marks `hasImplausibleOsmRestrictions = true` so unsafe advice is suppressed.
  * - Never synthesizes turn arrows from lane counts or widths alone.
- * - Never double-counts duplicate OSM lane data: when Valhalla already supplies explicit turn lanes,
- *   the pack record is used only for restricted-lane filtering and cross-checking — never inflating confidence.
- * - Excludes car-restricted lanes (`hov`, `bus`, `psv`, `taxi`, `no`) from passenger-car recommendations.
  */
 object AdvancedLaneEnricher {
 
@@ -38,17 +39,19 @@ object AdvancedLaneEnricher {
         isRouteRamp: Boolean? = null,
         zLevelHint: Int? = null,
         routeRoadIdentifier: String? = null,
-        candidates: List<AdvancedOsmLaneWayRecord>
+        candidates: List<AdvancedOsmLaneWayRecord>,
+        preferredWayId: Long? = null
     ): MatchedOsmLaneWay? {
         if (candidates.isEmpty()) return null
         var best: MatchedOsmLaneWay? = null
 
         for (way in candidates) {
             if (way.confidence < 0.55) continue
-            if (isRouteRamp != null && way.isRamp != isRouteRamp) continue
-            if (zLevelHint != null && way.zLevel != null && abs(way.zLevel - zLevelHint) >= 2) continue
+            val isPreferredId = preferredWayId != null && preferredWayId > 0L && way.wayId == preferredWayId
+            if (!isPreferredId && isRouteRamp != null && way.isRamp != isRouteRamp) continue
+            if (!isPreferredId && zLevelHint != null && way.zLevel != null && abs(way.zLevel - zLevelHint) >= 2) continue
 
-            if (!routeRoadIdentifier.isNullOrBlank()) {
+            if (!isPreferredId && !routeRoadIdentifier.isNullOrBlank()) {
                 val hasAnyIdent = !way.ref.isNullOrBlank() || !way.name.isNullOrBlank()
                 if (hasAnyIdent) {
                     val refOk = !way.ref.isNullOrBlank() &&
@@ -60,14 +63,14 @@ object AdvancedLaneEnricher {
             }
 
             val geom = measurePolyline(approachLat, approachLon, way)
-            if (geom.lateralMeters > MAX_LANE_WAY_LATERAL_METERS) continue
+            if (!isPreferredId && geom.lateralMeters > MAX_LANE_WAY_LATERAL_METERS) continue
 
             val isReversed = way.oneway.trim() == "-1"
             val isOneWay = isReversed || way.oneway.equals("FT", ignoreCase = true) ||
                 way.oneway.equals("yes", ignoreCase = true) || way.oneway == "1"
             val effectiveWayBrg = geom.localBearingDeg ?: way.bearingDeg
 
-            if (approachBearingDeg != null && approachBearingDeg.isFinite() && effectiveWayBrg != null) {
+            if (!isPreferredId && approachBearingDeg != null && approachBearingDeg.isFinite() && effectiveWayBrg != null) {
                 val diff = ValhallaResponseParser.angleDiffDegrees(approachBearingDeg.toDouble(), effectiveWayBrg)
                 val compatible = if (isOneWay) {
                     diff <= MAX_HEADING_DIFF_DEG
@@ -80,7 +83,8 @@ object AdvancedLaneEnricher {
             val hasTurns = !way.turnLanes.isNullOrBlank() ||
                 !way.turnLanesFwd.isNullOrBlank() || !way.turnLanesBwd.isNullOrBlank()
             val hasRestr = !way.restrictedLanes.isNullOrBlank()
-            val score = (way.confidence * 2.0) +
+            val score = (if (isPreferredId) 5.0 else 0.0) +
+                (way.confidence * 2.0) +
                 (if (hasTurns) 0.55 else 0.0) +
                 (if (hasRestr) 0.25 else 0.0) -
                 (geom.lateralMeters * 0.06)
@@ -100,8 +104,6 @@ object AdvancedLaneEnricher {
         val pts = runCatching { ValhallaPolylineAndGeo.decodePolyline6(way.polyline) }.getOrDefault(emptyList())
         val first = pts.firstOrNull()
         val last = pts.lastOrNull()
-        // For reversed ways (`oneway=-1`), OsmLaneTagParser computes wayBearing from first->last
-        // and picks `:backward` tags when travel bearing opposes wayBearing.
         val rawFirst = first?.let { it.lat to it.lon } ?: (way.minLat to way.minLon)
         val rawLast = last?.let { it.lat to it.lon } ?: (way.maxLat to way.maxLon)
         return OsmLaneWayRecord(
@@ -129,6 +131,11 @@ object AdvancedLaneEnricher {
     /**
      * Enriches a single maneuver's lanes using a matched [AdvancedOsmLaneWayRecord] without
      * ever synthesizing arrows from lane counts or double-counting existing Valhalla lanes.
+     *
+     * Handles:
+     * - Restriction-only OSM ways (where `turn:lanes*` is null) applied to reliable Valhalla slots.
+     * - Contradictory restriction tags and all-restricted masks (marks `hasImplausibleOsmRestrictions`
+     *   and suppresses unsafe recommendations instead of treating the road as unrestricted).
      */
     fun enrichManeuverLanes(
         maneuver: RouteManeuver,
@@ -136,44 +143,63 @@ object AdvancedLaneEnricher {
         approachBearingDeg: Double?
     ): RouteManeuver {
         val way = toOsmLaneWayRecord(matched.record)
-        val turnLanesStr = OsmLaneTagParser.resolveDirectionalTurnLanes(way, approachBearingDeg)
-            ?: return maneuver
-        val slots = OsmLaneTagParser.parseTurnLanesSlots(turnLanesStr)
-        if (slots.size < 2) return maneuver
-
-        val restrictedMask = OsmLaneTagParser.resolveRestrictedLaneFlags(way, approachBearingDeg, slots.size)
-            ?.takeUnless { flags -> flags.isNotEmpty() && flags.all { it } }
-            ?: emptyList()
         val hasExistingValhallaLanes = maneuver.lanes.size >= 2 && maneuver.lanes.any { it.directions.isNotEmpty() }
+        val turnLanesStr = OsmLaneTagParser.resolveDirectionalTurnLanes(way, approachBearingDeg)
 
         if (hasExistingValhallaLanes) {
-            // Do NOT double-count or override Valhalla's valid lane topology — apply ONLY verified
-            // passenger-car restriction masks when lane counts match exactly!
-            if (restrictedMask.size != maneuver.lanes.size || restrictedMask.none { it }) {
-                return maneuver
+            // Apply verified passenger-car restrictions even when `turn:lanes` is absent!
+            val expectedCount = maneuver.lanes.size
+            val result = OsmLaneTagParser.applyOsmRestrictionsWithStatus(
+                lanes = maneuver.lanes,
+                way = way,
+                routeBearingDeg = approachBearingDeg
+            )
+            if (result.isImplausible) {
+                return maneuver.copy(hasImplausibleOsmRestrictions = true)
             }
-            val updated = maneuver.lanes.mapIndexed { idx, lane ->
-                if (restrictedMask[idx] && !lane.isRestrictedForCars) {
-                    lane.copy(
-                        isRestrictedForCars = true,
-                        isActive = false,
-                        isValid = false,
-                        isRecommended = false,
-                        activeDirections = emptyList(),
-                        level = LaneHighlightTier.INACTIVE
-                    )
-                } else {
-                    lane
-                }
+            if (result.lanes != maneuver.lanes) {
+                return maneuver.copy(
+                    lanes = result.lanes,
+                    hasImplausibleOsmRestrictions = maneuver.hasImplausibleOsmRestrictions
+                )
             }
-            return if (updated != maneuver.lanes) maneuver.copy(lanes = updated) else maneuver
+            return maneuver
         }
 
-        // No explicit turn lanes from Valhalla -> build conservative lanes directly from verified OSM `turn:lanes*`
-        val compatible = compatibleDirectionsFor(maneuver.type)
+        // No explicit turn lanes from Valhalla -> require real OSM `turn:lanes*` (never invent arrows!)
+        if (turnLanesStr == null) return maneuver
+        val slots = OsmLaneTagParser.parseTurnLanesSlots(turnLanesStr)
+        if (slots.size < 2) return maneuver
         val rawHasRealArrow = slots.any { it.isNotEmpty() }
         if (!rawHasRealArrow) return maneuver
 
+        val hasConflict = OsmLaneTagParser.hasConflictingRestrictionTags(way, approachBearingDeg, slots.size)
+        val restrictedMask = OsmLaneTagParser.resolveRestrictedLaneFlags(way, approachBearingDeg, slots.size)
+            ?: emptyList()
+        val allRestricted = restrictedMask.size == slots.size && restrictedMask.isNotEmpty() && restrictedMask.all { it }
+        if (hasConflict || allRestricted) {
+            // Do NOT silently strip an all-restricted mask or contradiction into unrestricted advice!
+            val suppressed = slots.map { dirsSet ->
+                val dirs = dirsSet.toList()
+                LaneInfo(
+                    directions = dirs,
+                    activeDirections = emptyList(),
+                    isActive = false,
+                    isValid = false,
+                    isRecommended = false,
+                    isUnmarkedSlot = dirs.isEmpty(),
+                    isRestrictedForCars = allRestricted,
+                    level = LaneHighlightTier.INACTIVE
+                )
+            }
+            return maneuver.copy(
+                lanes = suppressed,
+                laneSource = LaneSource.EDGE_APPROACH,
+                hasImplausibleOsmRestrictions = true
+            )
+        }
+
+        val compatible = compatibleDirectionsFor(maneuver.type)
         val built = slots.mapIndexed { idx, dirsSet ->
             val isRestricted = restrictedMask.getOrElse(idx) { false }
             val dirs = dirsSet.toList()

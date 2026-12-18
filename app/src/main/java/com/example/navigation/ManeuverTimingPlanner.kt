@@ -92,6 +92,18 @@ object ManeuverTimingPlanner {
     }
 
     /**
+     * Calculated threshold (meters before the maneuver) at which the preparation cue is planned
+     * to become eligible. This is a calculated threshold — not an observed display-render or
+     * audio-start measurement.
+     */
+    fun plannedPreparationThresholdMeters(
+        maneuver: RouteManeuver,
+        approachManeuver: RouteManeuver?,
+        speedMps: Float,
+        isHighway: Boolean
+    ): Double = computePreparationDistanceMeters(maneuver, approachManeuver, speedMps, isHighway)
+
+    /**
      * Computes the distance (meters before the maneuver) at which the short final turn cue fires.
      */
     fun computeFinalTurnDistanceMeters(

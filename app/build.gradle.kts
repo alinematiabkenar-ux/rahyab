@@ -79,6 +79,12 @@ android {
         it.maxHeapSize = "1024m"
         it.maxParallelForks = 3
         it.forkEvery = 1L
+        System.getProperty("rahyab.oregonPackPath")?.let { p ->
+          it.systemProperty("rahyab.oregonPackPath", p)
+        }
+        System.getProperty("rahyab.requireRealPack")?.let { r ->
+          it.systemProperty("rahyab.requireRealPack", r)
+        }
       }
     }
   }

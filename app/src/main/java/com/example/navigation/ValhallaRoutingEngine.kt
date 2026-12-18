@@ -248,12 +248,8 @@ class ValhallaRoutingEngine(
                 db.lookupHpmsThroughLanes((a.lat + b.lat) * 0.5, (a.lon + b.lon) * 0.5, ValhallaResponseParser.bearingDegrees(a, b).toFloat())
             } } }
         }
-        val baseEnriched = if (osmLaneRepository == null) {
-            LaneSectionProfiler.enrichRouteWithProfiles(route, emptyMap(), hpmsLookup)
-        } else {
-            OsmLaneTagParser.enrichRouteWithOsmData(route, osmLaneRepository.loadForRoute(route), hpmsLookup)
-        }
-        AdvancedRoadRouteEnricher.enrichRouteExitsAndSpeedLimits(baseEnriched, advancedRoadDataReader)
+        val osmData = osmLaneRepository?.loadForRoute(route)
+        RouteExtrasPipeline.enrich(route, osmData, hpmsLookup, advancedRoadDataReader)
     }.getOrDefault(route)
 
     private fun enrichRouteOnlineWithOutcome(
