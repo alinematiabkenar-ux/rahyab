@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       states:
-        description: "Comma-separated regions (e.g. or, or,wa, ca-north, ca-south)"
+        description: "Regions: 'all' or comma-separated (or, wa, ca-north, ca-south)"
         required: false
         default: "or"
         type: string
@@ -24,6 +24,11 @@ on:
         description: "Publish built pack(s) and enhancements_manifest.json to enhancements-latest"
         required: false
         default: false
+        type: boolean
+      include_overture:
+        description: "Include optional Overture Maps Transportation GeoParquet layer (non-fatal on error)"
+        required: false
+        default: true
         type: boolean
 
 permissions:
@@ -64,27 +69,27 @@ jobs:
           python3 - <<'PY'
           import datetime, json, os, sys
           sys.path.insert(0, "enhancement-pipeline")
-          from regions import REGIONS
+          from regions import expand_region_list
 
           pack_type = os.environ.get("INPUT_PACK_TYPE", "advanced_roads").strip()
           if pack_type != "advanced_roads":
               raise SystemExit(f"Unsupported pack_type: {pack_type}")
 
-          raw = [s.strip().lower() for s in os.environ.get("INPUT_STATES", "or").split(",") if s.strip()]
-          items = []
-          seen = set()
-          for reg in raw:
-              if reg not in REGIONS:
-                  raise SystemExit(f"Unsupported region '{reg}'. Valid: {sorted(REGIONS)}")
-              if reg in seen:
-                  continue
-              seen.add(reg)
-              items.append({
+          raw_states = os.environ.get("INPUT_STATES", "or")
+          try:
+              regions = expand_region_list(raw_states)
+          except ValueError as err:
+              raise SystemExit(str(err))
+
+          items = [
+              {
                   "region": reg,
                   "filename": f"{reg}_advanced_roads.db",
                   "coverage_file": f"{reg}_coverage.json",
                   "artifact_name": f"enhancement-{reg}-advanced-roads",
-              })
+              }
+              for reg in regions
+          ]
 
           ver = os.environ.get("INPUT_VERSION", "").strip()
           if not ver:
@@ -117,18 +122,26 @@ jobs:
           python-version: "3.12"
 
       - name: Install optional Overture dependency (duckdb)
+        if: ${{ inputs.include_overture }}
         run: |
           python3 -m pip install --upgrade pip || true
           python3 -m pip install "duckdb>=1.1.0" || echo "Proceeding without duckdb (DOT/city sources only)"
 
       - name: Build and verify Advanced Road Data Pack
+        env:
+          INCLUDE_OVERTURE: ${{ inputs.include_overture }}
         run: |
           mkdir -p dist
+          EXTRA_ARGS=()
+          if [ "${INCLUDE_OVERTURE}" != "true" ]; then
+            EXTRA_ARGS+=(--skip-overture)
+          fi
           python3 enhancement-pipeline/build_advanced_roads.py \
             --region "${{ matrix.region }}" \
             --out "dist/${{ matrix.filename }}" \
             --coverage-out "dist/${{ matrix.coverage_file }}" \
-            --build-version "${{ needs.plan.outputs.resolved_version }}"
+            --build-version "${{ needs.plan.outputs.resolved_version }}" \
+            "${EXTRA_ARGS[@]}"
           ls -lh "dist/${{ matrix.filename }}" "dist/${{ matrix.coverage_file }}"
 
       - name: Upload built pack artifact

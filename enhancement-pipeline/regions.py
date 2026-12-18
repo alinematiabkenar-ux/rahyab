@@ -47,8 +47,29 @@ REGIONS: dict[str, RegionSpec] = {
 }
 
 
+ALL_REGION_IDS: tuple[str, ...] = ("or", "wa", "ca-north", "ca-south")
+
+
 def get_region_spec(region_id: str) -> RegionSpec:
     key = region_id.strip().lower()
     if key not in REGIONS:
         raise ValueError(f"Unsupported advanced road region '{region_id}'. Supported: {sorted(REGIONS)}")
     return REGIONS[key]
+
+
+def expand_region_list(raw_states: str) -> list[str]:
+    """Expand comma-separated state selector, mapping 'all' to or,wa,ca-north,ca-south."""
+    tokens = [s.strip().lower() for s in (raw_states or "").split(",") if s.strip()]
+    if not tokens:
+        raise ValueError("No regions specified. Use 'all' or comma-separated: or,wa,ca-north,ca-south")
+    expanded: list[str] = []
+    seen: set[str] = set()
+    for token in tokens:
+        candidates = list(ALL_REGION_IDS) if token == "all" else [token]
+        for reg in candidates:
+            if reg not in REGIONS:
+                raise ValueError(f"Unsupported region '{reg}'. Valid: {list(ALL_REGION_IDS)} or 'all'")
+            if reg not in seen:
+                seen.add(reg)
+                expanded.append(reg)
+    return expanded
