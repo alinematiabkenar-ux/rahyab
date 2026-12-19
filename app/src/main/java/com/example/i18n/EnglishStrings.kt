@@ -786,4 +786,14 @@ object EnglishStrings : AppStrings {
     override val advRoadVersionLabel = "Installed version"
     override val advRoadRecordsLabel = "Records"
     override val advRoadNotPublishedBadge = "Import .db or publish via workflow"
+    // Opt-in Guidance Trace (TASK 02)
+    override val diagSectionGuidanceTrace = "Guidance trace (opt-in)"
+    override val diagGuidanceTraceToggleLabel = "Record in-memory guidance trace"
+    override val diagGuidanceTraceToggleSubtitle = "Off by default. Captures state transitions only (no GPS coordinates, no destinations, no uploads)."
+    override val diagGuidanceTraceEventCountFormat = "%1\$s events retained (dropped %2\$s) • Session %3\$s"
+    override val diagGuidanceTraceCopyButton = "Copy guidance trace"
+    override val diagGuidanceTraceClearButton = "Clear"
+    override val diagGuidanceTraceParkedOnlyNote = "Stop driving (park) to copy the guidance trace."
+    override val diagGuidanceTraceCopiedToast = "Guidance trace copied."
+    override val diagGuidanceTracePrivacyNote = "Host template pixels, physical frame pixels, and speaker audibility are marked unmeasured."
 }

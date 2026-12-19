@@ -73,7 +73,7 @@ class RahYabApplication : Application() {
     private val voicePackManagerDelegate = lazy { com.example.voice.VoicePackManager(this) }
     val voicePackManager: com.example.voice.VoicePackManager by voicePackManagerDelegate
 
-    private val voiceGuidanceDelegate = lazy { VoiceGuidanceManager(this, voicePackManager = voicePackManager) }
+    private val voiceGuidanceDelegate = lazy { VoiceGuidanceManager(this, voicePackManager = voicePackManager).also { it.setTraceSink(com.example.diagnostics.GuidanceTraceStore.speechTraceSink()) } }
     val voiceGuidanceManager: VoiceGuidanceManager by voiceGuidanceDelegate
 
     private val networkStatusDelegate = lazy { NetworkStatusMonitor(this) }

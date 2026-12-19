@@ -312,6 +312,7 @@ fun MapLibreMapContainer(
             com.example.map.MapDisplayDiagnosticsStore.recordPhoneReload(displayMode)
             laneLayersReady = layersOk
             loadedStyle = style
+            com.example.diagnostics.GuidanceTraceStore.record(com.example.diagnostics.GuidanceSurface.PHONE_SCREEN, com.example.diagnostics.GuidanceTraceEventType.MAP_LAYER_READY, com.example.diagnostics.GuidanceTraceObservation.MEASURED_APP, detail = "laneLayersReady=$layersOk mode=${displayMode.name}")
         }
     }
 

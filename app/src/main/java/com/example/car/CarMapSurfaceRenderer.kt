@@ -118,7 +118,7 @@ class CarMapSurfaceRenderer(
     fun onDarkModeChanged(darkMode: Boolean) { if (isDarkMode != darkMode) { isDarkMode = darkMode; mainHandler.post { reloadMapStyleIfNeeded(force = true); refreshSpeedOverlay() } } }
     fun zoomIn() = mainHandler.post { pauseFollowWithTimer(); mapLibreMap?.let { it.animateCamera(CameraUpdateFactory.zoomTo((it.cameraPosition.zoom + 1.0).coerceAtMost(19.0)), 250) } }
     fun zoomOut() = mainHandler.post { pauseFollowWithTimer(); mapLibreMap?.let { it.animateCamera(CameraUpdateFactory.zoomTo((it.cameraPosition.zoom - 1.0).coerceAtLeast(4.0)), 250) } }
-    fun recenter() = mainHandler.post { mainHandler.removeCallbacks(autoRecenterRunnable); poseFollower.resumeFollow(); applyLatestPose(forceImmediate = true) }
+    fun recenter() = mainHandler.post { mainHandler.removeCallbacks(autoRecenterRunnable); poseFollower.resumeFollow(); applyLatestPose(forceImmediate = true); com.example.diagnostics.GuidanceTraceStore.record(com.example.diagnostics.GuidanceSurface.ANDROID_AUTO_APP_SURFACE, com.example.diagnostics.GuidanceTraceEventType.CAMERA_MOTION, com.example.diagnostics.GuidanceTraceObservation.MEASURED_APP, detail = "recenter") }
 
     override fun onSurfaceAvailable(surfaceContainer: SurfaceContainer) {
         val surface = surfaceContainer.surface ?: return
@@ -179,7 +179,7 @@ class CarMapSurfaceRenderer(
             map.addOnCameraMoveListener {
                 val z = map.cameraPosition.zoom; detailsVisibility.applyIfNeeded(loadedStyle, lastCarEffectiveMode, currentSettings.effectiveCarMapDetails, map.cameraPosition.tilt, loadedStyleGeneration)
                 val laneMin = poseFollower.effectiveLaneMinZoom.toDouble(); val zVis = z >= laneMin
-                if (zVis != lastOverlayZoomVisible) { lastOverlayZoomVisible = zVis; updatePositionAndRoutes(updatePuck = false) }
+                if (zVis != lastOverlayZoomVisible) { lastOverlayZoomVisible = zVis; updatePositionAndRoutes(updatePuck = false); com.example.diagnostics.GuidanceTraceStore.record(com.example.diagnostics.GuidanceSurface.ANDROID_AUTO_APP_SURFACE, com.example.diagnostics.GuidanceTraceEventType.PROJECTED_LANE_VISIBILITY, com.example.diagnostics.GuidanceTraceObservation.MEASURED_APP, detail = "visible=$zVis zoom=${String.format(java.util.Locale.US, "%.2f", z)} minZ=${String.format(java.util.Locale.US, "%.2f", laneMin)}") }
                 if (poseFollower.laneShiftController.onZoomObserved(z, activeLaneOverlay != null, laneMin) && poseFollower.syncAnimator.hasPose()) ensureFrameLoopRunning()
             }
             mv.addOnDidFinishRenderingFrameListener(object : MapView.OnDidFinishRenderingFrameListener {
@@ -187,7 +187,7 @@ class CarMapSurfaceRenderer(
                     if (!isGenValid(gen)) { runCatching { mv.removeOnDidFinishRenderingFrameListener(this) }; return }
                     if (!firstFrameNotified) {
                         firstFrameNotified = true; runCatching { mv.removeOnDidFinishRenderingFrameListener(this) }
-                        CarSessionAttemptLog.recordFirstMapFrame(app); onFirstMapFrame?.invoke()
+                        CarSessionAttemptLog.recordFirstMapFrame(app); onFirstMapFrame?.invoke(); com.example.diagnostics.GuidanceTraceStore.record(com.example.diagnostics.GuidanceSurface.ANDROID_AUTO_APP_SURFACE, com.example.diagnostics.GuidanceTraceEventType.FIRST_RENDERED_FRAME, com.example.diagnostics.GuidanceTraceObservation.MEASURED_APP, detail = "frameEncodedMs=${String.format(java.util.Locale.US, "%.1f", frameEncodingTime)} frameRenderMs=${String.format(java.util.Locale.US, "%.1f", frameRenderingTime)} compositor=unmeasured")
                     }
                 }
             })
@@ -217,6 +217,7 @@ class CarMapSurfaceRenderer(
         poseFollower.pauseFollow(mapLibreMap, app.navigationHub.navigationState.value.turnFocusActive)
         mainHandler.removeCallbacks(autoRecenterRunnable)
         mainHandler.postDelayed(autoRecenterRunnable, CameraFollowController.AUTO_RECENTER_DELAY_MS)
+        com.example.diagnostics.GuidanceTraceStore.record(com.example.diagnostics.GuidanceSurface.ANDROID_AUTO_APP_SURFACE, com.example.diagnostics.GuidanceTraceEventType.CAMERA_MOTION, com.example.diagnostics.GuidanceTraceObservation.MEASURED_APP, detail = "manual_pan_follow_paused")
     }
 
     private fun ensureFrameLoopRunning() {
@@ -386,6 +387,7 @@ class CarMapSurfaceRenderer(
             loadedStyleGeneration++; loadedStyle = style; syncLaneLayerMinZoom()
             detailsVisibility.applyIfNeeded(style, resolved.effectiveMode, currentSettings.effectiveCarMapDetails, map.cameraPosition.tilt, loadedStyleGeneration, force = true)
             com.example.map.MapDisplayDiagnosticsStore.recordCarReload(resolved.effectiveMode)
+            com.example.diagnostics.GuidanceTraceStore.record(com.example.diagnostics.GuidanceSurface.ANDROID_AUTO_APP_SURFACE, com.example.diagnostics.GuidanceTraceEventType.MAP_LAYER_READY, com.example.diagnostics.GuidanceTraceObservation.MEASURED_APP, detail = "laneLayersReady=$laneLayersReady styleGen=$loadedStyleGeneration mode=${resolved.effectiveMode.name}")
             updatePositionAndRoutes(updatePuck = true); updateExtraLayers(); applyLatestPose(forceImmediate = true); ensureFrameLoopRunning()
         }
     }

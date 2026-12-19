@@ -12,6 +12,7 @@ import org.json.JSONObject
  * approach-segment lanes), speed limits, and speed/curve/toll alerts.
  */
 object ValhallaResponseParser {
+    private val routeIdSequence = java.util.concurrent.atomic.AtomicLong(0L)
 
     fun buildRouteRequestJson(
         origin: LatLon,
@@ -349,7 +350,7 @@ object ValhallaResponseParser {
             .orEmpty()
 
         return OfflineRoute(
-            id = "route_$routeIndex",
+            id = "route_${routeIndex}_${routeIdSequence.incrementAndGet()}",
             summaryLabel = majorRoad.ifBlank { "Route ${routeIndex + 1}" },
             distanceMeters = totalLengthMeters,
             durationSeconds = totalTimeSeconds,

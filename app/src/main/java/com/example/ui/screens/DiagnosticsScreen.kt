@@ -334,6 +334,15 @@ fun DiagnosticsScreen(
             item { DiagnosticsCarAttemptsCard(attempts = carAttempts, strings = strings, language = language) }
             item { DiagnosticsCarViewCard(strings = strings, onCopied = { viewModel.showSnackbar(it) }, lastSession = lastCarSession, language = language) }
             item { DiagnosticsCarSyncCard(strings = strings, onCopied = { viewModel.showSnackbar(it) }, lastSession = lastCarSession, language = language) }
+            item {
+                val isParkedForCopy = !(navState.isNavigating && navState.currentSpeedMps > 1.0f)
+                DiagnosticsGuidanceTraceCard(
+                    strings = strings,
+                    language = language,
+                    isParkedForCopy = isParkedForCopy,
+                    onCopied = { viewModel.showSnackbar(it) }
+                )
+            }
             // 1c. Map Display Diagnostics (T5)
             item { DiagnosticsMapDisplayCard(settings = settings, diag = mapDisplayDiag, strings = strings, language = language) }
 

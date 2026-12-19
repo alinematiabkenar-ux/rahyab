@@ -393,7 +393,7 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
         } else {
             tripRecoveryCoordinator.onNavigationProgress()
             val etaStr = BilingualFormatter.formatDuration(enriched.remainingTimeSeconds, s.language)
-            val stepBody = enriched.displayedManeuver?.let { m -> m.streetNames.firstOrNull()?.takeIf { it.isNotBlank() } ?: m.instructionEn } ?: enriched.destinationName
+            val stepBody = enriched.displayedManeuver?.let { m -> m.streetNames.firstOrNull()?.takeIf { it.isNotBlank() } ?: ExitSignpostSafety.safeFallbackInstructionEn(m) } ?: enriched.destinationName
             NavigationForegroundService.updateNotification(app, "${enriched.destinationName} • $etaStr", stepBody)
             headlessLaneVoice.dispatchVoiceForStep(
                 enriched = enriched, tfDecision = focusRes.turnFocusDecision, maneuverToSpeak = maneuverToSpeak,

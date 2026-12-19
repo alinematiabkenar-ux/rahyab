@@ -81,9 +81,10 @@ object CarLanePanelBitmapRenderer {
         if (effectiveConfidence != LaneConfidence.HIGH && effectiveConfidence != LaneConfidence.MEDIUM) {
             return false
         }
-        val hasInvalidLane = decision.slots.any { it.tier == LaneHighlightTier.INACTIVE } ||
-            maneuver.lanes.any { !it.isValid && !it.isActive && !it.isRecommended }
-        if (!hasInvalidLane) return false
+        val hasLaneDistinction = decision.slots.any { it.tier == LaneHighlightTier.INACTIVE } ||
+            maneuver.lanes.any { !it.isValid && !it.isActive && !it.isRecommended } ||
+            (decision.preferredIndices.isNotEmpty() && decision.otherValidIndices.isNotEmpty())
+        if (!hasLaneDistinction) return false
         val maxDist = if (maneuver.isHighwayExitOrSplit || maneuver.isHighwayRoad) {
             HIGHWAY_LANE_PANEL_DISTANCE_METERS
         } else {

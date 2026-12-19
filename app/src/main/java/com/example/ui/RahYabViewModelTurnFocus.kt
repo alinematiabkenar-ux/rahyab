@@ -104,6 +104,7 @@ internal fun RahYabViewModel.evaluateTurnFocusImpl(
             turnFocusPassedFinalSignal = false
         )
         _navigationState.value = endedState
+        com.example.diagnostics.GuidanceTraceStore.record(com.example.diagnostics.GuidanceSurface.PHONE_SCREEN, com.example.diagnostics.GuidanceTraceEventType.FOCUS_DECISION, com.example.diagnostics.GuidanceTraceObservation.DECISION_ONLY, maneuverIndex = state.turnFocusManeuverIndex, alongRouteDistanceM = state.effectiveTimingDistanceToNextMeters, speedMps = state.effectiveTimingSpeedMps, gpsAgeMs = state.lastGpsFixAgeMs, detail = "ended")
         return endedState
     }
 
@@ -139,6 +140,8 @@ internal fun RahYabViewModel.evaluateTurnFocusImpl(
             turnFocusPassedFinalSignal = decision.matchedSignal.hasPassedSignal
         )
         _navigationState.value = enteredState
+        com.example.diagnostics.GuidanceTraceStore.record(com.example.diagnostics.GuidanceSurface.PHONE_SCREEN, com.example.diagnostics.GuidanceTraceEventType.FOCUS_DECISION, com.example.diagnostics.GuidanceTraceObservation.DECISION_ONLY, maneuverIndex = decision.maneuverIndex, alongRouteDistanceM = state.effectiveTimingDistanceToNextMeters, speedMps = state.effectiveTimingSpeedMps, gpsAgeMs = state.lastGpsFixAgeMs, settingsSummary = com.example.diagnostics.GuidanceTraceStore.summarizeSettings(s), dataAvailability = com.example.diagnostics.GuidanceTraceStore.summarizeDataAvailability(enteredState), detail = "entered stage=${decision.stage.name} hwy=${decision.isHighway} trigM=${decision.triggerDistanceMeters.toInt()} sig=${decision.matchedSignal.kind.name}")
+        com.example.diagnostics.GuidanceTraceStore.record(com.example.diagnostics.GuidanceSurface.PHONE_SCREEN, com.example.diagnostics.GuidanceTraceEventType.CAMERA_COMMAND_SENT, com.example.diagnostics.GuidanceTraceObservation.MEASURED_APP, maneuverIndex = decision.maneuverIndex, alongRouteDistanceM = state.effectiveTimingDistanceToNextMeters, speedMps = state.effectiveTimingSpeedMps, detail = "pendingEnterAnimMs=${decision.recommendedEnterAnimMs} targetZ=${decision.targetZoom}")
 
         // Optional audio cues proceed completely independently of visual camera transition
         val expectedRouteId = enteredState.route?.id

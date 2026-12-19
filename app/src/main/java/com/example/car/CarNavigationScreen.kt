@@ -205,6 +205,7 @@ class CarNavigationScreen(
                 .setLoading(nav.isRerouting)
                 .build()
             navigationManager.updateTrip(trip)
+            CarGuidanceTraceBridge.onTripTemplatePushed(nav, settings, hasLanesAttached = step.lanes.isNotEmpty())
         }
     }
 

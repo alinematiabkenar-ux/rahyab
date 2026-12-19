@@ -786,4 +786,14 @@ object PersianStrings : AppStrings {
     override val advRoadVersionLabel = "نسخه نصب‌شده"
     override val advRoadRecordsLabel = "رکوردها"
     override val advRoadNotPublishedBadge = "فایل .db را وارد کنید یا از ورک‌فلو بسازید"
+    // Opt-in Guidance Trace (TASK 02)
+    override val diagSectionGuidanceTrace = "ردیابی راهنمای مسیر (اختیاری)"
+    override val diagGuidanceTraceToggleLabel = "ثبت ردیابی راهنما در حافظه"
+    override val diagGuidanceTraceToggleSubtitle = "به‌صورت پیش‌فرض خاموش است. فقط تغییر وضعیت‌ها ثبت می‌شود (بدون مختصات GPS، بدون مقصد، بدون ارسال)."
+    override val diagGuidanceTraceEventCountFormat = "%1\$s رویداد نگهداری‌شده (حذف‌شده %2\$s) • نشست %3\$s"
+    override val diagGuidanceTraceCopyButton = "کپی ردیابی راهنما"
+    override val diagGuidanceTraceClearButton = "پاک‌سازی"
+    override val diagGuidanceTraceParkedOnlyNote = "برای کپی کردن ردیابی راهنما، خودرو را متوقف (پارک) کنید."
+    override val diagGuidanceTraceCopiedToast = "ردیابی راهنما کپی شد."
+    override val diagGuidanceTracePrivacyNote = "پیکسل‌های قالب میزبان خودرو، پیکسل‌های صفحه و شنیده‌شدن صدا با برچسب اندازه‌گیری‌نشده ثبت می‌شوند."
 }

@@ -822,6 +822,16 @@ interface AppStrings {
     val advRoadVersionLabel: String
     val advRoadRecordsLabel: String
     val advRoadNotPublishedBadge: String
+    // Opt-in Guidance Trace (TASK 02)
+    val diagSectionGuidanceTrace: String
+    val diagGuidanceTraceToggleLabel: String
+    val diagGuidanceTraceToggleSubtitle: String
+    val diagGuidanceTraceEventCountFormat: String
+    val diagGuidanceTraceCopyButton: String
+    val diagGuidanceTraceClearButton: String
+    val diagGuidanceTraceParkedOnlyNote: String
+    val diagGuidanceTraceCopiedToast: String
+    val diagGuidanceTracePrivacyNote: String
 }
 
 val LocalAppStrings = compositionLocalOf<AppStrings> { EnglishStrings }
