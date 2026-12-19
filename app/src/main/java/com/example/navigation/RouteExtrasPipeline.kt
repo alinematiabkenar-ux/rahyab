@@ -10,8 +10,9 @@ import com.example.data.packs.RouteOsmLaneData
  * 2. When an optional Advanced Road Data pack is installed, unified exit matching evaluates
  *    BOTH core `osm_exit_nodes` candidates AND pack `highway_exits`/`osm_exit_nodes` together
  *    while preserving all authoritative Valhalla signpost fields.
- * 3. Only when NO valid Advanced Road Data pack is installed does the legacy core nearest-node
- *    fallback run (marking those fields as [ExitFieldSource.OSM_CORE_PROVISIONAL]).
+ * 3. With no valid pack (missing, legacy, or corrupt), unverified nearest-node core exit data is
+ *    kept STRICTLY INTERNAL (`osmExitNodeId` + `matchedDatasetId` / `matchedRecordId`) and NEVER
+ *    exposed in user-visible `signpost`, banners, junction views, Android Auto templates, or speech.
  */
 object RouteExtrasPipeline {
 
@@ -34,19 +35,34 @@ object RouteExtrasPipeline {
             LaneSectionProfiler.enrichRouteWithProfiles(route, emptyMap(), hpmsThroughLanesLookup)
         }
 
-        val hasValidAdvPack = advancedRoadDataReader?.hasAnyValidPack() == true
-        if (hasValidAdvPack) {
-            return AdvancedRoadRouteEnricher.enrichRouteExitsAndSpeedLimits(
-                route = withRestrictionsAndProfiles,
-                reader = advancedRoadDataReader,
-                osmData = osmData
-            )
-        }
-
-        return if (osmData != null && !legacyNearestNodeFirst) {
-            OsmLaneTagParser.enrichRouteWithOsmExits(withRestrictionsAndProfiles, osmData)
+        val withInternalCore = if (osmData != null && !legacyNearestNodeFirst) {
+            OsmLaneTagParser.recordCoreOsmExitsInternalOnly(withRestrictionsAndProfiles, osmData)
         } else {
             withRestrictionsAndProfiles
         }
+
+        val hasValidAdvPack = advancedRoadDataReader?.hasAnyValidPack() == true
+        if (hasValidAdvPack) {
+            val enriched = AdvancedRoadRouteEnricher.enrichRouteExitsAndSpeedLimits(
+                route = withInternalCore,
+                reader = advancedRoadDataReader,
+                osmData = osmData
+            )
+            return if (legacyNearestNodeFirst) enriched else stripAllProvisional(enriched)
+        }
+
+        // No valid advanced pack: preserve internal core node linkage without leaking unverified
+        // nearest-node exit numbers, names, or destinations into user-visible signposts.
+        return if (legacyNearestNodeFirst) withInternalCore else stripAllProvisional(withInternalCore)
+    }
+
+    private fun stripAllProvisional(route: OfflineRoute): OfflineRoute {
+        var changed = false
+        val cleaned = route.maneuvers.map { m ->
+            val next = ExitSignpostSafety.stripProvisionalSignpostFields(m)
+            if (next !== m) changed = true
+            next
+        }
+        return if (changed) route.copy(maneuvers = cleaned) else route
     }
 }

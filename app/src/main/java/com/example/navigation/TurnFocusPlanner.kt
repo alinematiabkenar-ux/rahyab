@@ -132,7 +132,7 @@ object TurnFocusPlanner {
         previousManeuver: RouteManeuver?,
         isHighway: Boolean
     ): Boolean {
-        if (isHighway || maneuver.signpost?.hasContent == true) return true
+        if (isHighway || ExitSignpostSafety.userVisibleSignpost(maneuver)?.hasContent == true) return true
         val curName = maneuver.streetNames.firstOrNull()?.trim()?.lowercase().orEmpty()
         val prevName = previousManeuver?.streetNames?.firstOrNull()?.trim()?.lowercase().orEmpty()
         return if (curName.isNotEmpty() && prevName.isNotEmpty()) curName != prevName else true

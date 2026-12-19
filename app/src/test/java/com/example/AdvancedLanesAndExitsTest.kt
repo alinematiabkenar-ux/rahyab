@@ -264,8 +264,10 @@ class AdvancedLanesAndExitsTest {
         assertEquals("195A", AdvancedExitMatcher.normalizeSignedExitNumber("195a"))
         assertEquals("195B", AdvancedExitMatcher.normalizeSignedExitNumber("195-b"))
 
-        val exA = AdvancedRoadExitRecord(1L, "osm_motorway_junctions", "2026-12-18", 44.0850, -123.0450, "I-5", "I-5", "I-5", "195A", "Beltline East Springfield", "motorway_junction", null, "FT", 30.0, 0.93)
-        val exB = AdvancedRoadExitRecord(2L, "osm_motorway_junctions", "2026-12-18", 44.0852, -123.0451, "I-5", "I-5", "I-5", "195B", "Beltline West Eugene", "motorway_junction", null, "FT", 350.0, 0.93)
+        val polyA = ValhallaPolylineAndGeo.encodePolyline6(listOf(LatLon(44.0850, -123.0450), LatLon(44.0855, -123.0446)))
+        val polyB = ValhallaPolylineAndGeo.encodePolyline6(listOf(LatLon(44.0852, -123.0451), LatLon(44.0857, -123.0452)))
+        val exA = AdvancedRoadExitRecord(1L, "osm_motorway_junctions", "2026-12-18", 44.0850, -123.0450, "I-5", "I-5", "I-5", "195A", "Beltline East Springfield", "motorway_junction", null, "FT", 30.0, 0.93, polyline = polyA)
+        val exB = AdvancedRoadExitRecord(2L, "osm_motorway_junctions", "2026-12-18", 44.0852, -123.0451, "I-5", "I-5", "I-5", "195B", "Beltline West Eugene", "motorway_junction", null, "FT", 350.0, 0.93, polyline = polyB)
         val matchB = AdvancedExitMatcher.matchBestExit(44.08515, -123.04505, ManeuverType.EXIT_RIGHT, 0f, 350f, "I-5", "Beltline West", exitRecords = listOf(exA, exB))
         assertNotNull(matchB)
         assertEquals("195B", matchB!!.exitNumber)
@@ -444,7 +446,8 @@ class AdvancedLanesAndExitsTest {
                 val lat = startLat + i * stepLat
                 val exitNum = if (exitCount == 1) "195A" else "${i + 1}"
                 val id = i + 1L
-                db.execSQL("INSERT INTO highway_exits(id,dataset_id,source_record_id,source_pub_date,lat,lon,road_identifier,highway_name,highway_number,exit_number,connection_name,ramp_type,bearing_deg,confidence) VALUES ($id,'osm_motorway_junctions','$id','2026-12-18',$lat,$startLon,'I-5','I-5','I-5','$exitNum','Test Exit','motorway_junction',0.0,0.93)")
+                val exitPoly = ValhallaPolylineAndGeo.encodePolyline6(listOf(LatLon(lat, startLon), LatLon(lat + 0.0005, startLon)))
+                db.execSQL("INSERT INTO highway_exits(id,dataset_id,source_record_id,source_pub_date,lat,lon,road_identifier,highway_name,highway_number,exit_number,connection_name,ramp_type,bearing_deg,polyline,confidence) VALUES ($id,'osm_motorway_junctions','$id','2026-12-18',$lat,$startLon,'I-5','I-5','I-5','$exitNum','Test Exit','motorway_junction',0.0,'$exitPoly',0.93)")
                 db.execSQL("INSERT INTO highway_exits_rtree VALUES ($id,$startLon,$startLon,$lat,$lat)")
             }
         } finally {

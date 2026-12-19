@@ -84,8 +84,9 @@ internal object ApproachVoicePhraseFormatter {
         val distFa = if (nearOneMile) "یک مایلی"
         else VoicePersianPhraseBuilder.formatSpokenDistance(distanceMeters, unit, AppLanguage.PERSIAN)
 
-        val exitNum = m.signpost?.primaryExitNumber
-        val toward = m.signpost?.exitTowards?.firstOrNull().orEmpty()
+        val sp = ExitSignpostSafety.userVisibleSignpost(m)
+        val exitNum = sp?.primaryExitNumber
+        val toward = sp?.exitTowards?.firstOrNull().orEmpty()
         val roadName = m.streetNames.firstOrNull().orEmpty()
 
         if (language == AppLanguage.PERSIAN) {
@@ -124,8 +125,9 @@ internal object ApproachVoicePhraseFormatter {
     }
 
     private fun formatHighwayNow(m: RouteManeuver, language: AppLanguage): String {
-        val exitNum = m.signpost?.primaryExitNumber
-        val toward = m.signpost?.exitTowards?.firstOrNull().orEmpty()
+        val sp = ExitSignpostSafety.userVisibleSignpost(m)
+        val exitNum = sp?.primaryExitNumber
+        val toward = sp?.exitTowards?.firstOrNull().orEmpty()
         val roadName = m.streetNames.firstOrNull().orEmpty()
         return if (language == AppLanguage.PERSIAN) {
             when (m.type) {
@@ -270,8 +272,9 @@ internal object ApproachVoicePhraseFormatter {
     }
 
     private fun englishHighwayExitOrForkAction(m: RouteManeuver, includeSide: Boolean): String {
-        val exitNum = m.signpost?.primaryExitNumber
-        val toward = m.signpost?.exitTowards?.firstOrNull().orEmpty()
+        val sp = ExitSignpostSafety.userVisibleSignpost(m)
+        val exitNum = sp?.primaryExitNumber
+        val toward = sp?.exitTowards?.firstOrNull().orEmpty()
         val roadName = m.streetNames.firstOrNull().orEmpty()
         val sideText = when (m.type) {
             ManeuverType.EXIT_LEFT, ManeuverType.RAMP_LEFT, ManeuverType.STAY_LEFT -> "on the left"
@@ -312,8 +315,9 @@ internal object ApproachVoicePhraseFormatter {
     }
 
     private fun persianHighwayExitOrForkAction(m: RouteManeuver, includeSide: Boolean): String {
-        val exitNum = m.signpost?.primaryExitNumber
-        val toward = m.signpost?.exitTowards?.firstOrNull().orEmpty()
+        val sp = ExitSignpostSafety.userVisibleSignpost(m)
+        val exitNum = sp?.primaryExitNumber
+        val toward = sp?.exitTowards?.firstOrNull().orEmpty()
         val roadName = m.streetNames.firstOrNull().orEmpty()
         val sideFa = when (m.type) {
             ManeuverType.EXIT_LEFT, ManeuverType.RAMP_LEFT, ManeuverType.STAY_LEFT -> "سمت چپ"
@@ -365,8 +369,9 @@ internal object ApproachVoicePhraseFormatter {
 
     private fun englishCityAction(m: RouteManeuver): String {
         val roadName = m.streetNames.firstOrNull().orEmpty()
-        val exitNum = m.signpost?.primaryExitNumber
-        val toward = m.signpost?.exitTowards?.firstOrNull().orEmpty()
+        val sp = ExitSignpostSafety.userVisibleSignpost(m)
+        val exitNum = sp?.primaryExitNumber
+        val toward = sp?.exitTowards?.firstOrNull().orEmpty()
         return when (m.type) {
             ManeuverType.LEFT -> buildOnto("turn left", roadName)
             ManeuverType.SLIGHT_LEFT -> buildOnto("bear left", roadName)

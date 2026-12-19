@@ -122,9 +122,10 @@ object JunctionSceneBuilder {
         val lanes = maneuver.lanes
         val (type, side) = resolveTypeAndSide(maneuver, lanes)
 
-        val exitNumber = maneuver.signpost?.primaryExitNumber?.trim()?.takeIf { it.isNotBlank() }
+        val visibleSignpost = ExitSignpostSafety.userVisibleSignpost(maneuver)
+        val exitNumber = visibleSignpost?.primaryExitNumber?.trim()?.takeIf { it.isNotBlank() }
         val shields = parseRouteShields(
-            branches = maneuver.signpost?.exitBranches.orEmpty(),
+            branches = visibleSignpost?.exitBranches.orEmpty(),
             streetNames = maneuver.streetNames
         )
         val destinationLines = buildDestinationLines(maneuver)
@@ -350,7 +351,7 @@ object JunctionSceneBuilder {
     }
 
     private fun buildDestinationLines(maneuver: RouteManeuver): List<String> {
-        val sp = maneuver.signpost
+        val sp = ExitSignpostSafety.userVisibleSignpost(maneuver)
         val fromSignpost = if (sp != null) {
             (sp.exitTowards + sp.exitNames)
                 .map { it.trim() }

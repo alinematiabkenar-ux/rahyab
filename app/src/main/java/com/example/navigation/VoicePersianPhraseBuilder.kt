@@ -21,7 +21,12 @@ internal object VoicePersianPhraseBuilder {
         if (!lanePhrase.isNullOrBlank()) {
             val integrated = when (type) {
                 ManeuverType.EXIT_RIGHT, ManeuverType.EXIT_LEFT -> {
-                    val exitPart = if (!exitNum.isNullOrBlank()) "خروجی $exitNum" else "خروجی"
+                    val sideFa = ExitSignpostSafety.exitSidePhraseFa(type)
+                    val exitPart = when {
+                        !exitNum.isNullOrBlank() -> "خروجی $exitNum"
+                        sideFa.isNotEmpty() -> "خروجی $sideFa"
+                        else -> "خروجی"
+                    }
                     when {
                         toward.isNotBlank() -> "${prefix}از $lanePhrase وارد $exitPart به سمت $toward شوید."
                         roadName.isNotBlank() -> "${prefix}از $lanePhrase وارد $exitPart و $roadName شوید."
@@ -72,7 +77,12 @@ internal object VoicePersianPhraseBuilder {
                     if (roadName.isNotBlank()) "${prefix}برای دور زدن به سمت $roadName آماده شوید."
                     else "${prefix}برای دور زدن آماده شوید."
                 ManeuverType.EXIT_RIGHT, ManeuverType.EXIT_LEFT -> {
-                    val exitPart = if (!exitNum.isNullOrBlank()) "خروجی $exitNum" else "خروجی"
+                    val sideFa = ExitSignpostSafety.exitSidePhraseFa(type)
+                    val exitPart = when {
+                        !exitNum.isNullOrBlank() -> "خروجی $exitNum"
+                        sideFa.isNotEmpty() -> "خروجی $sideFa"
+                        else -> "خروجی"
+                    }
                     when {
                         toward.isNotBlank() -> "${prefix}برای ورود به $exitPart به سمت $toward آماده شوید."
                         roadName.isNotBlank() -> "${prefix}برای ورود به $exitPart به سمت $roadName آماده شوید."
@@ -119,7 +129,12 @@ internal object VoicePersianPhraseBuilder {
             ManeuverType.U_TURN_LEFT, ManeuverType.U_TURN_RIGHT ->
                 if (roadName.isNotBlank()) "دور بزنید و وارد $roadName شوید" else "دور بزنید"
             ManeuverType.EXIT_RIGHT, ManeuverType.EXIT_LEFT -> {
-                val exitPart = if (!exitNum.isNullOrBlank()) "از خروجی $exitNum" else "از خروجی"
+                val sideFa = ExitSignpostSafety.exitSidePhraseFa(type)
+                val exitPart = when {
+                    !exitNum.isNullOrBlank() -> "از خروجی $exitNum"
+                    sideFa.isNotEmpty() -> "از خروجی $sideFa"
+                    else -> "از خروجی"
+                }
                 when {
                     toward.isNotBlank() -> "$exitPart به سمت $toward خارج شوید"
                     roadName.isNotBlank() -> "$exitPart وارد $roadName شوید"

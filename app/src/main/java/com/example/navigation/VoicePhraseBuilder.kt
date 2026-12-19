@@ -234,8 +234,9 @@ internal object VoicePhraseBuilder {
         val primary = scheduledPrimary ?: run {
             val distPhrase = if (isFinalStage) "" else formatSpokenDistance(distanceMeters, unit, language)
             val isEarlyPrepare = lanePhrase.isNullOrBlank() && isEarlyPrepareStage(announcementStage)
-            val exitNum = maneuver.signpost?.primaryExitNumber
-            val toward = maneuver.signpost?.exitTowards?.firstOrNull().orEmpty()
+            val visibleSignpost = ExitSignpostSafety.userVisibleSignpost(maneuver)
+            val exitNum = visibleSignpost?.primaryExitNumber
+            val toward = visibleSignpost?.exitTowards?.firstOrNull().orEmpty()
             val roadName = maneuver.streetNames.firstOrNull().orEmpty()
             if (language == AppLanguage.PERSIAN) {
                 VoicePersianPhraseBuilder.buildPersianInstruction(
@@ -338,7 +339,12 @@ internal object VoicePhraseBuilder {
             ManeuverType.U_TURN_LEFT, ManeuverType.U_TURN_RIGHT ->
                 if (roadName.isNotBlank()) "make a U-turn onto $roadName" else "make a U-turn"
             ManeuverType.EXIT_RIGHT, ManeuverType.EXIT_LEFT -> {
-                val base = if (!exitNum.isNullOrBlank()) "take exit $exitNum" else "take the exit"
+                val side = ExitSignpostSafety.exitSidePhraseEn(type)
+                val base = when {
+                    !exitNum.isNullOrBlank() -> "take exit $exitNum"
+                    side.isNotEmpty() -> "take the exit $side"
+                    else -> "take the exit"
+                }
                 when {
                     toward.isNotBlank() -> "$base toward $toward"
                     roadName.isNotBlank() -> "$base onto $roadName"

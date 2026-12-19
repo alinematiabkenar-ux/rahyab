@@ -154,10 +154,12 @@ fun TurnByTurnTopHud(
     val strings = LocalAppStrings.current
     val language = LocalAppLanguage.current
     val distText = BilingualFormatter.formatDistance(distanceMeters, unit, language)
-    val signpost = if (suppressExitInfo) null else maneuver.signpost
+    val signpost = if (suppressExitInfo) null else com.example.navigation.ExitSignpostSafety.userVisibleSignpost(maneuver)
     val useHighwayGreen = signpost != null || maneuver.isHighwayExitOrSplit
     val primaryRoad = signpost?.primaryDestinations?.takeIf { it.isNotBlank() }
-        ?: maneuver.streetNames.joinToString(" / ").ifBlank { maneuver.instructionEn }
+        ?: maneuver.streetNames.joinToString(" / ").ifBlank {
+            com.example.navigation.ExitSignpostSafety.safeFallbackInstructionEn(maneuver)
+        }
     val junctionScene = androidx.compose.runtime.remember(junctionManeuver, showJunctionPreview) {
         if (showJunctionPreview) com.example.navigation.JunctionSceneBuilder.build(junctionManeuver) else null
     }
@@ -347,13 +349,14 @@ fun TurnByTurnTopHud(
                     )
                     Icon(
                         imageVector = maneuverIconFor(thenManeuver.type),
-                        contentDescription = thenManeuver.instructionEn,
+                        contentDescription = com.example.navigation.ExitSignpostSafety.safeFallbackInstructionEn(thenManeuver),
                         tint = Color.White,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = thenManeuver.streetNames.firstOrNull()?.ifBlank { thenManeuver.instructionEn }
-                            ?: thenManeuver.instructionEn,
+                        text = thenManeuver.streetNames.firstOrNull()?.ifBlank {
+                            com.example.navigation.ExitSignpostSafety.safeFallbackInstructionEn(thenManeuver)
+                        } ?: com.example.navigation.ExitSignpostSafety.safeFallbackInstructionEn(thenManeuver),
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = 0.9f),
                         maxLines = 1,
@@ -444,7 +447,7 @@ fun EnlargedJunctionPreviewCard(
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
-    val signpost = maneuver.signpost
+    val signpost = com.example.navigation.ExitSignpostSafety.userVisibleSignpost(maneuver)
 
     Card(
         shape = RoundedCornerShape(18.dp),

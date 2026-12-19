@@ -298,90 +298,23 @@ object OsmLaneTagParser {
     }
 
     /**
+     * Records nearest core `osm_exit_nodes` linkage strictly internally (`osmExitNodeId` and
+     * provenance record IDs) without exposing unverified fields in user-visible signposts.
+     */
+    fun recordCoreOsmExitsInternalOnly(
+        route: OfflineRoute,
+        osmData: RouteOsmLaneData
+    ): OfflineRoute = OsmCoreExitHelper.recordCoreOsmExitsInternalOnly(route, osmData)
+
+    /**
      * A4: Cross-checks EXIT/RAMP/STAY maneuvers against nearby `osm_exit_nodes` (<= 150 m).
-     * Fills ONLY missing exit number, destination, branch ref, or exit name fields without ever
-     * overwriting non-empty Valhalla signpost values, and sets [RouteManeuver.exitInfoSource].
+     * Fills ONLY missing fields as [ExitFieldSource.OSM_CORE_PROVISIONAL] without overwriting
+     * non-empty Valhalla signpost values.
      */
     fun enrichRouteWithOsmExits(
         route: OfflineRoute,
         osmData: RouteOsmLaneData
-    ): OfflineRoute {
-        if (route.maneuvers.isEmpty()) return route
-        var changed = false
-        val updated = route.maneuvers.map { maneuver ->
-            val existing = maneuver.signpost
-            val hasValhalla = existing?.hasContent == true
-            val osmExit = if (com.example.data.packs.OsmLaneRepository.isExitOrForkManeuver(maneuver.type)) {
-                osmData.exitNodesByManeuverIndex[maneuver.index]
-            } else {
-                null
-            }
-            if (osmExit == null || !osmExit.hasUsefulInfo) {
-                val src = if (hasValhalla) ExitInfoSource.VALHALLA else ExitInfoSource.NONE
-                if (maneuver.exitInfoSource != src || maneuver.osmExitNodeId != osmExit?.nodeId) {
-                    changed = true
-                    maneuver.copy(exitInfoSource = src, osmExitNodeId = osmExit?.nodeId)
-                } else {
-                    maneuver
-                }
-            } else {
-                val mergedSignpost = HighwaySignpost(
-                    exitNumbers = existing?.exitNumbers.orEmpty().ifEmpty { splitOsmTag(osmExit.ref) },
-                    exitBranches = existing?.exitBranches.orEmpty().ifEmpty { splitOsmTag(osmExit.destinationRef) },
-                    exitTowards = existing?.exitTowards.orEmpty().ifEmpty {
-                        splitOsmTag(osmExit.destination).ifEmpty { splitOsmTag(osmExit.exitTo) }
-                    },
-                    exitNames = existing?.exitNames.orEmpty().ifEmpty { splitOsmTag(osmExit.name) }
-                )
-                val source = when {
-                    hasValhalla -> ExitInfoSource.BOTH
-                    mergedSignpost.hasContent -> ExitInfoSource.OSM
-                    else -> ExitInfoSource.NONE
-                }
-                val prov = SignpostProvenance(
-                    numberSource = when {
-                        !existing?.exitNumbers.isNullOrEmpty() -> maneuver.signpostProvenance.numberSource
-                            .takeUnless { it == ExitFieldSource.NONE } ?: ExitFieldSource.VALHALLA
-                        mergedSignpost.exitNumbers.isNotEmpty() -> ExitFieldSource.OSM_CORE_PROVISIONAL
-                        else -> ExitFieldSource.NONE
-                    },
-                    branchSource = when {
-                        !existing?.exitBranches.isNullOrEmpty() -> maneuver.signpostProvenance.branchSource
-                            .takeUnless { it == ExitFieldSource.NONE } ?: ExitFieldSource.VALHALLA
-                        mergedSignpost.exitBranches.isNotEmpty() -> ExitFieldSource.OSM_CORE_PROVISIONAL
-                        else -> ExitFieldSource.NONE
-                    },
-                    towardsSource = when {
-                        !existing?.exitTowards.isNullOrEmpty() -> maneuver.signpostProvenance.towardsSource
-                            .takeUnless { it == ExitFieldSource.NONE } ?: ExitFieldSource.VALHALLA
-                        mergedSignpost.exitTowards.isNotEmpty() -> ExitFieldSource.OSM_CORE_PROVISIONAL
-                        else -> ExitFieldSource.NONE
-                    },
-                    nameSource = when {
-                        !existing?.exitNames.isNullOrEmpty() -> maneuver.signpostProvenance.nameSource
-                            .takeUnless { it == ExitFieldSource.NONE } ?: ExitFieldSource.VALHALLA
-                        mergedSignpost.exitNames.isNotEmpty() -> ExitFieldSource.OSM_CORE_PROVISIONAL
-                        else -> ExitFieldSource.NONE
-                    },
-                    matchedDatasetId = "osm_exit_nodes_core",
-                    matchedRecordId = osmExit.nodeId.toString()
-                )
-                changed = true
-                maneuver.copy(
-                    signpost = mergedSignpost.takeIf { it.hasContent },
-                    exitInfoSource = source,
-                    osmExitNodeId = osmExit.nodeId,
-                    signpostProvenance = prov
-                )
-            }
-        }
-        return if (changed) route.copy(maneuvers = updated) else route
-    }
-
-    private fun splitOsmTag(raw: String?): List<String> {
-        if (raw.isNullOrBlank()) return emptyList()
-        return raw.split(';').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-    }
+    ): OfflineRoute = OsmCoreExitHelper.enrichRouteWithOsmExitsProvisional(route, osmData)
 
     private fun isRouteBearingForwardOnWay(way: OsmLaneWayRecord, routeBearingDeg: Double?): Boolean? {
         val fLat = way.firstLat ?: return null

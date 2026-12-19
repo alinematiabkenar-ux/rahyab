@@ -194,11 +194,13 @@ object CarManeuverMapper {
      * raw street and highway names from the map data (AA8).
      */
     fun formatCarStepCue(maneuver: RouteManeuver, language: AppLanguage): String {
-        val road = maneuver.signpost?.primaryRoadNumbers?.takeIf { it.isNotBlank() }
+        val visibleSignpost = com.example.navigation.ExitSignpostSafety.userVisibleSignpost(maneuver)
+        val road = visibleSignpost?.primaryRoadNumbers?.takeIf { it.isNotBlank() }
             ?: maneuver.streetNames.firstOrNull()?.takeIf { it.isNotBlank() }
             ?: ""
         if (language != AppLanguage.PERSIAN) {
-            return if (road.isNotBlank()) road else maneuver.instructionEn.ifBlank { "Continue" }
+            val safeFallback = com.example.navigation.ExitSignpostSafety.safeFallbackInstructionEn(maneuver)
+            return if (road.isNotBlank()) road else safeFallback.ifBlank { "Continue" }
         }
         val actionFa = when (maneuver.type) {
             ManeuverType.LEFT -> "به چپ"
@@ -229,7 +231,8 @@ object CarManeuverMapper {
         if (maneuver == null) {
             return if (language == AppLanguage.PERSIAN) "مستقیم ادامه دهید" else "Continue"
         }
-        val road = maneuver.signpost?.primaryRoadNumbers?.takeIf { it.isNotBlank() }
+        val visibleSignpost = com.example.navigation.ExitSignpostSafety.userVisibleSignpost(maneuver)
+        val road = visibleSignpost?.primaryRoadNumbers?.takeIf { it.isNotBlank() }
             ?: maneuver.streetNames.firstOrNull()?.takeIf { it.isNotBlank() }
             ?: ""
         if (language == AppLanguage.PERSIAN) {
@@ -237,11 +240,17 @@ object CarManeuverMapper {
             if (formatted.isNotBlank()) return formatted
         } else {
             if (road.isNotBlank()) return road
-            if (maneuver.instructionEn.isNotBlank()) return maneuver.instructionEn.trim()
+            val safeFallback = com.example.navigation.ExitSignpostSafety.safeFallbackInstructionEn(maneuver)
+            if (safeFallback.isNotBlank()) return safeFallback
         }
-        val exitNum = maneuver.signpost?.primaryExitNumber?.takeIf { it.isNotBlank() }
+        val exitNum = visibleSignpost?.primaryExitNumber?.takeIf { it.isNotBlank() }
         if (language == AppLanguage.PERSIAN) {
-            return if (exitNum != null) "خروجی $exitNum" else "ادامه دهید"
+            val sideFa = com.example.navigation.ExitSignpostSafety.exitSidePhraseFa(maneuver.type)
+            return when {
+                exitNum != null -> "خروجی $exitNum"
+                sideFa.isNotEmpty() -> "خروجی $sideFa"
+                else -> "ادامه دهید"
+            }
         }
         return when (maneuver.type) {
             ManeuverType.LEFT -> "Turn left"
@@ -251,7 +260,8 @@ object CarManeuverMapper {
             ManeuverType.SLIGHT_RIGHT -> "Bear right"
             ManeuverType.SHARP_RIGHT -> "Sharp right"
             ManeuverType.U_TURN_LEFT, ManeuverType.U_TURN_RIGHT -> "Make a U-turn"
-            ManeuverType.EXIT_LEFT, ManeuverType.EXIT_RIGHT -> if (exitNum != null) "Take exit $exitNum" else "Take exit"
+            ManeuverType.EXIT_LEFT -> if (exitNum != null) "Take exit $exitNum" else "Take the exit on the left"
+            ManeuverType.EXIT_RIGHT -> if (exitNum != null) "Take exit $exitNum" else "Take the exit on the right"
             ManeuverType.RAMP_LEFT, ManeuverType.RAMP_RIGHT -> "Take ramp"
             ManeuverType.STAY_LEFT -> "Keep left"
             ManeuverType.STAY_RIGHT -> "Keep right"
@@ -316,7 +326,7 @@ object CarManeuverMapper {
             .setManeuver(carManeuver)
 
         val roadName = maneuver?.streetNames?.firstOrNull()?.takeIf { it.isNotBlank() }
-            ?: maneuver?.signpost?.primaryRoadNumbers?.takeIf { it.isNotBlank() }
+            ?: maneuver?.let { com.example.navigation.ExitSignpostSafety.userVisibleSignpost(it)?.primaryRoadNumbers?.takeIf { r -> r.isNotBlank() } }
         if (!roadName.isNullOrBlank()) {
             stepBuilder.setRoad(roadName)
         }

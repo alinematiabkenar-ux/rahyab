@@ -213,8 +213,9 @@ internal class HeadlessAutoNavigator(
                 val etaStr = BilingualFormatter.formatDuration(newRoute.durationSeconds, s.language)
                 NavigationForegroundService.updateNotification(
                     context = app, title = "${dest.name} • $etaStr",
-                    body = firstManeuver?.streetNames?.firstOrNull()?.ifBlank { firstManeuver.instructionEn }
-                        ?: firstManeuver?.instructionEn ?: dest.name,
+                    body = firstManeuver?.streetNames?.firstOrNull()?.ifBlank {
+                        ExitSignpostSafety.safeFallbackInstructionEn(firstManeuver)
+                    } ?: firstManeuver?.let { ExitSignpostSafety.safeFallbackInstructionEn(it).ifBlank { null } } ?: dest.name,
                     force = true
                 )
                 refreshRouteHazardsOffline(newRoute, onHazardsLoaded)

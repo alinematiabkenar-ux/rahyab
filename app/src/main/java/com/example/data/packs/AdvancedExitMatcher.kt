@@ -161,9 +161,10 @@ object AdvancedExitMatcher {
             }
 
             val connectedWayMatch = recWayId != null && recWayId in outgoingWayIds
-            val hasDirectedGeometry = rec.bearingDeg != null && rec.bearingDeg.isFinite() && targetBrg != null
-            val hasBranchEvidence = connectedWayMatch || (isRampRef && hasDirectedGeometry) ||
-                (!isRampRef && hasDirectedGeometry && rec.polyline != null)
+            val hasOutgoingBranchBearing = outgoingBearingDeg != null && rec.bearingDeg != null && rec.bearingDeg.isFinite()
+            val hasBranchEvidence = connectedWayMatch ||
+                (isRampRef && hasOutgoingBranchBearing) ||
+                (!isRampRef && hasOutgoingBranchBearing && rec.polyline != null)
 
             // Reject proximity-only ramp nodes when competing directed ramps exist unless connected or corroborated
             val destBonus = computeDestinationBonus(destinationHint, rec.connectionName)
@@ -295,11 +296,12 @@ object AdvancedExitMatcher {
                 !bearingSeparated &&
                 scoreGap < AMBIGUITY_SCORE_EPSILON
 
-            // Also treat a lone proximity-only node without branch evidence as ambiguous when conflicting shared tokens exist
+            // NEVER accept a numbered node based on proximity alone (`hasBranchEvidence == false`)!
+            val lacksBranchEvidence = !top.hasBranchEvidence
             val sharedTokenConflict = !top.connectedWayMatch && allRefTokens.size > 1 &&
                 !top.hasBranchEvidence && conflictingRunnerUp == null
 
-            if (isAmbiguous || sharedTokenConflict) {
+            if (isAmbiguous || lacksBranchEvidence || sharedTokenConflict) {
                 return MatchedExitResult(
                     exitNumber = null,
                     highwayNumber = null,
@@ -334,7 +336,7 @@ object AdvancedExitMatcher {
             )
         }
 
-        // Preserve legitimate unnumbered exits only when a single branch is unambiguously matched
+        // Preserve legitimate unnumbered exits only when backed by directed branch evidence and unambiguous
         val bestUnnamed = pool.maxByOrNull { it.score } ?: return null
         val conflictingUnnamed = pool.firstOrNull {
             it.sourceRecordId != bestUnnamed.sourceRecordId &&
@@ -342,7 +344,7 @@ object AdvancedExitMatcher {
                 !it.connectionName.equals(bestUnnamed.connectionName, ignoreCase = true) &&
                 abs(bestUnnamed.score - it.score) < AMBIGUITY_SCORE_EPSILON
         }
-        if (conflictingUnnamed != null || (!bestUnnamed.hasBranchEvidence && allRefTokens.size > 1)) {
+        if (conflictingUnnamed != null || !bestUnnamed.hasBranchEvidence) {
             return MatchedExitResult(
                 exitNumber = null,
                 highwayNumber = null,

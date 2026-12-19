@@ -125,7 +125,7 @@ object ExitGoreCueDiagnosticsStore {
         synchronized(lock) {
             val next = _records.value + GoreCueTimingRecord(
                 maneuverIndex = maneuver.index,
-                exitNumber = maneuver.signpost?.primaryExitNumber,
+                exitNumber = ExitSignpostSafety.userVisibleSignpost(maneuver)?.primaryExitNumber,
                 cueStage = cueStage,
                 distanceToGoreMeters = distanceToGoreMeters.coerceAtLeast(0.0),
                 timestampMs = timestampMs

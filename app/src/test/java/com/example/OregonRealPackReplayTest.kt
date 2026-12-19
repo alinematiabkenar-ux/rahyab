@@ -9,6 +9,7 @@ import com.example.data.packs.RouteOsmLaneData
 import com.example.i18n.AppLanguage
 import com.example.map.LaneHighlightColor
 import com.example.navigation.ExitFieldSource
+import com.example.navigation.ExitSignpostSafety
 import com.example.navigation.HighwaySignpost
 import com.example.navigation.LaneDirection
 import com.example.navigation.LaneDisplaySurface
@@ -181,6 +182,63 @@ print("META_JSON:" + json.dumps({
         )
     }
 
+    private fun createVariantPackDb(srcDb: File, dstDb: File, mode: String): PackMeta {
+        val py = """
+import hashlib, json, sqlite3, sys
+src, dst, mode = sys.argv[1], sys.argv[2], sys.argv[3]
+if mode == "corrupt":
+    with open(dst, "wb") as f:
+        f.write(b"NOT_A_VALID_SQLITE_DATABASE_PAYLOAD_0123456789")
+    print("META_JSON:" + json.dumps({"build_version":"0","schema_version":"1","pack_format":"rahyab_advanced_roads_v1","built_at_utc":"2026-12-18T00:00:00Z","region_id":"corrupt","sha256":"deadbeef"}))
+    sys.exit(0)
+sc = sqlite3.connect(src)
+dc = sqlite3.connect(dst)
+for tbl in ['meta', 'datasets', 'road_segments', 'traffic_signals', 'highway_exits', 'road_restrictions', 'osm_lane_ways', 'osm_exit_nodes']:
+    sql = sc.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (tbl,)).fetchone()[0]
+    dc.execute(sql)
+for rt in ['road_segments_rtree', 'traffic_signals_rtree', 'highway_exits_rtree', 'road_restrictions_rtree', 'osm_lane_ways_rtree', 'osm_exit_nodes_rtree']:
+    dc.execute(f"CREATE TABLE {rt} (id INTEGER PRIMARY KEY, min_lon REAL, max_lon REAL, min_lat REAL, max_lat REAL)")
+dc.executemany("INSERT INTO meta VALUES (?,?)", sc.execute("SELECT * FROM meta").fetchall())
+d_cols = len(sc.execute("PRAGMA table_info(datasets)").fetchall())
+dc.executemany("INSERT INTO datasets VALUES (" + ",".join("?"*d_cols) + ")", sc.execute("SELECT * FROM datasets").fetchall())
+if mode == "unrelated_wa":
+    dc.execute("UPDATE meta SET value='wa' WHERE key='region_id'")
+    # Insert one Washington exit far outside Oregon (Seattle 47.6062, -122.3321)
+    he_cols = [r[1] for r in dc.execute("PRAGMA table_info(highway_exits)").fetchall()]
+    vals = {c: None for c in he_cols}
+    vals.update({"id": 1, "dataset_id": "osm_wa", "source_record_id": "wa_165a", "source_pub_date": "2026-12-18", "lat": 47.6062, "lon": -122.3321, "exit_number": "165A", "connection_name": "Seneca St", "highway_number": "I-5", "is_numbered": 1, "confidence": 0.9})
+    dc.execute("INSERT INTO highway_exits (" + ",".join(he_cols) + ") VALUES (" + ",".join("?"*len(he_cols)) + ")", [vals[c] for c in he_cols])
+    dc.execute("INSERT INTO highway_exits_rtree VALUES (1, -122.3322, -122.3320, 47.6061, 47.6063)")
+elif mode == "legacy":
+    dc.execute("DROP TABLE highway_exits")
+    dc.execute("DROP TABLE osm_exit_nodes")
+    dc.execute("CREATE TABLE highway_exits (id INTEGER PRIMARY KEY, dataset_id TEXT, lat REAL, lon REAL, exit_number TEXT)")
+    dc.execute("UPDATE meta SET value='legacy_0' WHERE key='schema_version'")
+dc.commit()
+sc.close()
+dc.close()
+meta = dict(sqlite3.connect(dst).execute("SELECT key, value FROM meta").fetchall())
+h = hashlib.sha256(open(dst, "rb").read()).hexdigest()
+print("META_JSON:" + json.dumps({"build_version": meta.get("build_version","0"), "schema_version": meta.get("schema_version","1"), "pack_format": meta.get("pack_format","rahyab_advanced_roads_v1"), "built_at_utc": meta.get("built_at_utc",""), "region_id": meta.get("region_id", mode), "sha256": h}))
+        """.trimIndent()
+        val proc = ProcessBuilder("python3", "-c", py, srcDb.absolutePath, dstDb.absolutePath, mode)
+            .redirectErrorStream(true).start()
+        val out = proc.inputStream.bufferedReader().readText()
+        assertEquals("Failed to build $mode variant DB: $out", 0, proc.waitFor())
+        val json = org.json.JSONObject(out.lineSequence().first { it.startsWith("META_JSON:") }.removePrefix("META_JSON:"))
+        return PackMeta(
+            buildVersion = json.getString("build_version"),
+            schemaVersion = json.getString("schema_version"),
+            packFormat = json.getString("pack_format"),
+            builtAtUtc = json.getString("built_at_utc"),
+            regionId = json.getString("region_id"),
+            sha256 = json.getString("sha256"),
+            counts = AdvancedRoadCounts(0, 0, if (mode == "unrelated_wa") 1 else 0, 0),
+            rtreeParityOk = true,
+            integrityOk = mode != "corrupt"
+        )
+    }
+
     private fun openRealReader(dbFile: File, meta: PackMeta): AdvancedRoadDataReader {
         val entry = AdvancedRoadPackEntry(
             id = "${meta.regionId}_advanced_roads",
@@ -272,6 +330,10 @@ print("META_JSON:" + json.dumps({
         }
         val mirror = Files.createTempFile("or_replay_pub_", ".db").toFile()
         val swappedMirror = Files.createTempFile("or_replay_swapped_", ".db").toFile()
+        val unrelatedWaDb = Files.createTempFile("or_replay_wa_", ".db").toFile()
+        val legacyDb = Files.createTempFile("or_replay_legacy_", ".db").toFile()
+        val emptyLocalDb = Files.createTempFile("or_replay_empty_", ".db").toFile()
+        val corruptDb = Files.createTempFile("or_replay_corrupt_", ".db").toFile()
         try {
             val meta = mirrorAndInspectPack(srcDb, mirror, swap195AB = false)
             println("REAL_PACK version=${meta.buildVersion} sha256=${meta.sha256} counts=${meta.counts} integrity=${meta.integrityOk} rtreeParity=${meta.rtreeParityOk}")
@@ -302,16 +364,70 @@ print("META_JSON:" + json.dumps({
                 exitNodesByManeuverIndex = mapOf(1 to coreNode838289902()),
                 exitCandidatesByManeuverIndex = mapOf(1 to listOf(coreNode838289902()))
             )
-            val legacyWrong = RouteExtrasPipeline.enrich(route195B, core195BOsm, advancedRoadDataReader = reader, legacyNearestNodeFirst = true).maneuvers[1]
-            val fixed195B = RouteExtrasPipeline.enrich(route195B, core195BOsm, advancedRoadDataReader = reader, legacyNearestNodeFirst = false).maneuvers[1]
+            val legacyWithPackWrong = RouteExtrasPipeline.enrich(route195B, core195BOsm, advancedRoadDataReader = reader, legacyNearestNodeFirst = true).maneuvers[1]
+            // Historical negative control ONLY: reproduces the pre-fix v84 leak when no pack is installed.
+            val historicalLegacyNoPack = RouteExtrasPipeline.enrich(route195B, core195BOsm, advancedRoadDataReader = null, legacyNearestNodeFirst = true).maneuvers[1]
             val noPack195B = RouteExtrasPipeline.enrich(route195B, core195BOsm, advancedRoadDataReader = null).maneuvers[1]
-            println("EXIT_195B noPack=${noPack195B.signpost} legacy=${legacyWrong.signpost} fixed=${fixed195B.signpost} prov=${fixed195B.signpostProvenance}")
-            assertEquals(listOf("195A"), noPack195B.signpost?.exitNumbers)
-            assertEquals(ExitFieldSource.OSM_CORE_PROVISIONAL, noPack195B.signpostProvenance.numberSource)
+            val fixed195B = RouteExtrasPipeline.enrich(route195B, core195BOsm, advancedRoadDataReader = reader, legacyNearestNodeFirst = false).maneuvers[1]
+
+            val waReader = openRealReader(unrelatedWaDb, createVariantPackDb(srcDb, unrelatedWaDb, "unrelated_wa"))
+            val unrelatedPack195B = RouteExtrasPipeline.enrich(route195B, core195BOsm, advancedRoadDataReader = waReader).maneuvers[1]
+
+            val legacyReader = openRealReader(legacyDb, createVariantPackDb(srcDb, legacyDb, "legacy"))
+            val legacyPack195B = RouteExtrasPipeline.enrich(route195B, core195BOsm, advancedRoadDataReader = legacyReader).maneuvers[1]
+
+            val emptyReader = openRealReader(emptyLocalDb, createVariantPackDb(srcDb, emptyLocalDb, "empty_local"))
+            val emptyPack195B = RouteExtrasPipeline.enrich(route195B, core195BOsm, advancedRoadDataReader = emptyReader).maneuvers[1]
+
+            val corruptReader = openRealReader(corruptDb, createVariantPackDb(srcDb, corruptDb, "corrupt"))
+            val corruptPack195B = RouteExtrasPipeline.enrich(route195B, core195BOsm, advancedRoadDataReader = corruptReader).maneuvers[1]
+
+            // Ambiguous: exact split coordinate, no outgoing way ID, no outgoing bearing separating 195A vs 195B
+            val ambiguous195BRoute = route195B.copy(
+                id = "i5_195b_ambiguous",
+                shape = listOf(LatLon(44.0794, -123.04685), LatLon(44.0803127, -123.0466685)),
+                edgeWayIdsByShapeIndex = emptyMap(),
+                maneuvers = listOf(
+                    route195B.maneuvers[0],
+                    route195B.maneuvers[1].copy(streetNames = listOf("I-5"), endShapeIndex = 1)
+                )
+            )
+            val ambiguous195B = RouteExtrasPipeline.enrich(ambiguous195BRoute, core195BOsm, advancedRoadDataReader = reader).maneuvers[1]
+
+            println("EXIT_195B historicalLegacyNoPack=${historicalLegacyNoPack.signpost} noPack=${noPack195B.signpost} unrelatedWa=${unrelatedPack195B.signpost} legacyPack=${legacyPack195B.signpost} emptyLocal=${emptyPack195B.signpost} corruptPack=${corruptPack195B.signpost} ambiguous=${ambiguous195B.signpost} fixed=${fixed195B.signpost} prov=${fixed195B.signpostProvenance}")
+
+            // Historical negative control assertion (proves pre-fix nearest-node path leaked 195A on 195B)
+            assertEquals("Historical negative control must reproduce pre-fix 195A leak", listOf("195A"), historicalLegacyNoPack.signpost?.exitNumbers)
+            assertEquals(ExitFieldSource.OSM_CORE_PROVISIONAL, historicalLegacyNoPack.signpostProvenance.numberSource)
+            assertNotNull("Legacy-with-pack negative control ran", legacyWithPackWrong)
+
+            // Fixed fallback matrix: NONE of these may expose speculative exit 195A
+            listOf(
+                "noPack" to noPack195B,
+                "unrelatedWa" to unrelatedPack195B,
+                "legacyPack" to legacyPack195B,
+                "emptyLocal" to emptyPack195B,
+                "corruptPack" to corruptPack195B,
+                "ambiguous" to ambiguous195B
+            ).forEach { (label, m) ->
+                assertNull("$label must not expose any user-visible signpost on 195B", ExitSignpostSafety.userVisibleSignpost(m))
+                assertTrue("$label must have empty exitNumbers", m.signpost?.exitNumbers.isNullOrEmpty())
+                assertEquals("$label numberSource must be NONE", ExitFieldSource.NONE, m.signpostProvenance.numberSource)
+                assertEquals("$label must retain internal osmExitNodeId", 838289902L, m.osmExitNodeId)
+            }
+
+            // Real Oregon pack with branch evidence resolves 195B accurately without leaking Gateway Mall
             assertEquals(listOf("195B"), fixed195B.signpost?.exitNumbers)
             assertEquals(ExitFieldSource.OSM_BRANCH_VERIFIED, fixed195B.signpostProvenance.numberSource)
             assertFalse("195B must never inherit 195A destination", fixed195B.signpost?.exitNames.orEmpty().any { it.contains("Gateway", ignoreCase = true) })
             assertTrue("195B must keep its own Beltline/Airport/Florence destination", fixed195B.signpost?.exitNames.orEmpty().any { it.contains("Airport", ignoreCase = true) })
+
+            // Geometry-only (NO destination text AND missing outgoing way IDs) checks
+            val route195BNoWay = route195B.copy(id = "i5_195b_geom_only", edgeWayIdsByShapeIndex = emptyMap())
+            val geomOnly195B = RouteExtrasPipeline.enrich(route195BNoWay, core195BOsm, advancedRoadDataReader = reader).maneuvers[1]
+            println("EXIT_195B_GEOM_ONLY=${geomOnly195B.signpost} prov=${geomOnly195B.signpostProvenance}")
+            assertFalse("Geometry-only 195B must never leak 195A", geomOnly195B.signpost?.exitNumbers.orEmpty().contains("195A"))
+            assertFalse("Geometry-only 195B must never leak Gateway Mall", geomOnly195B.signpost?.exitNames.orEmpty().any { it.contains("Gateway", ignoreCase = true) })
 
             // 2. I-5 Exit 195A at exact same coordinate 44.0803127,-123.0466685
             val route195A = buildTurnRoute(
@@ -334,6 +450,11 @@ print("META_JSON:" + json.dumps({
             assertTrue("195A must keep its own Gateway/Springfield destination", fixed195A.signpost?.exitNames.orEmpty().any { it.contains("Gateway", ignoreCase = true) })
             assertFalse("195A must never mix 195B Airport destination", fixed195A.signpost?.exitNames.orEmpty().any { it.contains("Airport", ignoreCase = true) })
 
+            val route195ANoWay = route195A.copy(id = "i5_195a_geom_only", edgeWayIdsByShapeIndex = emptyMap())
+            val geomOnly195A = RouteExtrasPipeline.enrich(route195ANoWay, core195BOsm, advancedRoadDataReader = reader).maneuvers[1]
+            println("EXIT_195A_GEOM_ONLY=${geomOnly195A.signpost} prov=${geomOnly195A.signpostProvenance}")
+            assertFalse("Geometry-only 195A must never leak Airport", geomOnly195A.signpost?.exitNames.orEmpty().any { it.contains("Airport", ignoreCase = true) })
+
             // 3. Negative control: swap 195A <-> 195B in DB -> assertions MUST flip!
             val swappedMeta = mirrorAndInspectPack(srcDb, swappedMirror, swap195AB = true)
             val swappedReader = openRealReader(swappedMirror, swappedMeta)
@@ -342,7 +463,7 @@ print("META_JSON:" + json.dumps({
             assertEquals("Negative control: swapped DB must surface wrong ref on 195B branch", listOf("195A"), swapped195B.signpost?.exitNumbers)
             assertEquals("Negative control: swapped DB must surface wrong ref on 195A branch", listOf("195B"), swapped195A.signpost?.exitNumbers)
 
-            // 4. I-5 Exit 194A retained
+            // 4. I-5 Exit 194A retained (no destination text, missing way IDs)
             val route194A = buildTurnRoute(
                 id = "i5_194a",
                 approachPolyline = ValhallaPolylineAndGeo.encodePolyline6(
@@ -357,6 +478,7 @@ print("META_JSON:" + json.dumps({
                 isExit = true
             )
             val fixed194A = RouteExtrasPipeline.enrich(route194A, null, advancedRoadDataReader = reader).maneuvers[1]
+            println("EXIT_194A fixed=${fixed194A.signpost} prov=${fixed194A.signpostProvenance}")
             assertEquals(listOf("194A"), fixed194A.signpost?.exitNumbers)
 
             // 5. Real way 498988295 (High St turning right onto DIFFERENT street East 8th Ave)
@@ -455,6 +577,10 @@ print("META_JSON:" + json.dumps({
         } finally {
             mirror.delete()
             swappedMirror.delete()
+            unrelatedWaDb.delete()
+            legacyDb.delete()
+            emptyLocalDb.delete()
+            corruptDb.delete()
         }
     }
 }

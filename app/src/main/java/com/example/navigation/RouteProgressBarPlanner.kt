@@ -108,7 +108,7 @@ object RouteProgressBarPlanner {
             if (m.beginShapeIndex <= startIdx || m.beginShapeIndex > route.shape.lastIndex) continue
             val distAhead = cumDist[m.beginShapeIndex - startIdx]
             if (distAhead <= 5.0 || distAhead >= totalRemaining - 5.0) continue
-            val exitNum = m.signpost?.primaryExitNumber
+            val exitNum = ExitSignpostSafety.userVisibleSignpost(m)?.primaryExitNumber
             val label = when {
                 !exitNum.isNullOrBlank() -> "Exit $exitNum"
                 m.streetNames.isNotEmpty() -> m.streetNames.first()

@@ -180,7 +180,7 @@ class AdvancedRoadDataMatcherTest {
                 "CREATE VIRTUAL TABLE road_segments_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat)",
                 "CREATE TABLE traffic_signals (id INTEGER PRIMARY KEY, dataset_id TEXT NOT NULL, source_record_id TEXT, source_pub_date TEXT, lat REAL NOT NULL, lon REAL NOT NULL, location_desc TEXT, road_identifier TEXT, signal_type TEXT, control_type TEXT, travel_direction TEXT, direction_deg REAL, is_ramp_terminal INTEGER NOT NULL DEFAULT 0, is_verified_active INTEGER NOT NULL DEFAULT 1, confidence REAL NOT NULL DEFAULT 0.9)",
                 "CREATE VIRTUAL TABLE traffic_signals_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat)",
-                "CREATE TABLE highway_exits (id INTEGER PRIMARY KEY, dataset_id TEXT NOT NULL, source_record_id TEXT, source_pub_date TEXT, lat REAL NOT NULL, lon REAL NOT NULL, road_identifier TEXT, highway_name TEXT, highway_number TEXT, exit_number TEXT, connection_name TEXT, ramp_type TEXT, milepoint REAL, travel_direction TEXT, bearing_deg REAL, confidence REAL NOT NULL DEFAULT 0.85)",
+                "CREATE TABLE highway_exits (id INTEGER PRIMARY KEY, dataset_id TEXT NOT NULL, source_record_id TEXT, source_pub_date TEXT, lat REAL NOT NULL, lon REAL NOT NULL, road_identifier TEXT, highway_name TEXT, highway_number TEXT, exit_number TEXT, connection_name TEXT, ramp_type TEXT, milepoint REAL, travel_direction TEXT, bearing_deg REAL, polyline TEXT, confidence REAL NOT NULL DEFAULT 0.85)",
                 "CREATE VIRTUAL TABLE highway_exits_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat)",
                 "CREATE TABLE road_restrictions (id INTEGER PRIMARY KEY, dataset_id TEXT NOT NULL, source_record_id TEXT, source_pub_date TEXT, lat REAL NOT NULL, lon REAL NOT NULL, road_identifier TEXT, category TEXT, max_height_meters REAL, max_weight_tons REAL, max_width_meters REAL, is_one_lane INTEGER NOT NULL DEFAULT 0, description TEXT, confidence REAL NOT NULL DEFAULT 0.85)",
                 "CREATE VIRTUAL TABLE road_restrictions_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat)"
@@ -201,7 +201,8 @@ class AdvancedRoadDataMatcherTest {
             exec(conn, "INSERT INTO traffic_signals(id, dataset_id, source_pub_date, lat, lon, location_desc, is_verified_active, confidence) VALUES (3, 'odot_signals', '2026-01-01', 44.0520, -123.0900, 'Not Yet Built', 0, 0.95)")
             exec(conn, "INSERT INTO traffic_signals_rtree VALUES (3, -123.0900, -123.0900, 44.0520, 44.0520)")
 
-            exec(conn, "INSERT INTO highway_exits(id, dataset_id, source_pub_date, lat, lon, road_identifier, highway_name, highway_number, exit_number, connection_name, travel_direction, bearing_deg, confidence) VALUES (1, 'odot_exits', '2026-01-01', 44.0527, -123.0900, 'I-5', 'Pacific Hwy', 'I-5', '194A', 'Springfield', 'NB', 0.0, 0.9)")
+            val exitPoly = encodePolyline6(listOf(LatLon(44.0527, -123.0900), LatLon(44.0527, -123.0885)))
+            exec(conn, "INSERT INTO highway_exits(id, dataset_id, source_pub_date, lat, lon, road_identifier, highway_name, highway_number, exit_number, connection_name, travel_direction, bearing_deg, polyline, confidence) VALUES (1, 'odot_exits', '2026-01-01', 44.0527, -123.0900, 'WILLAMETTE ST', 'Pacific Hwy', 'I-5', '194A', 'Springfield', 'NB', 0.0, '$exitPoly', 0.9)")
             exec(conn, "INSERT INTO highway_exits_rtree VALUES (1, -123.0900, -123.0900, 44.0527, 44.0527)")
         } finally {
             conn.close()

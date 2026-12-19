@@ -288,17 +288,28 @@ class PrecisionWrongExitMigrationTest {
         val m1 = enriched.maneuvers[0]
         assertEquals(com.example.navigation.ExitInfoSource.OSM, m1.exitInfoSource)
         assertEquals(9001L, m1.osmExitNodeId)
+        assertEquals(com.example.navigation.ExitFieldSource.OSM_CORE_PROVISIONAL, m1.signpostProvenance.numberSource)
         assertEquals("194B", m1.signpost?.primaryExitNumber)
         assertEquals(listOf("OR 569"), m1.signpost?.exitBranches)
         assertEquals(listOf("Eugene", "Junction City"), m1.signpost?.exitTowards)
+        // Unverified proximity-only provisional fields MUST NOT leak into spoken fallback cues
         val decision = com.example.navigation.LaneGuidanceDecision.evaluate(m1)
-        assertTrue(decision.fallbackManeuverCueEn.contains("194B"))
-        assertTrue(decision.fallbackManeuverCueFa.contains("194B"))
+        assertFalse("Provisional 194B must not leak to EN cue", decision.fallbackManeuverCueEn.contains("194B"))
+        assertFalse("Provisional 194B must not leak to FA cue", decision.fallbackManeuverCueFa.contains("194B"))
+        assertTrue(decision.fallbackManeuverCueEn.contains("right", ignoreCase = true))
+        assertTrue(decision.fallbackManeuverCueFa.contains("سمت راست"))
+
+        // Internal-only recorder leaves user-visible signpost empty while keeping node linkage
+        val internalOnly = com.example.navigation.OsmLaneTagParser.recordCoreOsmExitsInternalOnly(route, osmData)
+        assertNull(internalOnly.maneuvers[0].signpost)
+        assertEquals(9001L, internalOnly.maneuvers[0].osmExitNodeId)
 
         val m2 = enriched.maneuvers[1]
         assertEquals(com.example.navigation.ExitInfoSource.BOTH, m2.exitInfoSource)
+        assertEquals(com.example.navigation.ExitFieldSource.VALHALLA, m2.signpostProvenance.numberSource)
         assertEquals("194A", m2.signpost?.primaryExitNumber)
-        assertEquals(listOf("Springfield"), m2.signpost?.exitTowards)
+        assertEquals(com.example.navigation.ExitFieldSource.OSM_CORE_PROVISIONAL, m2.signpostProvenance.towardsSource)
+        assertNull(com.example.navigation.ExitSignpostSafety.userVisibleSignpost(m2)?.exitTowards?.firstOrNull())
 
         assertEquals(com.example.navigation.ExitInfoSource.VALHALLA, enriched.maneuvers[2].exitInfoSource)
         assertNull(enriched.maneuvers[2].osmExitNodeId)

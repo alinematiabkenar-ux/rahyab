@@ -238,7 +238,8 @@ class RahYabNavigationHub(private val app: RahYabApplication) {
             tripRecoveryCoordinator.onNavigationStarted(dest, route)
             val etaText = BilingualFormatter.formatDuration(route.durationSeconds, s.language)
             NavigationForegroundService.startOrUpdate(
-                context = app, title = "${dest.name} • $etaText", body = firstManeuver?.instructionEn ?: dest.name
+                context = app, title = "${dest.name} • $etaText",
+                body = firstManeuver?.let { ExitSignpostSafety.safeFallbackInstructionEn(it).ifBlank { null } } ?: dest.name
             )
             val spoken = app.voiceGuidanceManager.speakStartInstruction(route, s.language)
             if (spoken.isNotBlank()) {

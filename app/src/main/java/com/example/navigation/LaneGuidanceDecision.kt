@@ -337,7 +337,7 @@ data class LaneGuidanceDecision(
         }
 
         private fun buildFallbackManeuverCue(maneuver: RouteManeuver, language: AppLanguage): String {
-            val exitNum = maneuver.signpost?.primaryExitNumber?.takeIf { it.isNotBlank() }
+            val exitNum = ExitSignpostSafety.userVisibleSignpost(maneuver)?.primaryExitNumber?.takeIf { it.isNotBlank() }
             val road = maneuver.streetNames.firstOrNull()?.takeIf { it.isNotBlank() }
             return if (language == AppLanguage.PERSIAN) {
                 when (maneuver.type) {

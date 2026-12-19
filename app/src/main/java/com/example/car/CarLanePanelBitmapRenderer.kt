@@ -125,11 +125,11 @@ object CarLanePanelBitmapRenderer {
         }
         val strings = stringsFor(language)
         val distText = BilingualFormatter.formatDistance(nav.displayedManeuverDistanceMeters, unit, language)
-        val signpost = if (nav.isCurrentExitSuppressed) null else maneuver.signpost
+        val signpost = if (nav.isCurrentExitSuppressed) null else com.example.navigation.ExitSignpostSafety.userVisibleSignpost(maneuver)
         val exitBadge = signpost?.primaryExitNumber?.takeIf { it.isNotBlank() }?.let { "${strings.exitLabel} $it" }
         val street = signpost?.primaryDestinations?.takeIf { it.isNotBlank() }
             ?: maneuver.streetNames.firstOrNull()?.takeIf { it.isNotBlank() }
-            ?: maneuver.instructionEn.takeIf { it.isNotBlank() }
+            ?: com.example.navigation.ExitSignpostSafety.safeFallbackInstructionEn(maneuver).takeIf { it.isNotBlank() }
         val footer = if (isLow) {
             val side = nav.laneSideHint ?: decision.suggestedSide ?: LaneTargetSide.MIDDLE
             when (side) {
