@@ -64,6 +64,8 @@ object MapExtraLayersHelper {
             MapDetailsLayerController.registerRoadAlertsOverlay(style)
             RouteReferenceMapLayerHelper.registerLayers(style)
             OutdoorOverlayLayerHelper.registerOutdoorOverlayLayers(style)
+            TopoOverlayLayerHelper.registerTopoLayers(style)
+            BuildingsDetailOverlayLayerHelper.registerBuildingsDetailLayers(style)
 
             if (style.getSource(SOURCE_SPEED_BUMPS) == null) {
                 style.addSource(GeoJsonSource(SOURCE_SPEED_BUMPS))

@@ -120,6 +120,12 @@ fun MapLibreMapContainer(
     viewportRoadAlerts: List<RoadHazardPoint> = emptyList(),
     outdoorOverlayVisible: Boolean = false,
     outdoorOverlayFeatures: List<com.example.data.packs.OutdoorFeatureRecord> = emptyList(),
+    topoDetailVisible: Boolean = false,
+    topoDetailContours: List<com.example.data.packs.TopoContourRecord> = emptyList(),
+    buildingsDetailVisible: Boolean = false,
+    buildingsDetailRecords: List<com.example.data.packs.BuildingDetailRecord> = emptyList(),
+    lowGpuFallback: Boolean = false,
+    distanceUnit: com.example.i18n.DistanceUnit = com.example.i18n.DistanceUnit.IMPERIAL,
     positionMarkerStyle: String = "arrow",
     isGpsPoor: Boolean = false,
     hasArrived: Boolean = false,
@@ -671,6 +677,26 @@ fun MapLibreMapContainer(
             hasInstalledPack = outdoorOverlayFeatures.isNotEmpty()
         )
         com.example.map.OutdoorOverlayLayerHelper.updateOutdoorOverlay(style, show, outdoorOverlayFeatures)
+    }
+    LaunchedEffect(loadedStyle, topoDetailVisible, topoDetailContours, isNightMode, distanceUnit) {
+        val style = loadedStyle ?: return@LaunchedEffect
+        val show = com.example.map.TopoOverlayLayerHelper.shouldShowTopo(
+            topoEnabled = topoDetailVisible,
+            hasInstalledPack = topoDetailContours.isNotEmpty(),
+            coversViewport = topoDetailContours.isNotEmpty()
+        )
+        com.example.map.TopoOverlayLayerHelper.updateTopoOverlay(style, show, topoDetailContours, isNightMode, distanceUnit)
+    }
+    LaunchedEffect(loadedStyle, buildingsDetailVisible, buildingsDetailRecords, activeNavRoute, isNightMode, lowGpuFallback) {
+        val style = loadedStyle ?: return@LaunchedEffect
+        val mode = com.example.map.BuildingsDetailOverlayLayerHelper.resolveRenderMode(
+            enabled = buildingsDetailVisible,
+            hasPack = buildingsDetailRecords.isNotEmpty(),
+            coversViewport = buildingsDetailRecords.isNotEmpty(),
+            isActiveGuidance = activeNavRoute != null,
+            lowGpuFallback = lowGpuFallback
+        )
+        com.example.map.BuildingsDetailOverlayLayerHelper.updateBuildingsDetailOverlay(style, mode, buildingsDetailRecords, isNightMode)
     }
     LaunchedEffect(loadedStyle, activeManeuverReference, countedTrafficSignals, distanceToManeuverMeters, activeNavRoute) {
         val style = loadedStyle ?: return@LaunchedEffect

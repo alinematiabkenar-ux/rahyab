@@ -74,6 +74,12 @@ import com.example.i18n.BilingualFormatter
 import com.example.i18n.LocalAppLanguage
 import com.example.i18n.LocalAppStrings
 import com.example.ui.RahYabViewModel
+import com.example.ui.deleteBuildingsPack
+import com.example.ui.deleteTopoPack
+import com.example.ui.importLocalBuildingsPack
+import com.example.ui.importLocalTopoPack
+import com.example.ui.setBuildingsDetailEnabled
+import com.example.ui.setTopoDetailEnabled
 import com.example.ui.theme.AlertAmber
 import com.example.ui.theme.AlertRed
 import com.example.ui.theme.AlertSafeGreen
@@ -123,6 +129,11 @@ fun DownloadMapsScreen(
     val outdoorBusyPackId by viewModel.outdoorBusyPackId.collectAsStateWithLifecycle()
     val outdoorLastError by viewModel.outdoorLastError.collectAsStateWithLifecycle()
     var pendingOutdoorImportPackId by remember { mutableStateOf<String?>(null) }
+    val installedTopoPack by viewModel.installedTopoPack.collectAsStateWithLifecycle()
+    val installedBuildingsPack by viewModel.installedBuildingsPack.collectAsStateWithLifecycle()
+    val topoBuildingsBusyPackId by viewModel.topoBuildingsBusyPackId.collectAsStateWithLifecycle()
+    val topoLastError by viewModel.topoLastError.collectAsStateWithLifecycle()
+    val buildingsLastError by viewModel.buildingsLastError.collectAsStateWithLifecycle()
 
     val (usedBytes, availableBytes) = remember(packsTick, statePacks) {
         viewModel.getStorageStats()
@@ -164,6 +175,12 @@ fun DownloadMapsScreen(
             viewModel.importLocalOutdoorPack(uri, packId)
         }
         pendingOutdoorImportPackId = null
+    }
+    val topoImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.importLocalTopoPack(uri)
+    }
+    val buildingsImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.importLocalBuildingsPack(uri)
     }
 
     // Group regional sub-packs under their parent state (CA, TX, FL, NY) when available or installed
@@ -459,6 +476,25 @@ fun DownloadMapsScreen(
                             outdoorImportLauncher.launch(arrayOf("*/*"))
                         },
                         onDeletePack = { packId -> viewModel.deleteOutdoorPack(packId) }
+                    )
+                }
+                item(key = "topo_buildings_pilot_section") {
+                    com.example.ui.screens.DownloadTopoBuildingsSection(
+                        topoEntry = viewModel.topoCatalogEntry,
+                        buildingsEntry = viewModel.buildingsCatalogEntry,
+                        installedTopo = installedTopoPack,
+                        installedBuildings = installedBuildingsPack,
+                        busyPackId = topoBuildingsBusyPackId,
+                        topoEnabled = settings.topoDetailEnabled,
+                        buildingsEnabled = settings.buildingsDetailEnabled,
+                        topoError = topoLastError,
+                        buildingsError = buildingsLastError,
+                        onToggleTopo = { viewModel.setTopoDetailEnabled(it) },
+                        onToggleBuildings = { viewModel.setBuildingsDetailEnabled(it) },
+                        onImportTopo = { topoImportLauncher.launch(arrayOf("*/*")) },
+                        onImportBuildings = { buildingsImportLauncher.launch(arrayOf("*/*")) },
+                        onDeleteTopo = { viewModel.deleteTopoPack() },
+                        onDeleteBuildings = { viewModel.deleteBuildingsPack() }
                     )
                 }
             }

@@ -237,7 +237,8 @@ class OutdoorPilotTask05Test {
         val manager = OutdoorPackManager(
             context = null,
             reader = OutdoorPackReader(RobolectricSqliteTestDriver()),
-            packsDirOverride = dir
+            packsDirOverride = dir,
+            availableBytesProvider = { 500L * 1024L * 1024L }
         )
 
         // Import valid pack

@@ -857,6 +857,23 @@ interface AppStrings {
     val outdoorStatusNonMechanized: String
     val outdoorStatusClosureNotice: String
     val outdoorStatusUnknown: String
+    // Optional Offline Topography & Building Detail Pilots (TASK 06)
+    val topoSectionTitle: String
+    val topoSectionSubtitle: String
+    val topoToggleLabel: String
+    val topoContoursLabel: String
+    val topoImportSuccess: String
+    val topoImportFailed: String
+    val topoRemoveConfirmMessage: String
+    val buildingsSectionTitle: String
+    val buildingsSectionSubtitle: String
+    val buildingsToggleLabel: String
+    val buildingsMeasuredLabel: String
+    val buildingsEstimatedLabel: String
+    val buildingsMissingLabel: String
+    val buildingsImportSuccess: String
+    val buildingsImportFailed: String
+    val buildingsRemoveConfirmMessage: String
 }
 
 val LocalAppStrings = compositionLocalOf<AppStrings> { EnglishStrings }

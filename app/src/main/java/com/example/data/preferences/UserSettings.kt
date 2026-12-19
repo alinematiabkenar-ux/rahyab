@@ -108,7 +108,10 @@ data class UserSettings(
     // CARVIEW (V5B): Persisted last valid normalized phone viewport for headless Android Auto
     val lastValidPhoneViewport: com.example.car.PhoneViewportSnapshot? = null,
     // TASK 05: Optional advisory-only offline Outdoor & Forest overlay (OFF by default)
-    val outdoorOverlayEnabled: Boolean = false
+    val outdoorOverlayEnabled: Boolean = false,
+    // TASK 06: Optional independent offline Topography & Building Detail overlays (OFF by default)
+    val topoDetailEnabled: Boolean = false,
+    val buildingsDetailEnabled: Boolean = false
 ) {
     /**
      * Effective pack host base URL: uses explicit custom Base URL if entered,

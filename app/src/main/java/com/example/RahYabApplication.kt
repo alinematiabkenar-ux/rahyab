@@ -41,6 +41,10 @@ class RahYabApplication : Application() {
     private val outdoorPackManagerDelegate = lazy { com.example.data.packs.OutdoorPackManager(this) }
     val outdoorPackManager: com.example.data.packs.OutdoorPackManager by outdoorPackManagerDelegate
 
+    // TASK 06: Optional offline Topography & Building Detail pilot pack manager (visual only)
+    private val topoBuildingsPackManagerDelegate = lazy { com.example.data.packs.TopoBuildingsPackManager(this) }
+    val topoBuildingsPackManager: com.example.data.packs.TopoBuildingsPackManager by topoBuildingsPackManagerDelegate
+
     private val extrasDbReaderDelegate = lazy { com.example.data.packs.ExtrasDbReader(packManager) }
     val extrasDbReader: com.example.data.packs.ExtrasDbReader by extrasDbReaderDelegate
 

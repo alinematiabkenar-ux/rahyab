@@ -257,7 +257,7 @@ class UserPreferencesRepository(private val context: Context) {
                 showVehicleInRecommendedLane = GuidePreferencesHelper.readShowVehicleInRecommendedLane(prefs),
                 voiceConfig = VoicePreferencesHelper.readVoicePreferences(prefs),
                 lastValidPhoneViewport = PhoneViewportPreferencesHelper.read(prefs),
-                outdoorOverlayEnabled = OutdoorPreferencesHelper.readEnabled(prefs)
+                outdoorOverlayEnabled = OutdoorPreferencesHelper.readEnabled(prefs), topoDetailEnabled = TopoBuildingsPreferencesHelper.readTopoEnabled(prefs), buildingsDetailEnabled = TopoBuildingsPreferencesHelper.readBuildingsEnabled(prefs)
             )
         }
     }

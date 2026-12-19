@@ -21,7 +21,10 @@ import java.security.MessageDigest
 class OutdoorPackManager(
     private val context: Context?,
     val reader: OutdoorPackReader = OutdoorPackReader(),
-    private val packsDirOverride: File? = null
+    private val packsDirOverride: File? = null,
+    private val availableBytesProvider: (File) -> Long = { dir ->
+        runCatching { android.os.StatFs(dir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
+    }
 ) {
     val outdoorPacksDir: File
         get() = packsDirOverride ?: File(requireNotNull(context).filesDir, DIR_NAME)
@@ -94,7 +97,7 @@ class OutdoorPackManager(
         val targetFile = File(dir, "$expectedPackId.db")
         val tmpFile = File(dir, "${targetFile.name}${SafePackImportHelper.IMPORT_TMP_SUFFIX}")
         return try {
-            SafePackImportHelper.checkSufficientStorage(dir, incomingSizeBytes)
+            SafePackImportHelper.checkSufficientStorage(dir, incomingSizeBytes, availableBytesProvider = availableBytesProvider)
                 .onFailure { throw it }
             if (tmpFile.exists()) tmpFile.delete()
 
