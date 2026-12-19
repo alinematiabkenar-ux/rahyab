@@ -16,3 +16,5 @@
 local.properties
 .env
 debug.keystore
+enhancement-pipeline/work/
+enhancement-pipeline/dist/
