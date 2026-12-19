@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
 import android.provider.OpenableColumns
+import com.example.ui.deleteOutdoorPack
+import com.example.ui.importLocalOutdoorPack
+import com.example.ui.setOutdoorOverlayEnabled
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -116,6 +119,10 @@ fun DownloadMapsScreen(
     var deleteConfirmStateCode by remember { mutableStateOf<String?>(null) }
     var pendingImportStateCode by remember { mutableStateOf<String?>(null) }
     var pendingEnhancementImportRegion by remember { mutableStateOf<String?>(null) }
+    val installedOutdoorPacks by viewModel.installedOutdoorPacks.collectAsStateWithLifecycle()
+    val outdoorBusyPackId by viewModel.outdoorBusyPackId.collectAsStateWithLifecycle()
+    val outdoorLastError by viewModel.outdoorLastError.collectAsStateWithLifecycle()
+    var pendingOutdoorImportPackId by remember { mutableStateOf<String?>(null) }
 
     val (usedBytes, availableBytes) = remember(packsTick, statePacks) {
         viewModel.getStorageStats()
@@ -148,6 +155,15 @@ fun DownloadMapsScreen(
             viewModel.importLocalAdvancedRoadPack(reg, uri)
         }
         pendingEnhancementImportRegion = null
+    }
+    val outdoorImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val packId = pendingOutdoorImportPackId
+        if (uri != null && packId != null) {
+            viewModel.importLocalOutdoorPack(uri, packId)
+        }
+        pendingOutdoorImportPackId = null
     }
 
     // Group regional sub-packs under their parent state (CA, TX, FL, NY) when available or installed
@@ -428,6 +444,21 @@ fun DownloadMapsScreen(
                             enhancementImportLauncher.launch(arrayOf("*/*"))
                         },
                         hasUpdateFor = { viewModel.hasAdvancedRoadUpdate(it) }
+                    )
+                }
+                item(key = "outdoor_pilot_section") {
+                    com.example.ui.screens.DownloadOutdoorSection(
+                        catalogEntries = viewModel.outdoorCatalogEntries,
+                        installedPacks = installedOutdoorPacks,
+                        busyPackId = outdoorBusyPackId,
+                        overlayEnabled = settings.outdoorOverlayEnabled,
+                        lastError = outdoorLastError,
+                        onToggleOverlay = { viewModel.setOutdoorOverlayEnabled(it) },
+                        onImportLocalDb = { packId ->
+                            pendingOutdoorImportPackId = packId
+                            outdoorImportLauncher.launch(arrayOf("*/*"))
+                        },
+                        onDeletePack = { packId -> viewModel.deleteOutdoorPack(packId) }
                     )
                 }
             }

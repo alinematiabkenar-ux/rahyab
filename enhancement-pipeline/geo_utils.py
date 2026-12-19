@@ -37,6 +37,86 @@ def point_in_bbox(
     return (min_lat - pad_deg) <= lat <= (max_lat + pad_deg) and (min_lon - pad_deg) <= lon <= (max_lon + pad_deg)
 
 
+def bbox_intersects_bbox(
+    a_min_lat: float,
+    a_min_lon: float,
+    a_max_lat: float,
+    a_max_lon: float,
+    bbox: tuple[float, float, float, float],
+    pad_deg: float = 0.0,
+) -> bool:
+    min_lon, min_lat, max_lon, max_lat = bbox
+    if a_max_lon < (min_lon - pad_deg) or a_min_lon > (max_lon + pad_deg):
+        return False
+    if a_max_lat < (min_lat - pad_deg) or a_min_lat > (max_lat + pad_deg):
+        return False
+    return True
+
+
+def _segment_intersects_bbox(
+    lat1: float,
+    lon1: float,
+    lat2: float,
+    lon2: float,
+    min_lon: float,
+    min_lat: float,
+    max_lon: float,
+    max_lat: float,
+) -> bool:
+    """Liang-Barsky exact line segment vs axis-aligned rectangle intersection test."""
+    dx = lon2 - lon1
+    dy = lat2 - lat1
+    t0 = 0.0
+    t1 = 1.0
+    for p, q in (
+        (-dx, lon1 - min_lon),
+        (dx, max_lon - lon1),
+        (-dy, lat1 - min_lat),
+        (dy, max_lat - lat1),
+    ):
+        if abs(p) < 1e-15:
+            if q < 0.0:
+                return False
+        else:
+            r = q / p
+            if p < 0.0:
+                if r > t1:
+                    return False
+                if r > t0:
+                    t0 = r
+            else:
+                if r < t0:
+                    return False
+                if r < t1:
+                    t1 = r
+    return t0 <= t1
+
+
+def polyline_intersects_bbox(
+    lat_lon_pts: Sequence[tuple[float, float]],
+    bbox: tuple[float, float, float, float],
+    pad_deg: float = 0.0,
+) -> bool:
+    """Return True if any vertex or segment of a polyline intersects the padded (min_lon, min_lat, max_lon, max_lat) bbox."""
+    if not lat_lon_pts:
+        return False
+    min_lon, min_lat, max_lon, max_lat = (
+        bbox[0] - pad_deg,
+        bbox[1] - pad_deg,
+        bbox[2] + pad_deg,
+        bbox[3] + pad_deg,
+    )
+    if len(lat_lon_pts) == 1:
+        lat, lon = lat_lon_pts[0]
+        return min_lat <= lat <= max_lat and min_lon <= lon <= max_lon
+    for i in range(len(lat_lon_pts) - 1):
+        lat1, lon1 = lat_lon_pts[i]
+        lat2, lon2 = lat_lon_pts[i + 1]
+        if _segment_intersects_bbox(lat1, lon1, lat2, lon2, min_lon, min_lat, max_lon, max_lat):
+            return True
+    return False
+
+
 def encode_polyline6(coords: Sequence[tuple[float, float]]) -> str:
     """Encode a list of (lat, lon) points using Valhalla/Google precision-6 polyline."""
     out: list[str] = []

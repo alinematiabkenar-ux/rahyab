@@ -208,7 +208,7 @@ object AdvancedRoadDataMatcher {
             if (dupInAdded) continue
             out.add(
                 RoadHazardPoint(
-                    id = 80_000_000L + sig.id,
+                    id = AdvancedRoadPagedQueries.stableSignalHazardId(sig),
                     type = "traffic_signals",
                     lat = sig.lat,
                     lon = sig.lon,

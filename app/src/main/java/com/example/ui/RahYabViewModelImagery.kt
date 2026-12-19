@@ -158,6 +158,8 @@ internal fun RahYabViewModel.onMapViewportChangedImpl(
     lastViewportLon = lon
     lastViewportZoom = zoom
     recomputeImageryViewportStatusImpl(explicitModeOverride)
+    val outdoorSpan = (180.0 / Math.pow(2.0, zoom.coerceIn(5.0, 18.0))).coerceIn(0.03, 0.85)
+    refreshOutdoorViewportFeatures(lat - outdoorSpan, lat + outdoorSpan, lon - outdoorSpan, lon + outdoorSpan)
 
     val activeMode = explicitModeOverride ?: settings.value.mapDisplayMode
     if (activeMode == MapDisplayMode.TERRAIN) {

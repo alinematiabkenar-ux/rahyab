@@ -256,7 +256,8 @@ class UserPreferencesRepository(private val context: Context) {
                 autoDeclutterDriveScreen = GuidePreferencesHelper.readAutoDeclutterDrive(prefs),
                 showVehicleInRecommendedLane = GuidePreferencesHelper.readShowVehicleInRecommendedLane(prefs),
                 voiceConfig = VoicePreferencesHelper.readVoicePreferences(prefs),
-                lastValidPhoneViewport = PhoneViewportPreferencesHelper.read(prefs)
+                lastValidPhoneViewport = PhoneViewportPreferencesHelper.read(prefs),
+                outdoorOverlayEnabled = OutdoorPreferencesHelper.readEnabled(prefs)
             )
         }
     }
@@ -442,4 +443,5 @@ class UserPreferencesRepository(private val context: Context) {
             }
         }
     }
+    suspend fun setOutdoorOverlayEnabled(enabled: Boolean) { context.rahYabDataStore.edit { OutdoorPreferencesHelper.writeEnabled(it, enabled) } }
 }

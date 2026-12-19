@@ -94,7 +94,7 @@ fun DriveScreen(
     val visibleSpeedBumps by viewModel.visibleSpeedBumps.collectAsStateWithLifecycle()
     val visibleStopSigns by viewModel.visibleStopSigns.collectAsStateWithLifecycle()
     val aheadTrafficLightMeters by viewModel.aheadTrafficLightMeters.collectAsStateWithLifecycle()
-    val freeDriveAheadAlert by viewModel.freeDriveAheadAlert.collectAsStateWithLifecycle()
+    val freeDriveAheadAlert by viewModel.freeDriveAheadAlert.collectAsStateWithLifecycle(); val outdoorOutcome by viewModel.outdoorViewportOutcome.collectAsStateWithLifecycle()
     val externalMatchChoices by viewModel.externalLinkMatchChoices.collectAsStateWithLifecycle()
     val networkState by viewModel.networkState.collectAsStateWithLifecycle()
     val onlineSources by viewModel.onlineSourcesSummary.collectAsStateWithLifecycle()
@@ -191,7 +191,7 @@ fun DriveScreen(
                     } != false),
             laneHighlightEnabled = settings.laneHighlightOnMapEnabled, laneHighlightColorHex = settings.laneHighlightColor.hex,
             laneConfidence = navState.laneConfidence,
-            destinationParkingSpots = destParkingSpots, show3DBuildings = settings.show3DBuildings, mapDetails = settings.mapDetails, viewportRoadAlerts = viewportRoadAlerts,
+            destinationParkingSpots = destParkingSpots, show3DBuildings = settings.show3DBuildings, mapDetails = settings.mapDetails, viewportRoadAlerts = viewportRoadAlerts, outdoorOverlayVisible = settings.outdoorOverlayEnabled && !navState.isNavigating, outdoorOverlayFeatures = (outdoorOutcome as? com.example.data.packs.OutdoorQueryOutcome.Features)?.items.orEmpty(),
             positionMarkerStyle = settings.positionMarkerStyle, hasArrived = navState.hasArrived,
             activeManeuverReference = navState.activeManeuverReference, countedTrafficSignals = navState.countedTrafficSignals, distanceToManeuverMeters = navState.displayedManeuverDistanceMeters,
             isGpsPoor = !navState.isSimulatingDrive && (navState.isGpsSignalLost || (gpsFix?.accuracyMeters ?: 0f) > 35f || gpsFix == null),

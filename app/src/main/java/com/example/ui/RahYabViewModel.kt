@@ -250,6 +250,8 @@ class RahYabViewModel(application: Application) : AndroidViewModel(application) 
     val isFetchingEnhancements = app.advancedRoadPackManager.isFetchingManifest
     val enhancementManifestError = app.advancedRoadPackManager.manifestError
     val enhancementsChangedTick = app.advancedRoadPackManager.packsChangedTick
+    val outdoorCatalogEntries = app.outdoorPackManager.catalogEntries; val installedOutdoorPacks = app.outdoorPackManager.installedPacks; val outdoorBusyPackId = app.outdoorPackManager.busyPackId; val outdoorLastError = app.outdoorPackManager.lastError
+    internal val _outdoorViewportOutcome = MutableStateFlow<com.example.data.packs.OutdoorQueryOutcome>(com.example.data.packs.OutdoorQueryOutcome.NoPackInstalled); val outdoorViewportOutcome: StateFlow<com.example.data.packs.OutdoorQueryOutcome> = _outdoorViewportOutcome.asStateFlow()
     internal val _imageryViewportStatus = MutableStateFlow(com.example.data.packs.ImageryViewportStatus())
     val imageryViewportStatus: StateFlow<com.example.data.packs.ImageryViewportStatus> = _imageryViewportStatus.asStateFlow()
     internal val _effectivePhoneMapMode = MutableStateFlow(

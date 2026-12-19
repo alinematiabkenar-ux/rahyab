@@ -118,6 +118,8 @@ fun MapLibreMapContainer(
     show3DBuildings: Boolean = true,
     mapDetails: com.example.map.MapDetailsState = com.example.map.MapDetailsState.PHONE_DEFAULT,
     viewportRoadAlerts: List<RoadHazardPoint> = emptyList(),
+    outdoorOverlayVisible: Boolean = false,
+    outdoorOverlayFeatures: List<com.example.data.packs.OutdoorFeatureRecord> = emptyList(),
     positionMarkerStyle: String = "arrow",
     isGpsPoor: Boolean = false,
     hasArrived: Boolean = false,
@@ -660,6 +662,15 @@ fun MapLibreMapContainer(
     }
     LaunchedEffect(loadedStyle, viewportRoadAlerts) {
         com.example.map.MapDetailsLayerController.updateRoadAlertsOverlay(loadedStyle, viewportRoadAlerts)
+    }
+    LaunchedEffect(loadedStyle, outdoorOverlayVisible, outdoorOverlayFeatures, activeNavRoute) {
+        val style = loadedStyle ?: return@LaunchedEffect
+        val show = com.example.map.OutdoorOverlayLayerHelper.shouldShowOverlay(
+            overlayEnabled = outdoorOverlayVisible,
+            isActiveGuidance = activeNavRoute != null,
+            hasInstalledPack = outdoorOverlayFeatures.isNotEmpty()
+        )
+        com.example.map.OutdoorOverlayLayerHelper.updateOutdoorOverlay(style, show, outdoorOverlayFeatures)
     }
     LaunchedEffect(loadedStyle, activeManeuverReference, countedTrafficSignals, distanceToManeuverMeters, activeNavRoute) {
         val style = loadedStyle ?: return@LaunchedEffect

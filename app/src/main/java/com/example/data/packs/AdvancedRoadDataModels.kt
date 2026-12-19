@@ -90,8 +90,13 @@ data class AdvancedRoadSegmentRecord(
     val minLon: Double,
     val maxLat: Double,
     val maxLon: Double,
-    val confidence: Double
-)
+    val confidence: Double,
+    val sourceRecordId: String = "",
+    val packRegionId: String = ""
+) {
+    fun stableIdentityKey(): String =
+        "$packRegionId|$datasetId|${sourceRecordId.ifBlank { id.toString() }}"
+}
 
 data class AdvancedRoadSignalRecord(
     val id: Long,
@@ -107,8 +112,13 @@ data class AdvancedRoadSignalRecord(
     val directionDeg: Double?,
     val isRampTerminal: Boolean,
     val isVerifiedActive: Boolean,
-    val confidence: Double
-)
+    val confidence: Double,
+    val sourceRecordId: String = "",
+    val packRegionId: String = ""
+) {
+    fun stableIdentityKey(): String =
+        "$packRegionId|$datasetId|${sourceRecordId.ifBlank { id.toString() }}"
+}
 
 data class AdvancedRoadExitRecord(
     val id: Long,
@@ -127,7 +137,9 @@ data class AdvancedRoadExitRecord(
     val bearingDeg: Double?,
     val confidence: Double,
     val polyline: String? = null,
-    val attributesJson: String? = null
+    val attributesJson: String? = null,
+    val sourceRecordId: String = "",
+    val packRegionId: String = ""
 )
 
 data class AdvancedOsmLaneWayRecord(
@@ -159,7 +171,8 @@ data class AdvancedOsmLaneWayRecord(
     val minLon: Double,
     val maxLat: Double,
     val maxLon: Double,
-    val confidence: Double
+    val confidence: Double,
+    val packRegionId: String = ""
 )
 
 data class AdvancedOsmExitNodeRecord(
@@ -174,7 +187,8 @@ data class AdvancedOsmExitNodeRecord(
     val destinationRef: String?,
     val highwayRef: String?,
     val isAlphanumericRef: Boolean,
-    val confidence: Double
+    val confidence: Double,
+    val packRegionId: String = ""
 )
 
 data class AdvancedRoadRestrictionRecord(

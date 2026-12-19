@@ -832,6 +832,31 @@ interface AppStrings {
     val diagGuidanceTraceParkedOnlyNote: String
     val diagGuidanceTraceCopiedToast: String
     val diagGuidanceTracePrivacyNote: String
+    // Optional Offline Outdoor & Forest Pilot (TASK 05)
+    val outdoorSectionTitle: String
+    val outdoorSectionSubtitle: String
+    val outdoorAdvisoryDisclaimer: String
+    val outdoorSampleBadge: String
+    val outdoorPreviewSizeLabel: String
+    val outdoorExpiryLabel: String
+    val outdoorExpiredBadge: String
+    val outdoorOverlayToggleLabel: String
+    val outdoorImportButton: String
+    val outdoorUpdateButton: String
+    val outdoorRemoveButton: String
+    val outdoorRemoveConfirmMessage: String
+    val outdoorAttributionLabel: String
+    val outdoorImportSuccess: String
+    val outdoorImportFailed: String
+    val outdoorCloseButton: String
+    val outdoorOutsideSampleArea: String
+    val outdoorStatusYearlong: String
+    val outdoorStatusSeasonal: String
+    val outdoorStatusLimited: String
+    val outdoorStatusNonMotorized: String
+    val outdoorStatusNonMechanized: String
+    val outdoorStatusClosureNotice: String
+    val outdoorStatusUnknown: String
 }
 
 val LocalAppStrings = compositionLocalOf<AppStrings> { EnglishStrings }

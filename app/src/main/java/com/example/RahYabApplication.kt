@@ -37,6 +37,10 @@ class RahYabApplication : Application() {
     val advancedRoadPackManager: com.example.data.packs.AdvancedRoadDataPackManager by advancedRoadPackManagerDelegate
     val advancedRoadDataReader: com.example.data.packs.AdvancedRoadDataReader get() = advancedRoadPackManager.reader
 
+    // TASK 05: Optional advisory-only Outdoor & Forest pilot pack manager (NOT wired into routing or voice)
+    private val outdoorPackManagerDelegate = lazy { com.example.data.packs.OutdoorPackManager(this) }
+    val outdoorPackManager: com.example.data.packs.OutdoorPackManager by outdoorPackManagerDelegate
+
     private val extrasDbReaderDelegate = lazy { com.example.data.packs.ExtrasDbReader(packManager) }
     val extrasDbReader: com.example.data.packs.ExtrasDbReader by extrasDbReaderDelegate
 

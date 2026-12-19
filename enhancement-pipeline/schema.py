@@ -112,6 +112,8 @@ def init_advanced_roads_schema(conn: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_road_segments_dataset ON road_segments(dataset_id);
         CREATE INDEX IF NOT EXISTS idx_road_segments_ident ON road_segments(road_identifier);
+        CREATE INDEX IF NOT EXISTS idx_road_segments_speed ON road_segments(speed_limit_mph)
+            WHERE speed_limit_mph IS NOT NULL AND speed_limit_mph > 0;
 
         CREATE TABLE IF NOT EXISTS traffic_signals (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -304,6 +306,9 @@ def compute_detailed_coverage(conn: sqlite3.Connection) -> dict[str, Any]:
         for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
     }
     seg_total = conn.execute("SELECT COUNT(*) FROM road_segments").fetchone()[0]
+    speed_limit_cnt = conn.execute(
+        "SELECT COUNT(*) FROM road_segments WHERE speed_limit_mph IS NOT NULL AND speed_limit_mph > 0"
+    ).fetchone()[0]
     through_lanes_cnt = conn.execute(
         "SELECT COUNT(*) FROM road_segments WHERE through_lanes IS NOT NULL AND through_lanes > 0"
     ).fetchone()[0]
@@ -430,6 +435,7 @@ def compute_detailed_coverage(conn: sqlite3.Connection) -> dict[str, Any]:
 
     return {
         "total_road_segments": seg_total,
+        "speed_limit_segments": speed_limit_cnt,
         "verified_through_lane_segments": through_lanes_cnt,
         "directional_lane_count_segments": dir_lanes_cnt,
         "total_two_way_lane_count_segments": two_way_total_cnt,
@@ -497,6 +503,11 @@ def validate_advanced_roads_db(db_path: str) -> dict[str, Any]:
         rtree_exit_count = conn.execute("SELECT COUNT(*) FROM highway_exits_rtree").fetchone()[0]
         if seg_count != rtree_seg_count or sig_count != rtree_sig_count or exit_count != rtree_exit_count:
             raise ValueError("R-tree count mismatch against base table")
+        missing_seg_ids = conn.execute(
+            "SELECT COUNT(*) FROM road_segments s LEFT JOIN road_segments_rtree r ON r.id = s.id WHERE r.id IS NULL"
+        ).fetchone()[0]
+        if missing_seg_ids:
+            raise ValueError(f"road_segments_rtree missing {missing_seg_ids} base IDs")
         if "osm_lane_ways" in tables and "osm_lane_ways_rtree" in tables:
             olw_c = conn.execute("SELECT COUNT(*) FROM osm_lane_ways").fetchone()[0]
             olw_r = conn.execute("SELECT COUNT(*) FROM osm_lane_ways_rtree").fetchone()[0]

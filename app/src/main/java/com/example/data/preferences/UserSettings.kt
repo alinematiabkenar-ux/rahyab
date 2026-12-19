@@ -106,7 +106,9 @@ data class UserSettings(
     // VOICE (V8/V9): Offline built-in neural voice & language override settings
     val voiceConfig: VoicePreferencesConfig = VoicePreferencesConfig(),
     // CARVIEW (V5B): Persisted last valid normalized phone viewport for headless Android Auto
-    val lastValidPhoneViewport: com.example.car.PhoneViewportSnapshot? = null
+    val lastValidPhoneViewport: com.example.car.PhoneViewportSnapshot? = null,
+    // TASK 05: Optional advisory-only offline Outdoor & Forest overlay (OFF by default)
+    val outdoorOverlayEnabled: Boolean = false
 ) {
     /**
      * Effective pack host base URL: uses explicit custom Base URL if entered,

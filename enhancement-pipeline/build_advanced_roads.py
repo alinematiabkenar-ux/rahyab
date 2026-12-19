@@ -22,7 +22,7 @@ from schema import (
     validate_advanced_roads_db,
 )
 from sources_california import ingest_california
-from sources_hpms_lanes import ingest_hpms_lanes, make_skipped_hpms_stats
+from sources_hpms_lanes import ingest_hpms_lanes_with_report, make_skipped_hpms_stats
 from sources_oregon import ingest_oregon
 from sources_osm_lanes import (
     download_geofabrik_pbf,
@@ -46,6 +46,7 @@ def build_region_pack(
     download_osm_pbf: bool = False,
     skip_osm_lanes: bool = False,
     skip_hpms: bool = False,
+    hpms_max_records: int | None = None,
 ) -> dict[str, Any]:
     spec = get_region_spec(region_id)
     now_utc = datetime.datetime.now(datetime.timezone.utc)
@@ -64,6 +65,8 @@ def build_region_pack(
     osm_lanes_error: str | None = None
     hpms_status = "skipped"
     hpms_error: str | None = None
+    hpms_meta: dict[str, Any] = {}
+    publish_eligible = True
 
     try:
         init_advanced_roads_schema(conn)
@@ -135,15 +138,29 @@ def build_region_pack(
         else:
             conn.execute("SAVEPOINT hpms_optional")
             try:
-                hp_stats = ingest_hpms_lanes(conn, spec)
+                hp_report = ingest_hpms_lanes_with_report(
+                    conn,
+                    spec,
+                    max_records=hpms_max_records,
+                    cache_dir=cache_dir,
+                )
+                hp_stats = hp_report.stats
+                hpms_meta = hp_report.to_metadata_dict()
                 conn.execute("RELEASE SAVEPOINT hpms_optional")
                 stats_list.append(hp_stats)
-                hpms_status = "ok" if hp_stats.records_accepted > 0 else "empty"
+                if hp_report.is_partial:
+                    hpms_status = "partial_sample"
+                    publish_eligible = False
+                elif hp_stats.records_accepted > 0:
+                    hpms_status = "ok"
+                else:
+                    hpms_status = "empty"
             except Exception as err:
                 conn.execute("ROLLBACK TO SAVEPOINT hpms_optional")
                 conn.execute("RELEASE SAVEPOINT hpms_optional")
                 hpms_status = "unavailable"
                 hpms_error = f"{type(err).__name__}: {err}"
+                hpms_meta = {"is_partial": False, "publish_eligible": False, "reconciled": False}
                 print(
                     f"[WARN] Optional FHWA HPMS ingestion failed for '{spec.region_id}': {hpms_error}",
                     file=sys.stderr,
@@ -204,7 +221,10 @@ def build_region_pack(
             "overture_status": overture_status,
             "osm_lanes_status": osm_lanes_status,
             "hpms_status": hpms_status,
+            "publish_eligible": "true" if publish_eligible else "false",
         }
+        if hpms_meta:
+            meta_entries["hpms_meta_json"] = json.dumps(hpms_meta, separators=(",", ":"))
         if overture_error:
             meta_entries["overture_error"] = overture_error[:1000]
         if osm_lanes_error:
@@ -240,6 +260,8 @@ def build_region_pack(
     summary["osm_lanes_error"] = osm_lanes_error
     summary["hpms_status"] = hpms_status
     summary["hpms_error"] = hpms_error
+    summary["hpms_meta"] = hpms_meta
+    summary["publish_eligible"] = publish_eligible
     summary["datasets"] = [
         {
             "dataset_id": s.dataset_id,
@@ -274,6 +296,12 @@ def main() -> int:
     parser.add_argument("--download-osm-pbf", action="store_true")
     parser.add_argument("--skip-osm-lanes", action="store_true")
     parser.add_argument("--skip-hpms", action="store_true")
+    parser.add_argument(
+        "--hpms-max-records",
+        type=int,
+        default=None,
+        help="Developer sample limit ONLY; marks build partial and ineligible for publishing.",
+    )
     parser.add_argument("--skip-overture", action="store_true")
     parser.add_argument("--skip-odot-fc", action="store_true")
     parser.add_argument("--skip-odot-transgis", action="store_true")
@@ -292,6 +320,7 @@ def main() -> int:
         download_osm_pbf=args.download_osm_pbf,
         skip_osm_lanes=args.skip_osm_lanes,
         skip_hpms=args.skip_hpms,
+        hpms_max_records=args.hpms_max_records,
     )
     print(json.dumps(summary, indent=2))
     return 0
